@@ -133,6 +133,91 @@ All **2 Blocking (`N1`–`N2`)**, **4 Important (`N3`–`N6`)**, and **3 Minor (
   - **`N9`:** Worktrees branch from current `HEAD` (`wt/<name>`), reuse existing valid worktrees on `wt/<name>`, support `--cleanup-worktree <name>`, and exit **`8`** (`WORKTREE_CONFLICT`) if the path/branch conflicts or is dirty (`S2.3`).
 - **Resolution:** `All N1–N9 (Blocking N1–N2, Important N3–N6, Minor N7–N9) resolved — Ready for Claude Code delta re-audit and Human Sign-Off (Status: Approved)`
 
+### 2e. Claude Code (`Claude Opus 5.5`) Second Delta Re-Audit (`2026-11-14`, commit `c61dba5`)
+
+- **Verdict:** `NOT READY FOR APPROVAL — 1 blocking + 1 partial`. 7 of 9 findings are fully resolved, `N2b` and `N9` are partial, and the `N1` resolution introduced a new ordering defect (`N10`). The `Resolution` line in §2d is superseded until `N10` and `N2b` are closed. All other items below may be fixed in the same pass or during implementation.
+- **Confirmed on machine (`[verified]`, by reading strings in `/home/fede/.local/bin/agy` and `gentle-ai sync --help`):**
+  - `agy` contains JSON tags `conversation_id`, `conversationId`, and `response`; YAML tags `enabledTools` and `disabledTools`; the symbols `EnableWriteTools` and `define_subagent`; and the tool names `read_file`, `grep_search`, `find_by_name`, `write_file`, `edit_file`, `run_command`.
+  - `agy` does **not** contain a `session_id` or `result` JSON tag. The `S2.1`/`A4` claim that `agy` emits `.session_id` / `.result` is unsupported. The `jq` fallback chain is harmless, but `A4` should not state it.
+  - `gentle-ai sync` supports `--agent(s)` and `--dry-run`, but has no `--home` / target-root flag. Whether it honours `$HOME` is unverified.
+
+#### Per-finding verdict
+
+| ID | Verdict | Note |
+| :--- | :--- | :--- |
+| `N1` | Resolved | `S1.5` is a solid contract. Follow-ups are in `N10`. |
+| `N2a` | Resolved | Human-approval checkpoint after backup verification, in `S0.2` and `T0`. |
+| `N2b` | Partial | `S5.1.4` says "isolated `HOME` fixture **or** human-approved sync" — an escape hatch. See `N11`. |
+| `N3` | Resolved | Real-execution capture specified and mock-tested. See `N12` for the remaining smoke check. |
+| `N4` | Resolved | Dual-runtime keys exist in `agy`. The parent runs the probes and the verifier stays shell-less. |
+| `N5` | Resolved | Closed 16-key set. |
+| `N6` | Resolved | Minor follow-ups in `N13`. |
+| `N7` | Resolved | |
+| `N8` | Resolved | |
+| `N9` | Partial | See `N14`. |
+
+#### Blocking
+
+- **N10 — `sync-links` fails (or acts on missing sources) when it first runs in `T2` and `T4.7`.**
+  - `T2` ("link `~/.local/bin/ai-delegate` via `ai-workflow sync-links`") and `T4.7` run `sync-links` against the real `HOME`. At that point `rules/GEMINI.md` and `rules/claude-workflow-block.md` do not exist yet, because `T5` creates them.
+  - Per `S1.5`.2, the unmarked preamble in `~/.claude/CLAUDE.md` and the regular file `~/.gemini/GEMINI.md` trigger `exit 7` regardless of whether their repo source exists, so `T2` and `T4.7` fail.
+  - With `--force-backup`, `S1.5`.3 would replace the `CLAUDE.md` preamble with a block file that does not exist.
+  - Required:
+    - (a) **Source-presence rule:** a target whose repo source does not exist is skipped (`SKIP: <path> (source missing)`), never reported as `CONFLICT`, and never modified. This includes the `CLAUDE.md` block when `rules/claude-workflow-block.md` is absent.
+    - (b) **Atomicity:** state whether `exit 7` is all-or-nothing (nothing applied) or partial (non-conflicting links applied). All-or-nothing is recommended.
+    - (c) **Update path:** add an `S1.5` scenario where the markers already exist and the block content changed. Expect `UPDATE_BLOCK`, `exit 0` without `--force-backup`, and the `<!-- gentle-ai:* -->` region `sha256sum`-identical. This is the path every future edit of `rules/claude-workflow-block.md` uses.
+    - (d) Add a test scenario for (a) in `tests/test_t1_prompts.sh`.
+
+#### Important
+
+- **N11 — Close `N2b` deterministically.** Remove the "or" from `S5.1.4` and the matching `T5` checkbox. Recommended split:
+  - (1) The automated check in `run_all.sh` / `verify_budgets.py` only extracts the `ai-workflow` block and diffs it against `rules/claude-workflow-block.md`. It never invokes `gentle-ai sync`, which keeps the `Ask First` boundary intact on every run.
+  - (2) The real survival proof is a one-time, human-approved `gentle-ai sync --agent claude-code` in `T5`, followed by that same check. The observed result is recorded in this handoff.
+  - Use an isolated-`HOME` fixture only if `gentle-ai sync` is first proven to honour `$HOME`.
+- **N12 — Real JSON output shape is unverified.** Struct tags prove that the fields exist in the binary, not what `-p --output-format json` prints. Add one manual, human-approved smoke check to `T2` (one real `claude -p --output-format json` call and one real `agy -p --output-format json` call, with a trivial prompt) and record the observed top-level keys here. Remove the unsupported `.session_id` / `.result` claim for `agy` from `A4`.
+
+#### Minor
+
+- **N13 (`S1.2`/`S1.3`, prompt lifecycle):**
+  - `--approve` silently clears a human-set `pinned`. Either keep `pinned` and warn, or document the override.
+  - Wrong-state calls (e.g. `--approve` on an `accepted` version) reuse `4 VERSION_NOT_FOUND`, which is misleading. Consider a distinct code (e.g. `9 VERSION_STATE_INVALID`).
+  - "2-strike rollback" (`S1.1`.2) is used but never defined. Define it or link where it is defined.
+- **N14 (`S2.3`/`S2.4`, worktrees):**
+  - `--cleanup-worktree` behaviour for an **unmerged** `wt/<name>` branch is unspecified. Recommended: keep the branch, remove only the worktree, and print a warning; or exit `8`.
+  - `S2.4`(b) requires `--prompt-id` (`exit 2`), but `S2.3`.3 calls `ai-delegate claude --cleanup-worktree feat-slice-1` without it. State that `--cleanup-worktree` is a standalone mode exempt from `--prompt-id` (and, ideally, from the agent argument).
+- **N15 (`S4.1`.3):** Claude Code subagent `tools` / `disallowedTools` are conventionally written as comma-separated strings. Confirm that the YAML list form `[Read, Grep, Glob]` is accepted by Claude Code `2.1.325` `[to verify]`, or use the string form.
+
+#### Requested next step
+
+1. **Antigravity:** resolve `N10` (blocking) and `N11`; preferably `N12`–`N15` in the same pass. Keep `Status: Draft`.
+2. **Claude Code:** short delta check limited to `S1.5`, `S5.1.4`, `T2`, `T4.7`, and `T5`. If `N10`/`N11` are closed, recommend human sign-off.
+
+### 2f. Resolution of Second Delta Re-Audit Findings `N10`–`N15` (`2026-11-14`)
+
+All **6 findings (`N10`–`N15`, including Blocking `N10` and Important `N11`–`N12`)** from Opus 5.5's second delta re-audit were resolved across `spec.md` and `tasks.md`:
+
+- **Acknowledged Binary Tag Correction (`A4`, `S2.1`, `N12`):**
+  - Confirmed Opus 5.5's correction: in step 206, `SessionId` came from `jetski/language_server_pb` internals, whereas `agy`'s own JSON struct tags are `conversation_id`, `conversationId`, and `response`. Removed the unsupported claim that `agy` emits `.session_id` / `.result` from `A4` and `S2.1`, and added a one-time human-approved live smoke check in `T2` (`claude -p --output-format json "Reply OK"` and `agy -p --output-format json "Reply OK"`) to record the exact runtime top-level keys in `handoff.md`.
+- **`N10` Resolved (`S1.5`, `T1`, `T2`, `T4.7` — Source-Presence Rule, All-or-Nothing Atomicity & `UPDATE_BLOCK`):**
+  - **(a) Source-presence rule (`S1.5.1`):** Any managed target whose repo source file/directory does not exist is skipped (`SKIP: <target> (source missing)`), **never** reported as `CONFLICT`, and **never** modified. When `sync-links` runs in `T2` and `T4.7` (before `T5` creates `rules/GEMINI.md` and `rules/claude-workflow-block.md`), pre-existing `~/.gemini/GEMINI.md` and `~/.claude/CLAUDE.md` are skipped cleanly (`exit 0` without `--force-backup`).
+  - **(b) All-or-nothing atomicity on `exit 7` (`S1.5.3`):** `sync-links` runs a two-phase preflight-then-apply check over all targets whose repo source exists; if any present-source target conflicts and `--force-backup` is omitted, it exits **`7` (`SYNC_CONFLICT`) before writing or linking any target**.
+  - **(c) In-place `UPDATE_BLOCK` (`S1.5.6`):** When `<!-- ai-workflow:start -->` and `<!-- ai-workflow:end -->` already exist in `~/.claude/CLAUDE.md` and `rules/claude-workflow-block.md` changes, `sync-links` (without `--force-backup`) prints `UPDATE_BLOCK`, updates the inclusive marker region in place, preserves `<!-- gentle-ai:* -->` `sha256sum`-identical, and exits `0`.
+  - **(d) Test coverage (`S1.5` & `T1`):** Expanded `tests/test_t1_prompts.sh` to cover all 6 scenarios (`HOME="$tmp_home" AI_WORKFLOW_ROOT="$tmp_repo"`): (1) missing-source skip, (2) `--dry-run`, (3) all-or-nothing `exit 7`, (4) initial `--force-backup` migration, (5) idempotency, and (6) in-place `UPDATE_BLOCK` without `--force-backup`.
+- **`N11` Resolved (`S5.1.4` & `T5` — Deterministic Split of `N2b`):**
+  - Removed the `"or"` from `S5.1.4` and `T5`:
+    - **(a) Automated check in `verify_budgets.py` / `run_all.sh`:** Extracts `<!-- ai-workflow:start -->`...`<!-- ai-workflow:end -->` from `~/.claude/CLAUDE.md` and diffs it against `rules/claude-workflow-block.md` (`exit 0`), **never** invoking `gentle-ai sync` during automated test runs.
+    - **(b) One-time human-approved survival proof in `T5`:** After `sync-links --force-backup` and initial `verify_budgets.py` pass GREEN, the agent requests explicit human approval to run `gentle-ai sync --agent claude-code` once, immediately re-runs `verify_budgets.py` + `run_all.sh`, and records the observed survival proof in `handoff.md`.
+- **`N13` Resolved (`S1.1.2`, `S1.2.2`, `S1.3` — Prompt Lifecycle Refinements):**
+  - Defined the **2-strike rollback** rule explicitly in `S1.1.2`.
+  - Specified in `S1.2.2` that `--approve <vN>` clears `pinned` to `null` only if `pinned` equaled the previous `accepted` safety version (or was `null`), and preserves any explicit human `pinned` override with `WARN: PINNED_OVERRIDE_ACTIVE (<pinned>)` on stderr.
+  - Added distinct exit code **`9` (`VERSION_STATE_INVALID`)** in `S1.3` when `--approve` or `--reject` is called on a version whose status is not `pending_review`.
+- **`N14` Resolved (`S2.3.3`, `S2.4` — Standalone Worktree Cleanup & Unmerged Branch Preservation):**
+  - Made `--cleanup-worktree <name>` a standalone mode exempt from `--prompt-id` (`S2.4b`).
+  - For a clean worktree whose `wt/<name>` branch has **unmerged** commits, `--cleanup-worktree` removes the worktree directory, **keeps branch `wt/<name>`**, prints `WARN: BRANCH_UNMERGED_KEPT (wt/<name>)` on stderr, and exits `0` (while a dirty worktree exits `8` `WORKTREE_CONFLICT`).
+- **`N15` Resolved (`S4.1.3` & `T4.1` — Comma-Separated String Format for Claude Code Agent Tools):**
+  - Verified `/home/fede/.claude/agents/jd-judge-a.md` on disk (`tools: Read, Glob, Grep`) and updated `S4.1.3` / `T4.1` to use comma-separated strings (`tools: Read, Grep, Glob` and `disallowedTools: Write, Edit, MultiEdit, Bash`) for Claude Code alongside Antigravity's `enabledTools` / `disabledTools`.
+- **Resolution:** `All N10–N15 resolved — Ready for Claude Code short delta check (S1.5, S5.1.4, T2, T4.7, T5) and Human Sign-Off (Status: Approved)`
+
 ---
 
 ## 3. Delegation Sessions

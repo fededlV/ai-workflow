@@ -35,9 +35,9 @@ Replace the legacy v1 single-track workflow (*"Gemini = Docs Only, Claude = Code
   - `~/.gentle-ai/state.json` registers `["claude-code", "antigravity"]` with `"rdd_mode": "on"`.
   - In `gentle-ai 4.5.0`, native immutable RDD transport (`gentle-ai review status --contract gentle-ai.review-integration/v2 --agent <agent>`) is supported for `--agent claude-code` (whereas `--agent antigravity` returns `immutable_review_transport_unsupported`). On Antigravity, verification runs through Gentle-AI 4.5.0's `Delegated Verification Gate` (`jd-judge-*` or `define_subagent` with `EnableWriteTools: false`) or delegates via `ai-delegate gemini` (`--mode plan`).
   - Because `gentle-ai sync --agent claude-code` mutates `~/.gentle-ai/state.json` and `~/.claude/CLAUDE.md` (an `Ask First` boundary in `AGENTS.md`), `T0` treats `gentle-ai sync --agent claude-code` as an **explicit human-approval checkpoint** executed only after `/home/fede/.ai-setup-backup/t0-v2-bootstrap/` is verified via `scripts/restore-backup.sh --verify`.
-- `A4 (Verified Local Binaries & Antigravity CLI Migration — Resolves B2, M1, N3):`
+- `A4 (Verified Local Binaries & Antigravity CLI Migration — Resolves B2, M1, N3, N12):`
   - Claude CLI: `/home/fede/.local/bin/claude` (`>= 2.1.323`, verified `2.1.325`), overridable in tests via `AI_DELEGATE_CLAUDE_BIN`; supports `-p`, `--output-format json` (emitting `.session_id` and `.result`), `--model`, `--effort`, `--permission-mode <plan|acceptEdits>`, `--resume <session-id>`.
-  - Antigravity CLI (`agy`): `/home/fede/.local/bin/agy` (active replacement for deprecated `@google/gemini-cli`), overridable in tests via `AI_DELEGATE_AGY_BIN`; supports `-p`, `--output-format json` (emitting `.conversation_id` / `.conversationId` / `.session_id` and `.response` / `.result`), `--model <id>`, `--effort <low|medium|high|xhigh|max>`, `--mode <plan|accept-edits|auto>`, and `--conversation <id>` (symmetric session resume by ID).
+  - Antigravity CLI (`agy`): `/home/fede/.local/bin/agy` (active replacement for deprecated `@google/gemini-cli`), overridable in tests via `AI_DELEGATE_AGY_BIN`; supports `-p`, `--output-format json` (binary struct tags verified for `conversation_id`, `conversationId`, and `response`; observed runtime top-level keys verified via `T2` smoke check), `--model <id>`, `--effort <low|medium|high|xhigh|max>`, `--mode <plan|accept-edits|auto>`, and `--conversation <id>` (symmetric session resume by ID).
   - Gentle-AI CLI: `/home/fede/.local/bin/gentle-ai` (`v4.5.0`).
   - Code Graph MCPs: `codebase-memory` in Antigravity and `codegraph` in Claude Code.
 - `A5 (Budget Scoping on ~/.claude/CLAUDE.md — Resolves B1):`
@@ -109,53 +109,61 @@ Inherited from `/home/fede/.config/ai-workflow/AGENTS.md` (`## Commands`):
     3. In a temporary Git repo (`mktemp -d`) initialized with 1 commit (`git commit -m init`) plus 1 modified tracked file, `gentle-ai review status --cwd "$tmpd" --contract gentle-ai.review-integration/v2 --agent claude-code --next-transition` exits `0` and outputs `.next_transition.kind == "start"` (no longer `managed_assets_outdated`).
 
 ### `S1`: Versioned Prompt Library, Resolution CLI & `sync-links` (`T1`)
-- **`S1.1` (Complete Prompt Schema, `max_lines` Validation & Retro Tie-Breaker — Resolves I5, N6):**
+- **`S1.1` (Complete Prompt Schema, `max_lines` Validation, 2-Strike Rollback & Retro Tie-Breaker — Resolves I5, N6, N13):**
   - **Given:** The 7 prompt files under `prompts/` (`architect/spec-challenge.md`, `architect/adr-draft.md`, `builder/tdd-slice.md`, `builder/hotfix-tier1.md`, `reviewer/adversarial-diff-review.md`, `reviewer/security-audit.md`, `qa/browser-e2e.md`).
   - **When:** `python3 tests/validate_schemas.py --prompts` runs.
   - **Then:**
     1. Every file contains valid YAML frontmatter with closed allowed keys (`id`, `model_targets`, `current`, `pinned`, `max_lines`, `versions`), where `id` matches `<role>/<task>`, `max_lines` is `60`, each entry in `versions` contains required keys (`version`, `created`, `source` $\in$ `{initial,retro,manual}`, `status` $\in$ `{accepted,pending_review,reverted}`) and optional keys (`task`, `rdd_receipt`, `finding_category`, `metric_delta`), and each version body delimited by `^## (v[0-9]+)$` has `<= max_lines` non-delimiter lines.
-    2. `prompts/README.md` and `sdlc-release-and-observability` document the deterministic Prompt Retro comparison rule: metrics are derived from git/test outputs (`rdd_findings_count`, `test_failures_before_green`, `fixup_diff_lines` from `git diff --shortstat`), and a `fixup_diff_lines` delta of `<= 15` lines when both `rdd_findings_count == 0` and `test_failures_before_green == 0` is treated as a **tie** (never triggering a false-positive 2-strike rollback).
-- **`S1.2` (Isolated `pinned ?? current` Resolution & Review Queue Promotion/Rejection — Resolves I4, N6):**
+    2. `prompts/README.md` and `sdlc-release-and-observability` document the deterministic Prompt Retro comparison and **2-strike rollback** rules:
+       - Metrics are derived from git/test outputs (`rdd_findings_count`, `test_failures_before_green`, `fixup_diff_lines` from `git diff --shortstat`).
+       - **Tie-breaker:** A `fixup_diff_lines` delta of `<= 15` lines when both `rdd_findings_count == 0` and `test_failures_before_green == 0` is treated as a **tie** (not a regression).
+       - **2-strike rollback definition:** When a newly promoted or `pending_review` version `v(n)` is used across two consecutive tasks (`T_a`, `T_b` recorded in `## Prompt Versions`) and **both** tasks exhibit worse objective metrics than `v(n-1)`'s baseline (`rdd_findings_count > baseline`, or `test_failures_before_green > baseline`, or `fixup_diff_lines - baseline > 15`), Prompt Retro marks `v(n)` as `status: reverted`, restores `current: v(n-1)`, and clears the temporary safety pin (`pinned: null`).
+- **`S1.2` (Isolated `pinned ?? current` Resolution & Review Queue Promotion/Rejection — Resolves I4, N6, N13):**
   - **Given:** An isolated `mktemp -d` directory passed via `AI_WORKFLOW_PROMPTS_DIR` containing a fixture prompt `builder/tdd-slice.md` with `current: v2` (`status: pending_review`) and `pinned: v1` (`status: accepted`).
   - **When:**
     1. `AI_WORKFLOW_PROMPTS_DIR="$tmpd" ai-workflow prompts resolve builder/tdd-slice [--meta]` and `AI_WORKFLOW_PROMPTS_DIR="$tmpd" ai-workflow prompts review` are executed.
     2. `AI_WORKFLOW_PROMPTS_DIR="$tmpd" ai-workflow prompts review builder/tdd-slice --approve v2` is executed (and on a second copy, `--reject v2` is executed).
   - **Then:**
     1. Initially, `resolve --meta` outputs `builder/tdd-slice@v1`, `resolve` outputs the exact `## v1` body, and `prompts review` outputs `builder/tdd-slice@v2 [pending_review]`.
-    2. Running `prompts review builder/tdd-slice --approve v2` updates `v2` in `versions` from `status: pending_review` to `status: accepted`, sets `current: v2` and `pinned: null`, and subsequent `resolve --meta` outputs `builder/tdd-slice@v2`.
-    3. Running `prompts review builder/tdd-slice --reject v2` updates `v2` to `status: reverted`, sets `current: v1` (the latest `accepted` version) and `pinned: null`, and subsequent `resolve --meta` outputs `builder/tdd-slice@v1`.
-- **`S1.3` (Deterministic Error Codes for `ai-workflow prompts` — Resolves I9):**
+    2. Running `prompts review builder/tdd-slice --approve v2` updates `v2` in `versions` from `status: pending_review` to `status: accepted` and sets `current: v2`. If `pinned` equaled the previous `accepted` safety version (`v1`) or was `null`, `pinned` is cleared to `null` (so `resolve --meta` outputs `builder/tdd-slice@v2`); if `pinned` was explicitly set by a human to a different version, `pinned` is preserved and `WARN: PINNED_OVERRIDE_ACTIVE (<pinned>)` is printed on stderr.
+    3. Running `prompts review builder/tdd-slice --reject v2` updates `v2` to `status: reverted`, sets `current: v1` (the latest `accepted` version) and clears the temporary safety pin (`pinned: null`), and subsequent `resolve --meta` outputs `builder/tdd-slice@v1`.
+- **`S1.3` (Deterministic Error Codes for `ai-workflow prompts` — Resolves I9, N13):**
   - **Given:** Invalid inputs to `ai-workflow prompts`.
-  - **When:** Invoked with an unknown prompt ID (`resolve unknown/id`) or a prompt file whose `pinned: v99` has no `## v99` section, or `review <id> --approve v99` where `v99` is missing or not `pending_review`.
-  - **Then:** Unknown prompt ID exits `3` (`PROMPT_NOT_FOUND` on stderr); missing or non-matching target version exits `4` (`VERSION_NOT_FOUND` on stderr).
+  - **When:** Invoked with (a) an unknown prompt ID (`resolve unknown/id`), (b) a prompt file whose `pinned: v99` has no `## v99` section or `--approve v99` where `v99` is absent, or (c) `review <id> --approve v1` / `--reject v1` where `v1` exists in `versions` but its `status` is not `pending_review` (e.g. already `accepted` or `reverted`).
+  - **Then:** (a) exits **`3`** (`PROMPT_NOT_FOUND` on stderr); (b) exits **`4`** (`VERSION_NOT_FOUND` on stderr); (c) exits **`9`** (`VERSION_STATE_INVALID` on stderr).
 - **`S1.4` (Prompt Retro Write-Boundary Enforcement — Resolves I13):**
   - **Given:** A temporary Git repo with a commit modifying a file outside `prompts/` (e.g. `GLOBAL_RULES.md`).
   - **When:** `ai-workflow prompts check-boundary HEAD~1` is run in that repo.
   - **Then:** It exits non-zero (`exit 6`, `BOUNDARY_VIOLATION` on stderr), whereas a commit modifying only `prompts/builder/tdd-slice.md` exits `0`.
-- **`S1.5` (`ai-workflow sync-links` Idempotency, Conflict Policy, Marker Injection & `--dry-run` in Isolated `HOME` — Resolves N1):**
-  - **Given:** An isolated `HOME="$(mktemp -d)"` containing a simulated `~/.gemini/GEMINI.md` (regular file) and `~/.claude/CLAUDE.md` (lines 1–29 legacy preamble + lines 30+ `<!-- gentle-ai:persona -->`...`<!-- /gentle-ai:codegraph-guidance -->` blocks).
-  - **When:** `HOME="$tmp_home" ai-workflow sync-links` is tested across 4 scenarios in `tests/test_t1_prompts.sh`:
-    1. `--dry-run` without `--force-backup`, and `--dry-run --force-backup`.
-    2. Real run without `--force-backup` when regular file `~/.gemini/GEMINI.md` or unmarked preamble in `~/.claude/CLAUDE.md` exists.
-    3. Real run with `--force-backup --backup-dir "$tmp_home/backup"`.
-    4. Immediate second run of `HOME="$tmp_home" ai-workflow sync-links` (without `--force-backup`).
+- **`S1.5` (`ai-workflow sync-links` Source-Presence Rule, All-or-Nothing Atomicity, `UPDATE_BLOCK`, Idempotency & `--dry-run` in Isolated `HOME` — Resolves N1, N10):**
+  - **Given:** An isolated `HOME="$(mktemp -d)"` containing a simulated `~/.gemini/GEMINI.md` (regular file) and `~/.claude/CLAUDE.md` (lines 1–29 legacy preamble + lines 30+ `<!-- gentle-ai:persona -->`...`<!-- /gentle-ai:codegraph-guidance -->` blocks), and a repo root override `AI_WORKFLOW_ROOT="$tmp_repo"`.
+  - **When:** `HOME="$tmp_home" AI_WORKFLOW_ROOT="$tmp_repo" ai-workflow sync-links` is tested across 6 scenarios in `tests/test_t1_prompts.sh`:
+    1. **Missing-Source Skip (`N10a` — simulates `T2` and `T4.7` before `T5`):** `$tmp_repo` has `bin/*` and `plugins/sdlc-studio/*`, but `rules/GEMINI.md` and `rules/claude-workflow-block.md` do **not** exist yet. Run `sync-links` without `--force-backup`.
+    2. **`--dry-run`:** Populate `rules/GEMINI.md` and `rules/claude-workflow-block.md` in `$tmp_repo`, then run `--dry-run` (with and without `--force-backup`).
+    3. **All-or-Nothing Conflict Refusal (`N10b` — `exit 7`):** Remove `$tmp_home/.local/bin/ai-workflow` so one valid link target is pending while regular file `$tmp_home/.gemini/GEMINI.md` conflicts, and run `sync-links` without `--force-backup`.
+    4. **Initial Migration (`--force-backup --backup-dir "$tmp_home/backup"`):** Run `sync-links --force-backup --backup-dir "$tmp_home/backup"`.
+    5. **Idempotency:** Immediate second run of `sync-links` (without `--force-backup`).
+    6. **In-Place `UPDATE_BLOCK` (`N10c`):** Append a comment line inside `$tmp_repo/rules/claude-workflow-block.md` (keeping `<!-- ai-workflow:start -->`...`<!-- ai-workflow:end -->`) and run `sync-links` **without `--force-backup`**.
   - **Then:**
-    1. **`--dry-run`:** Prints planned actions (`LINK`, `BACKUP`, `UPDATE_BLOCK`, `NOOP`) to stdout and leaves `$tmp_home` 100% unmodified.
-    2. **Conflict Refusal (`exit 7`):** Without `--force-backup`, when a target path exists and is not the expected symlink (or `~/.claude/CLAUDE.md` has a non-empty preamble before `<!-- gentle-ai:` without `<!-- ai-workflow:start -->` markers), `sync-links` refuses to overwrite, prints `CONFLICT: <path>` on stderr, and exits **`7`** (`SYNC_CONFLICT`).
-    3. **Backup & Replace (`--force-backup`):** Saves conflicting files into `$tmp_home/backup/`, replaces `~/.gemini/GEMINI.md` with a symlink to `rules/GEMINI.md`, links `~/.local/bin/*`, `~/.gemini/config/plugins/sdlc-studio`, `~/.claude/skills/*`, and `~/.claude/agents/adversarial-verifier.md` (for all existing repo sources), and replaces the preamble before the first `<!-- gentle-ai:` line in `~/.claude/CLAUDE.md` with `rules/claude-workflow-block.md` (`<!-- ai-workflow:start -->`...`<!-- ai-workflow:end -->`). Every byte from the first `<!-- gentle-ai:` line to EOF in `~/.claude/CLAUDE.md` is **byte-identical (`sha256sum` match)** before and after `sync-links`.
-    4. **Idempotency:** The second run exits `0`, prints `STATUS: OK (0 changes)`, and modifies zero files or mtimes.
+    1. **Source-Presence Rule (`N10a`):** Any managed target whose repo source file/directory does not exist is skipped (`SKIP: <target> (source missing)` on stdout), **never** reported as `CONFLICT`, and **never** modified. Scenario 1 links `bin/*` and `plugins/*`, leaves pre-existing regular `~/.gemini/GEMINI.md` and unmarked `~/.claude/CLAUDE.md` untouched, and exits `0`.
+    2. **`--dry-run`:** Prints planned actions (`LINK`, `BACKUP`, `UPDATE_BLOCK`, `SKIP`, `NOOP`) to stdout and leaves `$tmp_home` 100% unmodified.
+    3. **All-or-Nothing Atomicity on `exit 7` (`N10b`):** `sync-links` executes a two-phase preflight-then-apply check over all targets whose repo source exists. In Scenario 3, without `--force-backup`, it prints `CONFLICT: <path>` on stderr and exits **`7`** (`SYNC_CONFLICT`) **before writing or linking any target** (`$tmp_home/.local/bin/ai-workflow` remains uncreated — strict all-or-nothing atomicity).
+    4. **Backup & Replace (`--force-backup`):** Scenario 4 saves conflicting files into `$tmp_home/backup/`, replaces `~/.gemini/GEMINI.md` with a symlink to `rules/GEMINI.md`, links all present repo sources, and replaces the preamble strictly before the first `<!-- gentle-ai:` line in `~/.claude/CLAUDE.md` with `rules/claude-workflow-block.md`. Every byte from the first `<!-- gentle-ai:` line to EOF in `~/.claude/CLAUDE.md` is **byte-identical (`sha256sum` match)** before and after.
+    5. **Idempotency:** Scenario 5 exits `0`, prints `STATUS: OK (0 changes)`, and modifies zero files or mtimes.
+    6. **In-Place `UPDATE_BLOCK` (`N10c`):** When `<!-- ai-workflow:start -->` and `<!-- ai-workflow:end -->` already exist in `~/.claude/CLAUDE.md` and `rules/claude-workflow-block.md` changes, Scenario 6 (without `--force-backup`) prints `UPDATE_BLOCK`, updates the inclusive marker region in place, keeps the `<!-- gentle-ai:* -->` region `sha256sum`-identical, and exits `0`.
 
 ### `S2`: Symmetric Delegation Bridge `bin/ai-delegate` (`T2`)
-- **`S2.1` (Real Execution JSON Capture, Read-Only `--dry-run`, `--record-only`, Canonical Agent Names & Role-Scoped Permissions — Resolves B2, I4, I6, I7, N3, N7):**
+- **`S2.1` (Real Execution JSON Capture, Live Smoke Check, Read-Only `--dry-run`, `--record-only`, Canonical Agent Names & Role-Scoped Permissions — Resolves B2, I4, I6, I7, N3, N7, N12):**
   - **Given:** An isolated `mktemp -d` directory with `AI_WORKFLOW_SPECS_DIR="$tmpd/specs"` and `specs/demo/handoff.md`.
   - **When:**
     1. `ai-delegate claude --prompt-id builder/tdd-slice --spec demo --task T1 --model sonnet --effort medium --dry-run "Build T1"` runs.
     2. `ai-delegate agy --prompt-id reviewer/adversarial-diff-review --spec demo --task T1 --model gemini-4-argon-high --effort high --record-only --mock-session-id conv-999 "Review T1"` runs.
-    3. Real execution runs (without `--dry-run` or `--record-only`) using mock CLI executables injected via `AI_DELEGATE_CLAUDE_BIN` (emitting `{"session_id":"real-claude-42","result":"Done"}`) and `AI_DELEGATE_AGY_BIN` (emitting `{"conversation_id":"real-agy-84","response":"Clean"}`), plus a third run where the mock CLI emits `{}` (missing session ID field).
+    3. Real execution runs (without `--dry-run` or `--record-only`) using mock CLI executables injected via `AI_DELEGATE_CLAUDE_BIN` (emitting `{"session_id":"real-claude-42","result":"Done"}`) and `AI_DELEGATE_AGY_BIN` (emitting `{"conversation_id":"real-agy-84","response":"Clean"}`), plus a third run where the mock CLI emits `{}` (missing ID field).
+    4. During `T2`, a one-time, human-approved live smoke check runs `claude -p --output-format json "Reply OK"` and `agy -p --output-format json "Reply OK"` and records the observed top-level JSON keys in `specs/workflow-v2-bootstrap/handoff.md`.
   - **Then:**
     1. `--dry-run` exits `0`, prints the compiled `claude -p --output-format json --model sonnet --effort medium --permission-mode acceptEdits --append-system-prompt-file ...` command, and **leaves `specs/demo/handoff.md` completely unmodified**.
     2. `--record-only` normalizes the `agy` CLI alias to canonical agent name **`gemini`**, maps `reviewer/*` to read-only mode (`agy -p --output-format json --model gemini-4-argon-high --effort high --mode plan`), appends `reviewer/adversarial-diff-review@v1` to `## Prompt Versions`, and upserts `| T1 | gemini | gemini-4-argon-high | conv-999 | - | <date> |` in `## Delegation Sessions`.
-    3. On real execution, `ai-delegate` passes `--output-format json` to `claude` and `agy`, extracts `.session_id` (for `claude`) and `.conversation_id // .conversationId // .session_id // .sessionId` (for `gemini`/`agy`) via `jq -r`, prints `.result // .response // .text` to stdout, and persists `real-claude-42` / `real-agy-84` into `## Delegation Sessions`. When the ID field is missing (`{}`), it records `-` as the `Session ID`, prints `WARN: SESSION_ID_MISSING` on stderr, and exits with the CLI's exit code without inventing a session ID.
+    3. On real execution, `ai-delegate` passes `--output-format json` to `claude` and `agy`, extracts `.session_id` (for `claude`) and `.conversation_id // .conversationId` (for `gemini`/`agy`) via unified `jq -r '.session_id // .conversation_id // .conversationId // empty'`, prints `.result // .response // .text` to stdout, and persists `real-claude-42` / `real-agy-84` into `## Delegation Sessions`. When the ID field is missing (`{}`), it records `-` as the `Session ID`, prints `WARN: SESSION_ID_MISSING` on stderr, and exits with the CLI's exit code without inventing a session ID.
     4. Neither command ever emits `--dangerously-skip-permissions` or `--yolo`.
 - **`S2.2` (Symmetric Session Resume, Model-Switch Reset & In-Place Row Upsert — Resolves B2, I9, N8):**
   - **Given:** `specs/demo/handoff.md` has recorded sessions `| T1 | claude | sonnet | sess-123 | - | <date> |` and `| T1 | gemini | gemini-4-argon-high | conv-999 | - | <date> |`.
@@ -164,21 +172,21 @@ Inherited from `/home/fede/.config/ai-workflow/AGENTS.md` (`## Commands`):
     2. `ai-delegate gemini --prompt-id reviewer/adversarial-diff-review --spec demo --task T1 --model gemini-4-argon-high --dry-run "Continue"` runs.
     3. `ai-delegate claude --prompt-id builder/tdd-slice --spec demo --task T1 --model opus --record-only --mock-session-id sess-opus-456 "Escalate model"` runs.
   - **Then:** (1) includes `--resume sess-123`; (2) includes `--conversation conv-999`; (3) omits `--resume` because the requested model (`opus`) differs from the recorded session's model (`sonnet`), and **replaces (upserts) the existing `(T1, claude)` row in place** in `## Delegation Sessions` with `| T1 | claude | opus | sess-opus-456 | - | <date> |` (leaving exactly one `(T1, claude)` row in `## Delegation Sessions`, while appending the new invocation to `## Prompt Versions`).
-- **`S2.3` (Sibling Git Worktree Creation, Reuse, Conflict Detection & Cleanup — Resolves I8, N6, N9):**
+- **`S2.3` (Sibling Git Worktree Creation, Reuse, Conflict Detection & Standalone Cleanup — Resolves I8, N6, N9, N14):**
   - **Given:** A temporary Git repository at `<tmp>/myrepo` with at least 1 commit at `HEAD`.
   - **When:**
     1. `ai-delegate claude --prompt-id builder/tdd-slice --worktree feat-slice-1 --record-only --mock-session-id sess-wt1 "Work in worktree"` is executed inside `<tmp>/myrepo`.
     2. The same command is executed a second time (worktree reuse).
-    3. `ai-delegate claude --cleanup-worktree feat-slice-1` is executed inside `<tmp>/myrepo`.
-    4. A non-worktree directory `<tmp>/myrepo-worktrees/bad-wt` is created manually and `ai-delegate claude --prompt-id builder/tdd-slice --worktree bad-wt --record-only --mock-session-id x "Fail"` runs.
+    3. Standalone cleanup `ai-delegate --cleanup-worktree feat-slice-1` (or `ai-delegate claude --cleanup-worktree feat-slice-1`, exempt from `--prompt-id`) is executed inside `<tmp>/myrepo` both when `wt/feat-slice-1` is merged and (on a second worktree `feat-unmerged`) when `wt/feat-unmerged` has an unmerged commit.
+    4. A non-worktree directory `<tmp>/myrepo-worktrees/bad-wt` is created manually (or a worktree has uncommitted changes) and `--worktree bad-wt` / `--cleanup-worktree dirty-wt` runs.
   - **Then:**
     1. On (1), a git worktree rooted at current `HEAD` is created at the sibling path `<tmp>/myrepo-worktrees/feat-slice-1` on branch `wt/feat-slice-1`, and the delegated command executes with working directory `<tmp>/myrepo-worktrees/feat-slice-1`.
     2. On (2), the existing valid worktree on branch `wt/feat-slice-1` is reused cleanly (`exit 0`).
-    3. On (3), `--cleanup-worktree feat-slice-1` removes the worktree `<tmp>/myrepo-worktrees/feat-slice-1` and deletes merged branch `wt/feat-slice-1` (`exit 0`).
-    4. On (4), when the target path or branch exists but is not a valid worktree for `wt/bad-wt` (or `--cleanup-worktree` is called on a dirty worktree), `ai-delegate` exits **`8`** (`WORKTREE_CONFLICT` on stderr).
-- **`S2.4` (Failure Modes & Exit Codes — Resolves I9):**
-  - **Given:** Invalid calls to `ai-delegate`.
-  - **When:** Called with (a) unknown agent `ai-delegate foo`, (b) missing `--prompt-id`, (c) `--spec demo` without `--task`, or (d) `--spec missing-slug` where `handoff.md` does not exist.
+    3. On (3), `--cleanup-worktree` is a standalone mode that does **not** require `--prompt-id`: for a clean worktree whose branch `wt/<name>` is merged, it removes `<tmp>/myrepo-worktrees/<name>` and deletes `wt/<name>` (`exit 0`); if `wt/<name>` has **unmerged** commits, it removes the clean worktree directory, **keeps branch `wt/<name>`**, prints `WARN: BRANCH_UNMERGED_KEPT (wt/<name>)` on stderr, and exits `0`.
+    4. On (4), when the target path exists and is not a valid worktree for `wt/<name>`, or `--cleanup-worktree` is called on a worktree with uncommitted changes, `ai-delegate` exits **`8`** (`WORKTREE_CONFLICT` on stderr).
+- **`S2.4` (Failure Modes & Exit Codes — Resolves I9, N14):**
+  - **Given:** Invalid calls to `ai-delegate` (when `--cleanup-worktree` is not passed).
+  - **When:** Called with (a) unknown agent `ai-delegate foo`, (b) missing `--prompt-id` (outside `--cleanup-worktree` mode), (c) `--spec demo` without `--task`, or (d) `--spec missing-slug` where `handoff.md` does not exist.
   - **Then:** (a), (b), and (c) exit `2` (`USAGE_ERROR` on stderr); (d) exits `5` (`HANDOFF_INVALID` on stderr).
 
 ### `S3`: Project Bootstrap Templates (`T3`)
@@ -192,15 +200,15 @@ Inherited from `/home/fede/.config/ai-workflow/AGENTS.md` (`## Commands`):
     4. Neither `<tmpdir>/GEMINI.md` nor `<tmpdir>/CLAUDE.md` contains `"Docs Only"` or `"NO Implementation Code"`.
 
 ### `S4`: `sdlc-studio` Plugin (`agentskills/agentskills`), Symlinks & Anti-Duplication (`T4`)
-- **`S4.1` (`plugin.json` Closed Key Set, Dual-Runtime Read-Only Verifier & `agentskills/agentskills` Schema Validation — Resolves I10, I11, N4, N5):**
+- **`S4.1` (`plugin.json` Closed Key Set, Dual-Runtime Read-Only Verifier & `agentskills/agentskills` Schema Validation — Resolves I10, I11, N4, N5, N15):**
   - **Given:** `plugins/sdlc-studio/` in the repo containing `plugin.json`, `agents/adversarial-verifier.md`, and the 6 skills (`sdlc-intake-and-spec`, `sdlc-model-router`, `sdlc-tdd-builder`, `sdlc-qa-and-browser`, `sdlc-security-and-adversarial-review`, `sdlc-release-and-observability`).
   - **When:** `python3 tests/validate_schemas.py --skills` runs.
   - **Then:**
     1. `plugin.json` is valid JSON with `name: "sdlc-studio"`, valid semver `version`, non-empty `description`, and every top-level key belongs to the explicit closed set `{"name", "version", "description", "displayName", "author", "license", "keywords", "homepage", "repository", "logo", "category", "suggestedPrompts", "skills", "extensions", "disabled", "$schema"}`.
     2. Every `SKILL.md` has YAML frontmatter with `name` matching `^[a-z0-9]+(-[a-z0-9]+)*$` (`<= 64` chars) and identical to its parent directory name, non-empty `description` (`<= 1024` chars), and only specification-allowed frontmatter keys (`name`, `description`, `license`, `compatibility`, `metadata`, `allowed-tools`).
-    3. `agents/adversarial-verifier.md` has YAML frontmatter declaring both Claude Code read-only keys (`tools: [Read, Grep, Glob]`, `disallowedTools: [Write, Edit, MultiEdit, Bash]`) and Antigravity read-only keys (`enabledTools: [read_file, grep_search, find_by_name]`, `disabledTools: [write_file, edit_file, run_command]`).
+    3. `agents/adversarial-verifier.md` has YAML frontmatter declaring both Claude Code comma-separated string keys (`tools: Read, Grep, Glob`, `disallowedTools: Write, Edit, MultiEdit, Bash`, matching verified `~/.claude/agents/jd-judge-a.md`) and Antigravity list keys (`enabledTools: [read_file, grep_search, find_by_name]`, `disabledTools: [write_file, edit_file, run_command]`).
     4. **Runtime Read-Only Enforcement & Evidence Contract (`N4`):** `agents/adversarial-verifier.md` and `sdlc-security-and-adversarial-review/SKILL.md` explicitly specify that:
-       - In **Claude Code**, runtime read-only behavior is enforced by `~/.claude/agents/adversarial-verifier.md` (`disallowedTools: [Write, Edit, MultiEdit, Bash]`) and `--permission-mode plan` in `ai-delegate claude`.
+       - In **Claude Code**, runtime read-only behavior is enforced by `~/.claude/agents/adversarial-verifier.md` (`disallowedTools: Write, Edit, MultiEdit, Bash`) and `--permission-mode plan` in `ai-delegate claude`.
        - In **Antigravity**, runtime read-only behavior is enforced by invoking `define_subagent` with `EnableWriteTools: false` (or built-in read-only `jd-judge-a`/`jd-judge-b`) or delegating via `ai-delegate gemini` (`--mode plan`).
        - Because shell execution (`Bash` / `run_command`) is disabled in the verifier to prevent state mutation, **the Parent/Builder Agent runs all test suites, linters, and verification probes beforehand** and supplies their exact command outputs alongside `git diff` and `spec.md` (`S#`) to `adversarial-verifier`.
 - **`S4.2` (Cross-Environment Symlink Discovery & Legacy Subagent Exclusion — Resolves I10, I11):**
@@ -217,20 +225,22 @@ Inherited from `/home/fede/.config/ai-workflow/AGENTS.md` (`## Commands`):
   - **Then:** Zero lines are duplicated between `GLOBAL_RULES.md` and any `SKILL.md` (`exit 0`).
 
 ### `S5`: Global Rules Finalization, Byte/Line Budgets & `gentle-ai sync` Survival (`T5`)
-- **`S5.1` (Scoped Budgets, Deterministic Markers & Survival Across `gentle-ai sync` — Resolves B1, I12, M6, N2):**
+- **`S5.1` (Scoped Budgets, Deterministic Markers & Survival Across `gentle-ai sync` — Resolves B1, I12, M6, N2, N11):**
   - **Given:** A pre-`T5` backup saved to `/home/fede/.ai-setup-backup/t5-pre-global-rules/`, and updated `GLOBAL_RULES.md`, `rules/GEMINI.md` ($\rightarrow$ `~/.gemini/GEMINI.md`), and `rules/claude-workflow-block.md` (synced between `<!-- ai-workflow:start -->` and `<!-- ai-workflow:end -->` in `~/.claude/CLAUDE.md` via `ai-workflow sync-links --force-backup`).
-  - **When:** `python3 tests/verify_budgets.py` and the `gentle-ai sync` preservation test run.
+  - **When:** `python3 tests/verify_budgets.py` runs (and the one-time human-approved `gentle-ai sync --agent claude-code` check runs in `T5`).
   - **Then:**
     1. `GLOBAL_RULES.md` (full file), `~/.gemini/GEMINI.md` (full file), and the `<!-- ai-workflow:start -->`...`<!-- ai-workflow:end -->` block of `~/.claude/CLAUDE.md` each measure `<= 200` lines and `<= 24,000` bytes, while all `<!-- gentle-ai:... -->` blocks in `~/.claude/CLAUDE.md` remain byte-identical.
     2. None of those three checked targets contains `"NO Implementation Code"` or `"Docs Only"`.
     3. All three checked targets contain the 5 required deterministic markers: `## High-Risk Surfaces`, `Tier 1`, `adversarial-verifier`, `gentle-ai review mode`, and `~/.config/ai-workflow/prompts/`.
-    4. **Survival Across `gentle-ai sync` (`N2b`):** After running `gentle-ai sync --agent claude-code` (tested in an isolated `HOME` fixture or following human-approved sync), `python3 tests/verify_budgets.py` still exits `0` and `awk '/^<!-- ai-workflow:start -->$/{f=1} f{print} /^<!-- ai-workflow:end -->$/{exit}' ~/.claude/CLAUDE.md | diff -u rules/claude-workflow-block.md -` exits `0` (proving `gentle-ai sync` rewrites only `<!-- gentle-ai:* -->` sections and preserves the `ai-workflow` block byte-for-byte).
+    4. **Block Diff & One-Time Human-Approved `gentle-ai sync` Survival Proof (`N2b`, `N11`):**
+       - **(a) Automated check in `verify_budgets.py` / `run_all.sh`:** Extracts the `<!-- ai-workflow:start -->`...`<!-- ai-workflow:end -->` region of `~/.claude/CLAUDE.md` and asserts zero diff against `rules/claude-workflow-block.md` (`awk '/^<!-- ai-workflow:start -->$/{f=1} f{print} /^<!-- ai-workflow:end -->$/{exit}' ~/.claude/CLAUDE.md | diff -u rules/claude-workflow-block.md -` exits `0`). The automated test suite **never** invokes `gentle-ai sync`, preserving the `Ask First` boundary on every test run.
+       - **(b) One-Time Human-Approved Survival Proof in `T5`:** During `T5`, after `sync-links --force-backup` and initial `verify_budgets.py` pass GREEN, the agent requests explicit human approval to execute `gentle-ai sync --agent claude-code` once, immediately re-runs `python3 tests/verify_budgets.py`, and records the observed `exit 0` and zero-diff output in `specs/workflow-v2-bootstrap/handoff.md`.
 
 ---
 
 ## 6. Risks, Edge Cases & Failure Modes
 
-- **Risk 1 (`gentle-ai sync` overwriting top of `~/.claude/CLAUDE.md`):** Mitigated by storing the canonical header in `rules/claude-workflow-block.md` and syncing it cleanly into `<!-- ai-workflow:start -->`...`<!-- ai-workflow:end -->` via `ai-workflow sync-links`.
+- **Risk 1 (`gentle-ai sync` overwriting top of `~/.claude/CLAUDE.md`):** Mitigated by storing the canonical header in `rules/claude-workflow-block.md`, syncing it cleanly into `<!-- ai-workflow:start -->`...`<!-- ai-workflow:end -->` via `ai-workflow sync-links`, and verifying survival in `S5.1.4`.
 - **Risk 2 (Deprecated `@google/gemini-cli` in NVM):** Mitigated by routing `ai-delegate gemini` directly to `/home/fede/.local/bin/agy` (`Antigravity CLI`).
 - **Risk 3 (Prompt bloat over time):** Mitigated by enforcing `max_lines: 60` in YAML frontmatter via `validate_schemas.py` and `ai-workflow prompts check-boundary`.
 - **Risk 4 (Oversized commit in `T4`):** Mitigated by splitting `T4` into 7 atomic commits (`T4.1`–`T4.7`, each `<= 400` lines) inside the `~/.config/ai-workflow` Git repository.
@@ -247,4 +257,4 @@ Inherited from `/home/fede/.config/ai-workflow/AGENTS.md` (`## Commands`):
 
 ## 8. Open Questions
 
-- None. All initial audit findings (`B1`–`B4`, `I1`–`I13`, `M1`–`M7`) and all delta re-audit findings (`N1`–`N9`) from Claude Code (`Claude Opus 5.5`) have been resolved and verified against the local machine. Ready for Claude Code delta re-audit and human sign-off (`Status: Approved`).
+- None. All initial audit findings (`B1`–`B4`, `I1`–`I13`, `M1`–`M7`), first delta findings (`N1`–`N9`), and second delta findings (`N10`–`N15`) from Claude Code (`Claude Opus 5.5`) have been resolved and verified against the local machine. Ready for Claude Code final delta check (`S1.5`, `S5.1.4`, `T2`, `T4.7`, `T5`) and human sign-off (`Status: Approved`).
