@@ -7,20 +7,18 @@
 
 ## Task Breakdown
 
-### `T0`: `Gentle-AI RDD Verification & Surgical gemini-cli Registration (with Immediate Backup/Restore)`
+### `T0`: `Gentle-AI 4.5.0 RDD Verification, Backup Hygiene & Gemini CLI PATH Wrapper`
 - **Covers Spec IDs:** `S0.1`, `S0.2`
-- **Dependencies:** Manual prerequisite by human: run `gentle-ai review mode enable`
+- **Dependencies:** Manual prerequisite by human: `gentle-ai 4.5.0` installed for `antigravity` and `gentle-ai review mode enable` active (Verified)
 - **Route:** `inline`
 - **Risk Tier:** `high (High-Risk Surface: ~/.gentle-ai/state.json, ~/.local/bin/gemini, ~/.gemini/GEMINI.md)`
 - **Target Modules / Files:**
   - `/home/fede/.local/bin/gemini` (PATH wrapper to NVM node v20.19.6 `gemini`)
-  - `/home/fede/.gentle-ai/state.json` (via `gentle-ai install --agents gemini-cli`)
   - `/home/fede/.config/ai-workflow/tests/test_t0_rdd_gemini.sh`
 - **Acceptance Criteria:**
-  - [ ] RED test `tests/test_t0_rdd_gemini.sh` written asserting: `gentle-ai review mode status` is `on`, `/home/fede/.local/bin/gemini --version` succeeds, `gemini-cli` (and not `antigravity`) is in `~/.gentle-ai/state.json`, and `~/.gemini/GEMINI.md` is intact (`<= 24000` bytes).
-  - [ ] Backup `~/.gemini/GEMINI.md`, `~/.gemini/settings.json`, and `~/.claude/CLAUDE.md` to `/home/fede/.ai-setup-backup/t0-pre-gemini-cli/`.
-  - [ ] Create `/home/fede/.local/bin/gemini` wrapper, run `printf "n\n" | gentle-ai install --agents gemini-cli`, and **immediately within `T0`** restore `~/.gemini/GEMINI.md` from backup and clean any duplicate skill directories created in `~/.gemini/` or `~/.agents/`.
-  - [ ] Run a test RDD review cycle in an isolated `mktemp -d` repo verifying `gemini-cli` admission and receipt generation.
+  - [ ] RED test `tests/test_t0_rdd_gemini.sh` written asserting: `gentle-ai review mode status` is `on`, `/home/fede/.local/bin/gemini --version` succeeds without NVM in PATH, `claude-code` and `antigravity` are registered in `~/.gentle-ai/state.json`, `~/.gemini/GEMINI.md` is `<= 24000` bytes, and `gentle-ai review status --agent antigravity` succeeds in an isolated `mktemp -d` Git repo.
+  - [ ] Snapshot backup of `~/.gemini/GEMINI.md`, `~/.gemini/settings.json`, and `~/.claude/CLAUDE.md` saved to `/home/fede/.ai-setup-backup/t0-v2-bootstrap/`.
+  - [ ] Create `/home/fede/.local/bin/gemini` wrapper and pass all assertions in `tests/test_t0_rdd_gemini.sh` GREEN.
 - **Verification Command:** `bash tests/test_t0_rdd_gemini.sh`
 - **Status:** `[ ] pending`
 

@@ -24,11 +24,11 @@ Replace the legacy v1 single-track workflow (*"Gemini = Docs Only, Claude = Code
 
 - `A1 (Git Baseline):` `~/.config/ai-workflow` is initialized as a Git repository (`main` baseline `9167de5`, working branch `feat/workflow-v2-bootstrap`) so every slice records real commit SHAs and prompt history has native Git rollback.
 - `A2 (Human Ownership of RDD Mode Switch):` Enabling or disabling Gentle-AI RDD (`gentle-ai review mode enable`) is strictly a manual human operation. Agents never toggle RDD mode; they only verify its status via `gentle-ai review mode status`.
-- `A3 (Single Gemini Entrypoint in RDD — `gemini-cli` Only):` To prevent `gentle-ai install` from repeatedly mutating Antigravity IDE state, only `gemini-cli` (not `antigravity`) is registered as the Gemini provider in `~/.gentle-ai/state.json`. All cross-vendor Gemini reviews enter through `gemini-cli` (`ai-delegate gemini`).
+- `A3 (Gentle-AI 4.5.0 Native Antigravity + Gemini CLI Support):` `gentle-ai 4.5.0` is installed with `installed_agents: ["claude-code", "antigravity"]` and `rdd_mode: "on"` in `~/.gentle-ai/state.json`. Unlike older versions, `4.5.0` isolates its rules in `~/.gemini/config/rules/gentle-ai-*.md` without overwriting `~/.gemini/GEMINI.md` (`2,835` bytes). For CLI delegation (`ai-delegate gemini`), `/home/fede/.local/bin/gemini` wraps `/home/fede/.nvm/versions/node/v20.19.6/bin/gemini`.
 - `A4 (Verified Local Binaries):`
   - Claude CLI: `/home/fede/.local/bin/claude` (`v2.1.323`)
   - Gemini CLI: `/home/fede/.nvm/versions/node/v20.19.6/bin/gemini` (requires a PATH-accessible wrapper/symlink at `/home/fede/.local/bin/gemini`)
-  - Gentle-AI CLI: `/home/fede/.local/bin/gentle-ai` (`v4.2.0`)
+  - Gentle-AI CLI: `/home/fede/.local/bin/gentle-ai` (`v4.5.0`)
   - Code Graph MCPs: `codebase-memory` (`/home/fede/.nvm/versions/node/v20.19.6/bin/codebase-memory-mcp` in Antigravity) and `codegraph` (`/home/fede/.local/bin/codegraph` in Claude Code).
 
 ---
@@ -69,19 +69,19 @@ Inherited from `/home/fede/.config/ai-workflow/AGENTS.md` (`## Commands`):
 
 ## 5. Acceptance Criteria (Deterministic & Falsifiable)
 
-### `S0`: Surgical `gemini-cli` RDD Registration with Immediate Backup/Restore (`T0`)
+### `S0`: Gentle-AI 4.5.0 RDD Verification, Backup/Restore Hygiene & Gemini CLI PATH Wrapper (`T0`)
 - **`S0.1` (Human-Owned RDD Mode Verification):**
-  - **Given:** The human has manually executed `gentle-ai review mode enable` prior to `T0`.
-  - **When:** The agent runs `gentle-ai review mode status`.
-  - **Then:** The output reports `receipt-driven development: on` (if `off`, the agent must stop immediately and ask the human to run `gentle-ai review mode enable`, never running it itself).
-- **`S0.2` (PATH Wrapper & Surgical `gemini-cli` Registration with Immediate Restore):**
-  - **Given:** A timestamped backup of `~/.gemini/GEMINI.md`, `~/.gemini/settings.json`, and `~/.claude/CLAUDE.md` is created prior to invoking `gentle-ai`.
-  - **When:** `/home/fede/.local/bin/gemini` is linked/wrapped to `/home/fede/.nvm/versions/node/v20.19.6/bin/gemini`, `gentle-ai install --agents gemini-cli` is executed (declining interactive binary self-update if prompted), and `~/.gemini/GEMINI.md` is immediately restored within `T0` along with removing any duplicate skill folders injected into `~/.gemini/skills/` or `~/.agents/skills/`.
+  - **Given:** The human has manually executed `gentle-ai review mode enable` and updated to `gentle-ai 4.5.0` with `antigravity` and `claude-code` registered.
+  - **When:** The agent runs `gentle-ai review mode status` and inspects `~/.gentle-ai/state.json`.
+  - **Then:** `gentle-ai review mode status` reports `receipt-driven development: on` and `jq -e '.rdd_mode == "on"' ~/.gentle-ai/state.json` exits `0`.
+- **`S0.2` (PATH Wrapper, Clean `GEMINI.md` Backup/Verification & RDD Admission Test):**
+  - **Given:** A timestamped backup of `~/.gemini/GEMINI.md`, `~/.gemini/settings.json`, and `~/.claude/CLAUDE.md` is stored under `/home/fede/.ai-setup-backup/t0-v2-bootstrap/`.
+  - **When:** `/home/fede/.local/bin/gemini` is created as an executable wrapper to `/home/fede/.nvm/versions/node/v20.19.6/bin/gemini` and `tests/test_t0_rdd_gemini.sh` runs.
   - **Then:**
-    1. `command -v gemini` resolves to `/home/fede/.local/bin/gemini` and `gemini --version` exits `0`.
-    2. `jq -e '.installed_agents | index("gemini-cli")' ~/.gentle-ai/state.json` exits `0` (and `"antigravity"` is NOT in `installed_agents`).
-    3. `~/.gemini/GEMINI.md` matches the clean pre-install backup (byte-for-byte) and is `<= 24,000` bytes.
-    4. Running a test review lifecycle in a temporary Git repo confirms `gentle-ai review` accepts a result for `gemini-cli`.
+    1. `command -v gemini` resolves to `/home/fede/.local/bin/gemini` and `gemini --version` exits `0` in a clean non-interactive shell.
+    2. `~/.gentle-ai/state.json` contains `"claude-code"` and `"antigravity"` in `installed_agents` with `"rdd_mode": "on"`.
+    3. `~/.gemini/GEMINI.md` is intact and `<= 24,000` bytes.
+    4. Running `gentle-ai review status --cwd <tmp-repo> --contract gentle-ai.review-integration/v2 --agent antigravity --next-transition` in a temporary Git repo succeeds (`exit 0`).
 
 ### `S1`: Versioned Prompt Library & Resolution CLI (`T1`)
 - **`S1.1` (Initial `v1` Library & Schema Compliance):**
