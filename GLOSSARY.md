@@ -1,0 +1,15 @@
+# Glossary (`GLOSSARY.md`)
+
+Ubiquitous terminology for the **AI-Workflow v2.5** multi-agent software development environment:
+
+- **Director Agent:** The primary interactive model in the user's active chat session (recommended default: `Gemini 4 Hydrogen` in Antigravity or `Claude Sonnet 5.5` in Claude Code). Performs objective triage, hydrates prompts, delegates execution/verification according to the Tier matrix, and reports results.
+- **Builder Agent (Executor):** The model or subagent executing a vertical slice (`T#`) via TDD (`Red -> Green -> Refactor`), chosen for optimal quality-to-cost ratio for the active Tier.
+- **Superior Verifier (`adversarial-verifier`):** A strictly read-only agent running on a higher-capability model (`Gemini 4 Argon` or `Claude Opus 5.5`) that audits diffs against `spec.md` (`S#`) and emits structured RDD findings without ever editing code.
+- **Objective Tier Triage (`Tier 1 | Tier 2 | Tier 3`):**
+  - **Tier 1 (Fast Track):** Changes `<= 100` lines that do not touch any path in `## High-Risk Surfaces` and do not alter public contracts. Uses Zero-Hop prompt synthesis and local verification (tests + lint + diff bounds) with no superior model call unless checks fail.
+  - **Tier 2 (Standard Feature):** New behavior or UI outside `## High-Risk Surfaces`. Uses concise `spec.md` + `tasks.md`, intermediate Builder, and same-family flagship Verifier in RDD (crossing vendors only if the `risk` lens reports findings).
+  - **Tier 3 (Critical / Architecture):** Any change touching `## High-Risk Surfaces`. Requires flagship design, cross-vendor **Spec-Challenge prior to human approval**, strict TDD, and mandatory cross-vendor flagship adversarial review in RDD.
+- **High-Risk Surfaces:** Closed list of repository paths and domains declared in `AGENTS.md` (`## High-Risk Surfaces`) that automatically trigger Tier 3.
+- **Prompt Library (`~/.config/ai-workflow/prompts/<role>/<task>.md`):** Versioned Markdown files storing all historical prompt versions (`v1..vN`), YAML metadata (`id`, `model_targets`, `current`, `pinned`, `max_lines`, `versions`), and metrics deltas.
+- **Prompt Retro:** Post-slice step in `sdlc-release-and-observability` that inspects RDD receipts and verification metrics; auto-applies `v(n+1)` (`status: pending_review`) only when the same finding category recurs **at least twice (`>= 2`)** on the same version while respecting `max_lines` (`60`). Automatically reverts (`status: reverted`) if metrics worsen on two consecutive tasks.
+- **Symmetric Bridge (`~/.local/bin/ai-delegate`):** CLI wrapper enabling bidirectional delegation (`ai-delegate claude` and `ai-delegate gemini`) with prompt resolution, `--worktree` isolation, and persistent `session_id` tracking in `specs/<slug>/handoff.md` (`--resume`).

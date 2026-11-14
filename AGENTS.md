@@ -1,0 +1,48 @@
+# Project Agent Rules (`AGENTS.md` — `ai-workflow`)
+
+> This repository (`~/.config/ai-workflow/`) is the canonical source for global AI workflow rules, project templates, the versioned prompt library (`prompts/`), and automated verification tests for the multi-agent development environment (`Antigravity` + `Claude Code` + `Gentle-AI`).
+
+## Commands
+
+All verification commands below use tools verified on this machine (`bash` 5.3, `python3` 3.14, `jq` 1.8, `git` 2.53):
+
+- **Install / Setup:** `git status --short`
+- **Test (All):** `bash tests/run_all.sh`
+- **Test (Single / Focused):** `bash <path-to-test-script.sh>`
+- **Typecheck / Schema Check:** `python3 tests/validate_schemas.py`
+- **Lint / Format Check:** `bash -n ~/.local/bin/ai-workflow && (test ! -f ~/.local/bin/ai-delegate || bash -n ~/.local/bin/ai-delegate)`
+- **Build / Verify Budgets:** `python3 tests/verify_budgets.py`
+
+## High-Risk Surfaces
+
+Touching **any** path or domain below automatically classifies the change as **Tier 3 (Critical)**:
+
+- `GLOBAL_RULES.md`, `~/.gemini/GEMINI.md`, `~/.claude/CLAUDE.md` (Global agent behavioral contracts and security boundaries)
+- `~/.local/bin/ai-delegate`, `~/.local/bin/ai-workflow`, `~/.local/bin/project-bootstrap` (Executable CLI entrypoints and cross-agent delegation bridges)
+- `~/.gentle-ai/state.json` and Gentle-AI RDD runtime registration (`gentle-ai install` / `gentle-ai review`)
+- `~/.gemini/config/mcp_config.json`, `~/.claude/settings.json` (MCP server configurations, permissions, and deny lists)
+- `~/.gemini/config/plugins/sdlc-studio/plugin.json` and `agents/*.md` (Plugin manifest and subagent permission boundaries)
+
+## Structure
+
+- `GLOBAL_RULES.md`: Universal engineering principles and Tier 1/2/3 governance (`<= 200` lines, `<= 24000` bytes)
+- `prompts/`: Self-optimizing versioned prompt library (`prompts/<role>/<task>.md`)
+- `templates/`: Project bootstrap templates (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `GLOSSARY.md`, `docs/adr/`, `specs/_template/`)
+- `specs/`: Change specifications (`specs/<change>/{spec.md,tasks.md,handoff.md}`)
+- `docs/adr/`: Architectural Decision Records (`NNNN-<slug>.md`)
+- `tests/`: Automated TDD test suite (`run_all.sh`, `test_*.sh`, `validate_schemas.py`, `verify_budgets.py`)
+- `GLOSSARY.md`: Ubiquitous domain language for the multi-agent SDLC workflow
+
+## Boundaries
+
+- **Always:**
+  - Require `specs/<change>/spec.md` with `Status: Approved` before executing Tier 2/3 implementation tasks.
+  - Keep `GLOBAL_RULES.md`, `~/.gemini/GEMINI.md`, and `~/.claude/CLAUDE.md` each under `200` lines and `24,000` bytes.
+  - Ensure zero prose duplication (`>= 50` chars) between `GLOBAL_RULES.md` and any `SKILL.md`.
+- **Ask First:**
+  - Running `gentle-ai install` or modifying `~/.gentle-ai/state.json`.
+  - Modifying `~/.claude/settings.json` or `~/.gemini/config/mcp_config.json`.
+- **Never:**
+  - Run `gentle-ai review mode enable|disable` from an agent (the RDD switch is strictly human-owned).
+  - Allow auto-optimization (`Prompt Retro`) to write outside `~/.config/ai-workflow/prompts/`.
+  - Allow a reviewer/verifier subagent to mutate source files.
