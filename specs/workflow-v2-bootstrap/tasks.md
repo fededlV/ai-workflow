@@ -1,124 +1,128 @@
 # Implementation Tasks: `AI-Workflow v2.5 Bootstrap & Multi-Agent SDLC Environment`
 
 - **Spec Reference:** `specs/workflow-v2-bootstrap/spec.md` (`Status` must be `Approved` before execution)
-- **Delivery Strategy:** Bottom-up order (`T0` $\rightarrow$ `T5`), strict TDD (`Red -> Green -> Refactor`), vertical slices (`<= 400` changed lines per commit). `T4` is committed as 1 atomic commit per skill (`T4.1`–`T4.7`).
+- **Delivery Strategy:** Bottom-up order (`T0` $\rightarrow$ `T5`), strict TDD (`Red -> Green -> Refactor`), vertical slices (`<= 400` changed lines per commit) tracked inside `~/.config/ai-workflow`. `T4` is committed as 1 atomic commit per unit (`T4.1`–`T4.7`).
 
 ---
 
 ## Task Breakdown
 
-### `T0`: `Gentle-AI 4.5.0 RDD Verification, Backup Hygiene & Gemini CLI PATH Wrapper`
+### `T0`: `Repo Binaries Migration, Backup/Restore Script & Gentle-AI 4.5.0 Asset Sync`
 - **Covers Spec IDs:** `S0.1`, `S0.2`
-- **Dependencies:** Manual prerequisite by human: `gentle-ai 4.5.0` installed for `antigravity` and `gentle-ai review mode enable` active (Verified)
+- **Dependencies:** Manual prerequisite by human: `gentle-ai review mode enable` active (Verified)
 - **Route:** `inline`
-- **Risk Tier:** `high (High-Risk Surface: ~/.gentle-ai/state.json, ~/.local/bin/gemini, ~/.gemini/GEMINI.md)`
-- **Target Modules / Files:**
-  - `/home/fede/.local/bin/gemini` (PATH wrapper to NVM node v20.19.6 `gemini`)
-  - `/home/fede/.config/ai-workflow/tests/test_t0_rdd_gemini.sh`
+- **Risk Tier:** `high (High-Risk Surface: ~/.gentle-ai/state.json, ~/.local/bin/ai-workflow, ~/.local/bin/project-bootstrap)`
+- **Target Modules / Files (in `~/.config/ai-workflow` + symlinks):**
+  - `bin/ai-workflow` (moved from `~/.local/bin/ai-workflow` and symlinked back)
+  - `bin/project-bootstrap` (moved from `~/.local/bin/project-bootstrap` and symlinked back)
+  - `scripts/restore-backup.sh`
+  - `tests/test_t0_rdd_env.sh`
 - **Acceptance Criteria:**
-  - [ ] RED test `tests/test_t0_rdd_gemini.sh` written asserting: `gentle-ai review mode status` is `on`, `/home/fede/.local/bin/gemini --version` succeeds without NVM in PATH, `claude-code` and `antigravity` are registered in `~/.gentle-ai/state.json`, `~/.gemini/GEMINI.md` is `<= 24000` bytes, and `gentle-ai review status --agent antigravity` succeeds in an isolated `mktemp -d` Git repo.
-  - [ ] Snapshot backup of `~/.gemini/GEMINI.md`, `~/.gemini/settings.json`, and `~/.claude/CLAUDE.md` saved to `/home/fede/.ai-setup-backup/t0-v2-bootstrap/`.
-  - [ ] Create `/home/fede/.local/bin/gemini` wrapper and pass all assertions in `tests/test_t0_rdd_gemini.sh` GREEN.
-- **Verification Command:** `bash tests/test_t0_rdd_gemini.sh`
+  - [ ] RED test `tests/test_t0_rdd_env.sh` written. Pre-existing GREEN checks (`rdd_mode == "on"`, `GEMINI.md <= 24000` bytes, clean non-interactive `claude` + `agy` PATH check) are documented; RED is observed on: (a) `test -L ~/.local/bin/ai-workflow`, (b) `scripts/restore-backup.sh --verify`, and (c) `gentle-ai review status --agent claude-code` returning `managed_assets_outdated` instead of `start`.
+  - [ ] Save backup snapshot of `~/.gemini/GEMINI.md`, `~/.gemini/settings.json`, `~/.claude/CLAUDE.md`, and `~/.gentle-ai/state.json` to `/home/fede/.ai-setup-backup/t0-v2-bootstrap/` and implement `scripts/restore-backup.sh`.
+  - [ ] Move `ai-workflow` and `project-bootstrap` into `bin/` inside the Git repo, create symlinks in `~/.local/bin/`, and run `gentle-ai sync --agent claude-code`.
+  - [ ] All assertions in `bash tests/test_t0_rdd_env.sh` pass GREEN, and high-risk verification (`gentle-ai review assess` / independent verifier check) completes cleanly.
+- **Verification Command:** `bash tests/test_t0_rdd_env.sh && bash -n bin/ai-workflow && bash -n bin/project-bootstrap`
 - **Status:** `[ ] pending`
 
 ---
 
-### `T1`: `Versioned Prompt Library (~/.config/ai-workflow/prompts/) & ai-workflow prompts CLI`
-- **Covers Spec IDs:** `S1.1`, `S1.2`
+### `T1`: `Versioned Prompt Library (prompts/) & ai-workflow prompts CLI`
+- **Covers Spec IDs:** `S1.1`, `S1.2`, `S1.3`, `S1.4`
 - **Dependencies:** `T0`
 - **Route:** `inline`
-- **Risk Tier:** `high (High-Risk Surface: ~/.local/bin/ai-workflow)`
+- **Risk Tier:** `high (High-Risk Surface: bin/ai-workflow)`
 - **Target Modules / Files:**
-  - `/home/fede/.config/ai-workflow/prompts/README.md`
-  - `/home/fede/.config/ai-workflow/prompts/architect/{spec-challenge.md,adr-draft.md}`
-  - `/home/fede/.config/ai-workflow/prompts/builder/{tdd-slice.md,hotfix-tier1.md}`
-  - `/home/fede/.config/ai-workflow/prompts/reviewer/{adversarial-diff-review.md,security-audit.md}`
-  - `/home/fede/.config/ai-workflow/prompts/qa/browser-e2e.md`
-  - `/home/fede/.local/bin/ai-workflow` (add `prompts resolve` and `prompts review` subcommands)
-  - `/home/fede/.config/ai-workflow/tests/test_t1_prompts.sh`
-  - `/home/fede/.config/ai-workflow/tests/validate_schemas.py`
+  - `prompts/README.md`
+  - `prompts/architect/{spec-challenge.md,adr-draft.md}`
+  - `prompts/builder/{tdd-slice.md,hotfix-tier1.md}`
+  - `prompts/reviewer/{adversarial-diff-review.md,security-audit.md}`
+  - `prompts/qa/browser-e2e.md`
+  - `bin/ai-workflow` (add `prompts resolve`, `prompts review`, `prompts check-boundary`, and `sync-links` subcommands; support `AI_WORKFLOW_PROMPTS_DIR`)
+  - `tests/test_t1_prompts.sh`
+  - `tests/validate_schemas.py`
 - **Acceptance Criteria:**
-  - [ ] RED test `tests/test_t1_prompts.sh` and `tests/validate_schemas.py --prompts` written and observed failing.
-  - [ ] Create the 7 initial `v1` prompt files (`max_lines: 60`) and `prompts/README.md`.
-  - [ ] Implement `ai-workflow prompts resolve <id> [--meta]` (respecting `pinned ?? current`) and `ai-workflow prompts review`.
-  - [ ] All tests in `tests/test_t1_prompts.sh` and `python3 tests/validate_schemas.py --prompts` pass GREEN.
-- **Verification Command:** `bash tests/test_t1_prompts.sh && python3 tests/validate_schemas.py --prompts`
+  - [ ] RED test `tests/test_t1_prompts.sh` (using isolated `mktemp -d` via `AI_WORKFLOW_PROMPTS_DIR`) and `tests/validate_schemas.py --prompts` written and observed failing.
+  - [ ] Create the 7 initial `v1` prompt files (`max_lines: 60`, complete `versions` schema) and `prompts/README.md`.
+  - [ ] Implement `ai-workflow prompts resolve <id> [--meta]`, `ai-workflow prompts review`, and `ai-workflow prompts check-boundary <base-ref>` with deterministic exit codes (`3` `PROMPT_NOT_FOUND`, `4` `VERSION_NOT_FOUND`, `6` `BOUNDARY_VIOLATION`).
+  - [ ] All tests in `bash tests/test_t1_prompts.sh` and `python3 tests/validate_schemas.py --prompts` pass GREEN, followed by high-risk independent verification.
+- **Verification Command:** `bash tests/test_t1_prompts.sh && python3 tests/validate_schemas.py --prompts && bash -n bin/ai-workflow`
 - **Status:** `[ ] pending`
 
 ---
 
-### `T2`: `Symmetric Delegation Bridge (~/.local/bin/ai-delegate)`
-- **Covers Spec IDs:** `S2.1`, `S2.2`
+### `T2`: `Symmetric Delegation Bridge (bin/ai-delegate -> ~/.local/bin/ai-delegate)`
+- **Covers Spec IDs:** `S2.1`, `S2.2`, `S2.3`, `S2.4`
 - **Dependencies:** `T1`
 - **Route:** `inline`
-- **Risk Tier:** `high (High-Risk Surface: ~/.local/bin/ai-delegate)`
+- **Risk Tier:** `high (High-Risk Surface: bin/ai-delegate)`
 - **Target Modules / Files:**
-  - `/home/fede/.local/bin/ai-delegate`
-  - `/home/fede/.config/ai-workflow/tests/test_t2_ai_delegate.sh`
+  - `bin/ai-delegate` (symlinked at `/home/fede/.local/bin/ai-delegate`)
+  - `tests/test_t2_ai_delegate.sh`
 - **Acceptance Criteria:**
-  - [ ] RED test `tests/test_t2_ai_delegate.sh` written testing `ai-delegate claude` and `ai-delegate gemini` prompt resolution, `## Prompt Versions` logging in `handoff.md`, `## Delegation Sessions` persistence, `--resume <session_id>` reuse on subsequent calls, and `--worktree` flag handling.
-  - [ ] Implement `/home/fede/.local/bin/ai-delegate` (`chmod +x`) passing all tests in `tests/test_t2_ai_delegate.sh` and `bash -n ~/.local/bin/ai-delegate`.
-- **Verification Command:** `bash tests/test_t2_ai_delegate.sh && bash -n ~/.local/bin/ai-delegate`
+  - [ ] RED test `tests/test_t2_ai_delegate.sh` (using isolated `mktemp -d` fixtures and `AI_WORKFLOW_SPECS_DIR`) written and observed failing for `S2.1` (read-only `--dry-run`, `--record-only`, role-scoped `--permission-mode` / `--mode`), `S2.2` (`claude --resume <id>`, `agy --conversation <id>`, model-switch reset), `S2.3` (sibling `<repo>-worktrees/<name>` creation), and `S2.4` (exit codes `2` and `5`).
+  - [ ] Implement `bin/ai-delegate` (`chmod +x`), create symlink `/home/fede/.local/bin/ai-delegate`, and pass all tests in `bash tests/test_t2_ai_delegate.sh` and `bash -n bin/ai-delegate` GREEN, followed by high-risk independent verification.
+- **Verification Command:** `bash tests/test_t2_ai_delegate.sh && bash -n bin/ai-delegate`
 - **Status:** `[ ] pending`
 
 ---
 
-### `T3`: `Project Bootstrap Templates v2.5 (~/.config/ai-workflow/templates/)`
+### `T3`: `Project Bootstrap Templates v2.5 (templates/)`
 - **Covers Spec IDs:** `S3.1`
-- **Dependencies:** `T2`
+- **Dependencies:** `T0`
 - **Route:** `inline`
 - **Risk Tier:** `medium`
 - **Target Modules / Files:**
-  - `/home/fede/.config/ai-workflow/templates/AGENTS.md`
-  - `/home/fede/.config/ai-workflow/templates/CLAUDE.md`
-  - `/home/fede/.config/ai-workflow/templates/GEMINI.md`
-  - `/home/fede/.config/ai-workflow/templates/specs/_template/{spec.md,tasks.md,handoff.md}`
-  - `/home/fede/.config/ai-workflow/tests/test_t3_templates.sh`
+  - `templates/AGENTS.md`
+  - `templates/CLAUDE.md`
+  - `templates/GEMINI.md`
+  - `templates/GLOSSARY.md`
+  - `templates/specs/_template/{spec.md,tasks.md,handoff.md}`
+  - `tests/test_t3_templates.sh`
 - **Acceptance Criteria:**
-  - [ ] RED test `tests/test_t3_templates.sh` written asserting presence of `## High-Risk Surfaces` in `AGENTS.md`, `## Delegation Sessions` and `## Prompt Versions` in `handoff.md`, and removal of `"Docs Only"` / `"NO Implementation Code"` in `GEMINI.md`.
-  - [ ] Update template files and verify `ai-workflow init` + `ai-workflow new-spec` in an isolated `mktemp -d` directory pass all assertions.
+  - [ ] RED test `tests/test_t3_templates.sh` written and observed failing on `## High-Risk Surfaces` in `AGENTS.md`, `## Delegation Sessions` and `## Prompt Versions` in `handoff.md`, `GLOSSARY.md` v2.5 terms, and removal of `"Docs Only"` / `"NO Implementation Code"` in both `GEMINI.md` and `CLAUDE.md`.
+  - [ ] Update template files and verify `ai-workflow init` + `ai-workflow new-spec` in an isolated `mktemp -d` directory pass all assertions GREEN.
 - **Verification Command:** `bash tests/test_t3_templates.sh`
 - **Status:** `[ ] pending`
 
 ---
 
-### `T4`: `Custom Plugin sdlc-studio (agentskills/agentskills), Read-Only Verifier & Claude Symlinks (1 Commit per Skill)`
+### `T4`: `Custom Plugin sdlc-studio (agentskills/agentskills), Read-Only Verifier & Symlinks (7 Atomic Commits)`
 - **Covers Spec IDs:** `S4.1`, `S4.2`, `S4.3`
 - **Dependencies:** `T1`, `T2`, `T3`
-- **Route:** `inline` (delivered as 7 atomic commits `T4.1`–`T4.7`, each `<= 400` changed lines)
-- **Risk Tier:** `high (High-Risk Surface: plugin.json, subagent boundaries, cross-agent skills)`
+- **Route:** `inline` (delivered as 7 atomic commits `T4.1`–`T4.7` inside `~/.config/ai-workflow`, each `<= 400` changed lines)
+- **Risk Tier:** `high (High-Risk Surface: plugins/sdlc-studio/plugin.json, subagent boundaries, cross-agent skills)`
 - **Target Modules / Files:**
-  - `T4.1`: `~/.gemini/config/plugins/sdlc-studio/plugin.json` + `agents/adversarial-verifier.md` + `tests/test_t4_skills.sh`
-  - `T4.2`: `skills/sdlc-intake-and-spec/SKILL.md` (+ symlink `~/.claude/skills/sdlc-intake-and-spec`)
-  - `T4.3`: `skills/sdlc-model-router/SKILL.md` + `scripts/ai-delegate.sh` symlink (+ symlink `~/.claude/skills/sdlc-model-router`)
-  - `T4.4`: `skills/sdlc-tdd-builder/SKILL.md` (+ symlink `~/.claude/skills/sdlc-tdd-builder`)
-  - `T4.5`: `skills/sdlc-qa-and-browser/SKILL.md` (+ symlink `~/.claude/skills/sdlc-qa-and-browser`)
-  - `T4.6`: `skills/sdlc-security-and-adversarial-review/SKILL.md` (+ symlink `~/.claude/skills/sdlc-security-and-adversarial-review`)
-  - `T4.7`: `skills/sdlc-release-and-observability/SKILL.md` (+ symlink `~/.claude/skills/sdlc-release-and-observability`)
+  - `T4.1`: `plugins/sdlc-studio/plugin.json` + `plugins/sdlc-studio/agents/adversarial-verifier.md` (`tools: [Read, Grep, Glob]`, `disallowedTools: [Write, Edit, MultiEdit, Bash]`) + `tests/test_t4_skills.sh` + `tests/validate_schemas.py` (`--skills`, `--no-duplication`)
+  - `T4.2`: `plugins/sdlc-studio/skills/sdlc-intake-and-spec/SKILL.md`
+  - `T4.3`: `plugins/sdlc-studio/skills/sdlc-model-router/SKILL.md` + `scripts/ai-delegate.sh` symlink
+  - `T4.4`: `plugins/sdlc-studio/skills/sdlc-tdd-builder/SKILL.md`
+  - `T4.5`: `plugins/sdlc-studio/skills/sdlc-qa-and-browser/SKILL.md`
+  - `T4.6`: `plugins/sdlc-studio/skills/sdlc-security-and-adversarial-review/SKILL.md`
+  - `T4.7`: `plugins/sdlc-studio/skills/sdlc-release-and-observability/SKILL.md` + `ai-workflow sync-links` creating symlinks at `~/.gemini/config/plugins/sdlc-studio`, `~/.claude/skills/<skill>`, and `~/.claude/agents/adversarial-verifier.md`
 - **Acceptance Criteria:**
-  - [ ] RED test `tests/test_t4_skills.sh` and `python3 tests/validate_schemas.py --skills --no-duplication` written and failing prior to implementation.
-  - [ ] Each sub-unit `T4.1`–`T4.7` is committed separately (`<= 400` lines per commit).
-  - [ ] All 6 skills validate against the `agentskills/agentskills` schema, resolve via symlinks in `~/.claude/skills/`, appear in Antigravity's plugin inventory, and have zero prose duplication (`>= 50` chars) against `GLOBAL_RULES.md`.
+  - [ ] RED test `tests/test_t4_skills.sh` and `python3 tests/validate_schemas.py --skills --no-duplication` written and observed failing prior to implementation.
+  - [ ] Each sub-unit `T4.1`–`T4.7` is committed separately in `~/.config/ai-workflow` (`<= 400` lines per commit).
+  - [ ] All 6 skills and `plugin.json` + `adversarial-verifier.md` validate against schemas, resolve via symlinks in `~/.gemini/config/plugins/sdlc-studio` and `~/.claude/`, have zero prose duplication (`>= 50` chars) against `GLOBAL_RULES.md`, and pass high-risk independent verification.
 - **Verification Command:** `bash tests/test_t4_skills.sh && python3 tests/validate_schemas.py --skills --no-duplication`
 - **Status:** `[ ] pending`
 
 ---
 
-### `T5`: `Global Rules Finalization (GLOBAL_RULES.md, ~/.gemini/GEMINI.md, ~/.claude/CLAUDE.md)`
+### `T5`: `Global Rules Finalization (GLOBAL_RULES.md, rules/GEMINI.md, rules/claude-workflow-block.md)`
 - **Covers Spec IDs:** `S5.1`
 - **Dependencies:** `T0`, `T1`, `T2`, `T3`, `T4`
 - **Route:** `inline`
 - **Risk Tier:** `high (High-Risk Surface: GLOBAL_RULES.md, ~/.gemini/GEMINI.md, ~/.claude/CLAUDE.md)`
 - **Target Modules / Files:**
-  - `/home/fede/.config/ai-workflow/GLOBAL_RULES.md`
-  - `/home/fede/.gemini/GEMINI.md`
-  - `/home/fede/.claude/CLAUDE.md`
-  - `/home/fede/.config/ai-workflow/tests/verify_budgets.py`
-  - `/home/fede/.config/ai-workflow/tests/run_all.sh`
+  - `GLOBAL_RULES.md`
+  - `rules/GEMINI.md` (symlinked at `/home/fede/.gemini/GEMINI.md`)
+  - `rules/claude-workflow-block.md` (synced into `<!-- ai-workflow:start -->`...`<!-- ai-workflow:end -->` in `/home/fede/.claude/CLAUDE.md`)
+  - `tests/verify_budgets.py`
+  - `tests/run_all.sh`
 - **Acceptance Criteria:**
-  - [ ] RED test `python3 tests/verify_budgets.py` written asserting v2.5 invariants, absence of legacy `"NO Implementation Code"` / `"Docs Only"`, and size budgets (`<= 200` lines and `<= 24,000` bytes per file).
-  - [ ] Update `GLOBAL_RULES.md`, `~/.gemini/GEMINI.md`, and `~/.claude/CLAUDE.md` to v2.5.
-  - [ ] Full suite `bash tests/run_all.sh` (running `T0`–`T5` checks, schema checks, anti-duplication, and byte/line budgets) passes 100% GREEN.
+  - [ ] Save pre-`T5` backup snapshot of `GLOBAL_RULES.md`, `~/.gemini/GEMINI.md`, and `~/.claude/CLAUDE.md` to `/home/fede/.ai-setup-backup/t5-pre-global-rules/`.
+  - [ ] RED test `python3 tests/verify_budgets.py` written and observed failing on current v1 files (missing `<!-- ai-workflow:start -->` markers, presence of `"NO Implementation Code"`, missing v2.5 marker strings).
+  - [ ] Update `GLOBAL_RULES.md`, `rules/GEMINI.md`, and `rules/claude-workflow-block.md`, run `ai-workflow sync-links`, and verify `python3 tests/verify_budgets.py` and full suite `bash tests/run_all.sh` pass 100% GREEN, followed by high-risk independent verification.
 - **Verification Command:** `bash tests/run_all.sh && python3 tests/verify_budgets.py`
 - **Status:** `[ ] pending`

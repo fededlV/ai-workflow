@@ -17,15 +17,18 @@ All verification commands below use tools verified on this machine (`bash` 5.3, 
 
 Touching **any** path or domain below automatically classifies the change as **Tier 3 (Critical)**:
 
-- `GLOBAL_RULES.md`, `~/.gemini/GEMINI.md`, `~/.claude/CLAUDE.md` (Global agent behavioral contracts and security boundaries)
-- `~/.local/bin/ai-delegate`, `~/.local/bin/ai-workflow`, `~/.local/bin/project-bootstrap` (Executable CLI entrypoints and cross-agent delegation bridges)
-- `~/.gentle-ai/state.json` and Gentle-AI RDD runtime registration (`gentle-ai install` / `gentle-ai review`)
+- `GLOBAL_RULES.md`, `rules/GEMINI.md` (`~/.gemini/GEMINI.md`), `rules/claude-workflow-block.md` (`~/.claude/CLAUDE.md`) (Global agent behavioral contracts and security boundaries)
+- `bin/ai-delegate` (`~/.local/bin/ai-delegate`), `bin/ai-workflow` (`~/.local/bin/ai-workflow`), `bin/project-bootstrap` (`~/.local/bin/project-bootstrap`) (Executable CLI entrypoints and cross-agent delegation bridges)
+- `~/.gentle-ai/state.json` and Gentle-AI RDD runtime registration (`gentle-ai install` / `gentle-ai sync` / `gentle-ai review`)
 - `~/.gemini/config/mcp_config.json`, `~/.claude/settings.json` (MCP server configurations, permissions, and deny lists)
-- `~/.gemini/config/plugins/sdlc-studio/plugin.json` and `agents/*.md` (Plugin manifest and subagent permission boundaries)
+- `plugins/sdlc-studio/plugin.json` (`~/.gemini/config/plugins/sdlc-studio/plugin.json`) and `plugins/sdlc-studio/agents/*.md` (Plugin manifest and subagent permission boundaries)
 
 ## Structure
 
 - `GLOBAL_RULES.md`: Universal engineering principles and Tier 1/2/3 governance (`<= 200` lines, `<= 24000` bytes)
+- `rules/`: Canonical workflow rule blocks (`rules/GEMINI.md`, `rules/claude-workflow-block.md`) synced via `ai-workflow sync-links`
+- `bin/`: Repo-tracked CLI scripts (`ai-workflow`, `ai-delegate`, `project-bootstrap`) symlinked into `~/.local/bin/`
+- `plugins/sdlc-studio/`: Repo-tracked plugin manifest, `adversarial-verifier` subagent, and 6 SDLC skills symlinked to Antigravity and Claude Code
 - `prompts/`: Self-optimizing versioned prompt library (`prompts/<role>/<task>.md`)
 - `templates/`: Project bootstrap templates (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `GLOSSARY.md`, `docs/adr/`, `specs/_template/`)
 - `specs/`: Change specifications (`specs/<change>/{spec.md,tasks.md,handoff.md}`)
@@ -37,10 +40,10 @@ Touching **any** path or domain below automatically classifies the change as **T
 
 - **Always:**
   - Require `specs/<change>/spec.md` with `Status: Approved` before executing Tier 2/3 implementation tasks.
-  - Keep `GLOBAL_RULES.md`, `~/.gemini/GEMINI.md`, and `~/.claude/CLAUDE.md` each under `200` lines and `24,000` bytes.
+  - Keep `GLOBAL_RULES.md`, `rules/GEMINI.md` (`~/.gemini/GEMINI.md`), and the workflow header block (`<!-- ai-workflow:start -->` ... `<!-- ai-workflow:end -->`) in `~/.claude/CLAUDE.md` (`rules/claude-workflow-block.md`) each under `200` lines and `24,000` bytes.
   - Ensure zero prose duplication (`>= 50` chars) between `GLOBAL_RULES.md` and any `SKILL.md`.
 - **Ask First:**
-  - Running `gentle-ai install` or modifying `~/.gentle-ai/state.json`.
+  - Running `gentle-ai install` or `gentle-ai sync`, or modifying `~/.gentle-ai/state.json`.
   - Modifying `~/.claude/settings.json` or `~/.gemini/config/mcp_config.json`.
 - **Never:**
   - Run `gentle-ai review mode enable|disable` from an agent (the RDD switch is strictly human-owned).
