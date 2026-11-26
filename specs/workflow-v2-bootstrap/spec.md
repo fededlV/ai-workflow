@@ -2,9 +2,9 @@
 
 - **Change ID:** `workflow-v2-bootstrap`
 - **Tier:** `Tier 3 (Critical — Global Rules, CLI Bridges, RDD Runtime & Skills Suite)`
-- **Status:** `Draft` <!-- Change to `Approved` ONLY after explicit human sign-off -->
-- **Approved By:** `<pending>`
-- **Approval Date:** `<pending>`
+- **Status:** `Approved`
+- **Approved By:** `fede`
+- **Approval Date:** `2026-11-25`
 - **Author Agent:** Antigravity (`Gemini 4 Argon`) with pre-approval audit resolutions from Claude Code (`Claude Opus 5.5`)
 
 ---

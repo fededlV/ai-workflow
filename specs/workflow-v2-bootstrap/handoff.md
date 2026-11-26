@@ -2,14 +2,14 @@
 
 - **Spec:** `specs/workflow-v2-bootstrap/spec.md`
 - **Tasks:** `specs/workflow-v2-bootstrap/tasks.md`
-- **Current Phase:** `Align/Specify (Spec-Challenge Resolved — Ready for Claude Code Re-Audit & Human Sign-Off)`
+- **Current Phase:** `Build (T0 in progress — Human Sign-Off Granted 2026-11-25)`
 - **Engram Topic Key:** `spec/workflow-v2-bootstrap/decisions`
 
 ---
 
 ## 1. Handoff Status
 
-- **Spec Status:** `Draft`
+- **Spec Status:** `Approved`
 - **Last Updated By:** `Antigravity (Gemini 4 Argon)`
 - **Git Baseline Commit (`~/.config/ai-workflow`):** `9167de5` (`main`), active branch `feat/workflow-v2-bootstrap`
 - **Completed Tasks:** `None`
