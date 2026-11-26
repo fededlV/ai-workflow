@@ -1,0 +1,24 @@
+---
+name: sdlc-security-and-adversarial-review
+description: Run read-only adversarial diff reviews and AppSec audits enforcing strict Author/Auditor separation across Antigravity and Claude Code with parent-executed verification evidence.
+---
+
+# SDLC Security & Adversarial Review
+
+Use this skill for Tier 2/3 verification, high-risk changes, and application security audits.
+
+## 1. Dual-Runtime Read-Only Enforcement
+
+Reviewers MUST NEVER modify repository files or run mutating shell commands:
+- **Claude Code:** Invoke `~/.claude/agents/adversarial-verifier.md` (`tools: Read, Grep, Glob`, `disallowedTools: Write, Edit, MultiEdit, Bash`) or delegate via `ai-delegate claude --prompt-id reviewer/adversarial-diff-review` (`--permission-mode plan`).
+- **Antigravity:** Invoke `define_subagent` with `EnableWriteTools: false`, built-in read-only `jd-judge-a` / `jd-judge-b`, or delegate via `ai-delegate gemini --prompt-id reviewer/adversarial-diff-review` (`--mode plan`).
+
+## 2. Parent-Executed Verification Evidence Contract
+
+1. The **Parent / Builder Agent** executes all test suites, linters, and verification probes beforehand.
+2. The Parent hands the verifier: (a) full `specs/<change>/spec.md` (`S#`), (b) baseline commit and `git diff`, and (c) exact observed command outputs.
+3. The verifier returns a `PASS`/`FAIL` verdict per `S#` plus blocking defects vs non-blocking observations.
+
+## 3. Security Audit Focus (`reviewer/security-audit`)
+
+Check input validation, command/SQL/path-traversal injection, permission boundaries, secret hygiene, symlink/temp-file race conditions, and untrusted external data isolation.
