@@ -1,0 +1,23 @@
+---
+name: sdlc-intake-and-spec
+description: Triage incoming requests into Tier 1, Tier 2, or Tier 3 using AGENTS.md High-Risk Surfaces and author falsifiable specs, tasks, and ADRs with mandatory human approval gates.
+---
+
+# SDLC Intake & Specification
+
+Use this skill at the start of any non-trivial feature, architectural change, or high-risk modification.
+
+## 1. Objective Tier Triage
+
+Inspect the repository's `AGENTS.md` (`## High-Risk Surfaces`) and classify the request deterministically:
+- **Tier 1 (Fast Track):** Contained local fix (`<= 100` changed lines), zero high-risk surfaces touched, and resumable from the diff alone. Proceed inline with local test/lint verification.
+- **Tier 2 (Feature):** Multi-step behavior change not touching high-risk surfaces. Author `specs/<change>/{spec.md,tasks.md,handoff.md}` (`Status: Draft`) and obtain explicit human `Status: Approved` before building.
+- **Tier 3 (Critical):** Touches any path or domain in `## High-Risk Surfaces`. Require flagship specification, a cross-vendor **Spec-Challenge** (`architect/spec-challenge`) prior to human approval, and mandatory cross-vendor adversarial verification post-build.
+
+## 2. Specification Authoring Rules
+
+1. Resolve product ambiguity with focused questions (one at a time) before drafting `spec.md`.
+2. Express every acceptance criterion (`S#`) as falsifiable `Given / When / Then` assertions with exact exit codes, outputs, or persisted state.
+3. Slice `tasks.md` bottom-up into reviewable vertical commits (`<= 400` authored changed lines each) with explicit verification commands and risk tiers.
+4. Record architectural tradeoffs in `docs/adr/NNNN-<slug>.md` using `architect/adr-draft`.
+5. **Approval Stop Gate:** Leave `Status: Draft` until the human explicitly approves; never self-approve a specification.
