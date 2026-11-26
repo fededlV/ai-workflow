@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -13,6 +14,46 @@ from typing import Any
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+ALLOWED_PLUGIN_KEYS = {
+    "name",
+    "version",
+    "description",
+    "displayName",
+    "author",
+    "license",
+    "keywords",
+    "homepage",
+    "repository",
+    "logo",
+    "category",
+    "suggestedPrompts",
+    "skills",
+    "extensions",
+    "disabled",
+    "$schema",
+}
+
+ALLOWED_SKILL_FRONTMATTER_KEYS = {
+    "name",
+    "description",
+    "license",
+    "compatibility",
+    "metadata",
+    "allowed-tools",
+}
+
+REQUIRED_SKILLS = [
+    "sdlc-intake-and-spec",
+    "sdlc-model-router",
+    "sdlc-tdd-builder",
+    "sdlc-qa-and-browser",
+    "sdlc-security-and-adversarial-review",
+    "sdlc-release-and-observability",
+]
+
+SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$")
+SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 REQUIRED_PROMPT_IDS = [
     "architect/spec-challenge",
@@ -190,6 +231,131 @@ def validate_prompts(prompts_dir: Path) -> int:
     return 0
 
 
+def extract_prose_lines(text: str) -> set[str]:
+    lines = text.splitlines()
+    # Skip YAML frontmatter if present
+    start = 0
+    if lines and lines[0].strip() == "---":
+        for idx in range(1, len(lines)):
+            if lines[idx].strip() == "---":
+                start = idx + 1
+                break
+    in_code = False
+    prose: set[str] = set()
+    for line in lines[start:]:
+        s = line.strip()
+        if s.startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code or not s:
+            continue
+        if s.startswith("#") or s.startswith("|") or s.startswith("---"):
+            continue
+        norm = re.sub(r"\s+", " ", s)
+        if len(norm) >= 50:
+            prose.add(norm)
+    return prose
+
+
+def validate_skills(plugin_dir: Path) -> int:
+    errors: list[str] = []
+    pjson = plugin_dir / "plugin.json"
+    if not pjson.is_file():
+        errors.append(f"Missing plugin manifest: {pjson}")
+    else:
+        try:
+            manifest = json.loads(pjson.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append(f"Invalid JSON in plugin.json: {exc}")
+            manifest = {}
+        if isinstance(manifest, dict):
+            extra = set(manifest.keys()) - ALLOWED_PLUGIN_KEYS
+            if extra:
+                errors.append(f"plugin.json has disallowed keys: {sorted(extra)}")
+            if manifest.get("name") != "sdlc-studio":
+                errors.append(f"plugin.json name must be 'sdlc-studio', got {manifest.get('name')!r}")
+            ver = manifest.get("version", "")
+            if not isinstance(ver, str) or not SEMVER_RE.match(ver):
+                errors.append(f"plugin.json version invalid semver: {ver!r}")
+            desc = manifest.get("description", "")
+            if not isinstance(desc, str) or not desc.strip():
+                errors.append("plugin.json description must be non-empty")
+
+    verifier = plugin_dir / "agents" / "adversarial-verifier.md"
+    if not verifier.is_file():
+        errors.append(f"Missing subagent file: {verifier}")
+    else:
+        try:
+            vmeta, vbody = split_frontmatter(verifier.read_text(encoding="utf-8"))
+            if vmeta.get("tools") != "Read, Grep, Glob":
+                errors.append(f"adversarial-verifier.md tools must be 'Read, Grep, Glob', got {vmeta.get('tools')!r}")
+            if vmeta.get("disallowedTools") != "Write, Edit, MultiEdit, Bash":
+                errors.append(
+                    f"adversarial-verifier.md disallowedTools must be 'Write, Edit, MultiEdit, Bash', got {vmeta.get('disallowedTools')!r}"
+                )
+            if vmeta.get("enabledTools") != ["read_file", "grep_search", "find_by_name"]:
+                errors.append(f"adversarial-verifier.md enabledTools invalid: {vmeta.get('enabledTools')!r}")
+            if vmeta.get("disabledTools") != ["write_file", "edit_file", "run_command"]:
+                errors.append(f"adversarial-verifier.md disabledTools invalid: {vmeta.get('disabledTools')!r}")
+            for required_phrase in ("EnableWriteTools", "--mode plan", "--permission-mode plan"):
+                if required_phrase not in vbody:
+                    errors.append(f"adversarial-verifier.md body missing '{required_phrase}'")
+        except Exception as exc:
+            errors.append(f"adversarial-verifier.md frontmatter error: {exc}")
+
+    skills_dir = plugin_dir / "skills"
+    for skill in REQUIRED_SKILLS:
+        sfile = skills_dir / skill / "SKILL.md"
+        if not sfile.is_file():
+            errors.append(f"Missing skill file: {sfile}")
+            continue
+        try:
+            smeta, _ = split_frontmatter(sfile.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append(f"{skill}/SKILL.md frontmatter error: {exc}")
+            continue
+        extra_s = set(smeta.keys()) - ALLOWED_SKILL_FRONTMATTER_KEYS
+        if extra_s:
+            errors.append(f"{skill}/SKILL.md disallowed frontmatter keys: {sorted(extra_s)}")
+        sname = smeta.get("name", "")
+        if sname != skill or not SKILL_NAME_RE.match(sname) or len(sname) > 64:
+            errors.append(f"{skill}/SKILL.md invalid name: {sname!r}")
+        sdesc = smeta.get("description", "")
+        if not isinstance(sdesc, str) or not sdesc.strip() or len(sdesc) > 1024:
+            errors.append(f"{skill}/SKILL.md invalid description")
+
+    if errors:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        return 1
+
+    print(f"PASS: skills & plugin schema validation (plugin.json + adversarial-verifier + {len(REQUIRED_SKILLS)} skills)")
+    return 0
+
+
+def validate_no_duplication(global_rules: Path, plugin_dir: Path) -> int:
+    if not global_rules.is_file():
+        print(f"FAIL: GLOBAL_RULES.md not found: {global_rules}", file=sys.stderr)
+        return 1
+    global_prose = extract_prose_lines(global_rules.read_text(encoding="utf-8"))
+    errors: list[str] = []
+    skills_dir = plugin_dir / "skills"
+    if not skills_dir.is_dir():
+        print(f"FAIL: skills directory not found: {skills_dir}", file=sys.stderr)
+        return 1
+    for sfile in sorted(skills_dir.glob("*/SKILL.md")):
+        s_prose = extract_prose_lines(sfile.read_text(encoding="utf-8"))
+        dups = sorted(global_prose & s_prose)
+        for d in dups:
+            errors.append(f"Duplicate prose (>=50 chars) in {sfile.parent.name}/SKILL.md: {d!r}")
+    if errors:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        return 1
+    print("PASS: zero prose duplication (>=50 chars) between GLOBAL_RULES.md and sdlc-studio skills")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate AI-Workflow v2.5 schemas.")
     parser.add_argument("--prompts", action="store_true", help="Validate prompts/ files")
@@ -199,12 +365,17 @@ def main() -> int:
     args = parser.parse_args()
 
     run_prompts = args.prompts or (not args.skills and not args.no_duplication)
+    plugin_dir = REPO_ROOT / "plugins" / "sdlc-studio"
     rc = 0
     if run_prompts:
         prompts_dir = args.prompts_dir or Path(
             os.environ.get("AI_WORKFLOW_PROMPTS_DIR", str(REPO_ROOT / "prompts"))
         )
         rc = max(rc, validate_prompts(prompts_dir))
+    if args.skills:
+        rc = max(rc, validate_skills(plugin_dir))
+    if args.no_duplication:
+        rc = max(rc, validate_no_duplication(REPO_ROOT / "GLOBAL_RULES.md", plugin_dir))
     return rc
 
 
