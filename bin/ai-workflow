@@ -37,10 +37,16 @@ USAGE:
     ai-workflow <command> [arguments] [options]
 
 COMMANDS:
-    init [path] [--force]    Initialize a project with the Spec-Driven AI Workflow
-    new-spec <change-slug>   Create a new change specification from template
-    status [path]            Inspect workflow status, agents configuration, and active specs
-    help                     Display this help message
+    init [path] [--force]                 Initialize a project with the Spec-Driven AI Workflow
+    new-spec <change-slug>                Create a new change specification from template
+    status [path]                         Inspect workflow status, agents configuration, and active specs
+    prompts resolve <role/task> [--meta]  Resolve active prompt body or <id>@<version>
+    prompts review [<id> --approve|--reject <vN>]
+                                          List pending/reverted prompts or promote/reject a version
+    prompts check-boundary <base-ref>     Verify git diff touches only prompts/**
+    sync-links [--dry-run] [--force-backup] [--backup-dir <dir>]
+                                          Idempotently sync repo binaries, skills, and rule blocks into $HOME
+    help                                  Display this help message
 
 WORKFLOW LIFECYCLE:
     1. ai-workflow init                  Initialize current repo with agent rules & templates
@@ -226,6 +232,423 @@ cmd_status() {
     printf "\n"
 }
 
+cmd_prompts() {
+    local subcmd="${1:-}"
+    if [ -z "$subcmd" ]; then
+        printf 'USAGE_ERROR: missing prompts subcommand (resolve|review|check-boundary)\n' >&2
+        exit 2
+    fi
+    shift || true
+
+    local root="${AI_WORKFLOW_ROOT:-$HOME/.config/ai-workflow}"
+    local prompts_dir="${AI_WORKFLOW_PROMPTS_DIR:-$root/prompts}"
+
+    case "$subcmd" in
+        resolve)
+            local prompt_id="${1:-}"
+            local meta_only="0"
+            if [ -z "$prompt_id" ]; then
+                printf 'USAGE_ERROR: prompts resolve requires <role/task>\n' >&2
+                exit 2
+            fi
+            shift || true
+            while [ $# -gt 0 ]; do
+                case "$1" in
+                    --meta) meta_only="1" ;;
+                    *)
+                        printf 'USAGE_ERROR: unknown option for prompts resolve: %s\n' "$1" >&2
+                        exit 2
+                        ;;
+                esac
+                shift
+            done
+
+            python3 - "$prompts_dir" "$prompt_id" "$meta_only" << 'PYEOF'
+import re, sys
+from pathlib import Path
+import yaml
+
+prompts_dir = Path(sys.argv[1])
+prompt_id = sys.argv[2]
+meta_only = sys.argv[3] == "1"
+
+if not re.match(r"^[a-z0-9_-]+/[a-z0-9_-]+$", prompt_id):
+    print(f"PROMPT_NOT_FOUND: {prompt_id}", file=sys.stderr)
+    raise SystemExit(3)
+
+pfile = prompts_dir / f"{prompt_id}.md"
+if not pfile.is_file():
+    print(f"PROMPT_NOT_FOUND: {prompt_id}", file=sys.stderr)
+    raise SystemExit(3)
+
+lines = pfile.read_text(encoding="utf-8").splitlines()
+end_idx = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+if not lines or lines[0].strip() != "---" or end_idx is None:
+    print(f"PROMPT_NOT_FOUND: invalid frontmatter in {prompt_id}", file=sys.stderr)
+    raise SystemExit(3)
+
+meta = yaml.safe_load("\n".join(lines[1:end_idx])) or {}
+body_lines = lines[end_idx + 1 :]
+active_ver = meta.get("pinned") or meta.get("current")
+
+sections = {}
+cur = None
+for line in body_lines:
+    m = re.match(r"^## (v[0-9]+)$", line)
+    if m:
+        cur = m.group(1)
+        sections[cur] = []
+    elif cur is not None:
+        sections[cur].append(line)
+
+if not active_ver or active_ver not in sections:
+    print(f"VERSION_NOT_FOUND: {prompt_id}@{active_ver}", file=sys.stderr)
+    raise SystemExit(4)
+
+if meta_only:
+    print(f"{prompt_id}@{active_ver}")
+else:
+    sec = sections[active_ver]
+    while sec and sec[0] == "":
+        sec = sec[1:]
+    while sec and sec[-1] == "":
+        sec = sec[:-1]
+    print("\n".join(sec))
+PYEOF
+            ;;
+
+        review)
+            if [ $# -eq 0 ]; then
+                python3 - "$prompts_dir" << 'PYEOF'
+import sys
+from pathlib import Path
+import yaml
+
+prompts_dir = Path(sys.argv[1])
+if not prompts_dir.is_dir():
+    raise SystemExit(0)
+
+for pfile in sorted(prompts_dir.rglob("*.md")):
+    if pfile.name == "README.md":
+        continue
+    rel_id = pfile.relative_to(prompts_dir).with_suffix("").as_posix()
+    lines = pfile.read_text(encoding="utf-8").splitlines()
+    end_idx = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if not lines or lines[0].strip() != "---" or end_idx is None:
+        continue
+    meta = yaml.safe_load("\n".join(lines[1:end_idx])) or {}
+    for entry in meta.get("versions") or []:
+        status = entry.get("status")
+        if status in ("pending_review", "reverted"):
+            print(f"{rel_id}@{entry.get('version')} [{status}]")
+PYEOF
+            else
+                local prompt_id="${1:-}"
+                local action="${2:-}"
+                local target_ver="${3:-}"
+                if [ -z "$prompt_id" ] || [ -z "$action" ] || [ -z "$target_ver" ]; then
+                    printf 'USAGE_ERROR: prompts review <role/task> --approve <vN> | --reject <vN>\n' >&2
+                    exit 2
+                fi
+                if [ "$action" != "--approve" ] && [ "$action" != "--reject" ]; then
+                    printf 'USAGE_ERROR: expected --approve or --reject, got %s\n' "$action" >&2
+                    exit 2
+                fi
+
+                python3 - "$prompts_dir" "$prompt_id" "$action" "$target_ver" << 'PYEOF'
+import re, sys
+from pathlib import Path
+import yaml
+
+prompts_dir = Path(sys.argv[1])
+prompt_id = sys.argv[2]
+action = sys.argv[3]
+target_ver = sys.argv[4]
+
+if not re.match(r"^[a-z0-9_-]+/[a-z0-9_-]+$", prompt_id):
+    print(f"PROMPT_NOT_FOUND: {prompt_id}", file=sys.stderr)
+    raise SystemExit(3)
+
+pfile = prompts_dir / f"{prompt_id}.md"
+if not pfile.is_file():
+    print(f"PROMPT_NOT_FOUND: {prompt_id}", file=sys.stderr)
+    raise SystemExit(3)
+
+raw = pfile.read_text(encoding="utf-8")
+lines = raw.splitlines()
+end_idx = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+if not lines or lines[0].strip() != "---" or end_idx is None:
+    print(f"PROMPT_NOT_FOUND: invalid frontmatter in {prompt_id}", file=sys.stderr)
+    raise SystemExit(3)
+
+meta = yaml.safe_load("\n".join(lines[1:end_idx])) or {}
+body_text = "\n".join(lines[end_idx + 1 :])
+versions = meta.get("versions") or []
+
+sections = {m.group(1) for line in lines[end_idx + 1 :] if (m := re.match(r"^## (v[0-9]+)$", line))}
+target_entry = next((v for v in versions if v.get("version") == target_ver), None)
+if target_entry is None or target_ver not in sections:
+    print(f"VERSION_NOT_FOUND: {prompt_id}@{target_ver}", file=sys.stderr)
+    raise SystemExit(4)
+
+if target_entry.get("status") != "pending_review":
+    print(
+        f"VERSION_STATE_INVALID: {prompt_id}@{target_ver} has status '{target_entry.get('status')}' (expected pending_review)",
+        file=sys.stderr,
+    )
+    raise SystemExit(9)
+
+accepted_versions = [v.get("version") for v in versions if v.get("status") == "accepted"]
+latest_accepted = accepted_versions[-1] if accepted_versions else None
+
+if action == "--approve":
+    target_entry["status"] = "accepted"
+    meta["current"] = target_ver
+    cur_pin = meta.get("pinned")
+    if cur_pin is None or cur_pin == latest_accepted:
+        meta["pinned"] = None
+    else:
+        print(f"WARN: PINNED_OVERRIDE_ACTIVE ({cur_pin})", file=sys.stderr)
+elif action == "--reject":
+    target_entry["status"] = "reverted"
+    if latest_accepted:
+        meta["current"] = latest_accepted
+    meta["pinned"] = None
+
+dumped = yaml.safe_dump(meta, sort_keys=False).rstrip("\n")
+updated = f"---\n{dumped}\n---\n{body_text}\n"
+pfile.write_text(updated, encoding="utf-8")
+print(f"OK: {prompt_id}@{target_ver} -> {target_entry['status']} (current={meta.get('current')}, pinned={meta.get('pinned')})")
+PYEOF
+            fi
+            ;;
+
+        check-boundary)
+            local base_ref="${1:-}"
+            if [ -z "$base_ref" ]; then
+                printf 'USAGE_ERROR: prompts check-boundary requires <base-ref>\n' >&2
+                exit 2
+            fi
+            local changed_files
+            changed_files="$(git diff --name-only "${base_ref}..HEAD")"
+            local violations=0
+            while IFS= read -r f; do
+                [ -z "$f" ] && continue
+                case "$f" in
+                    prompts/*) ;;
+                    *)
+                        printf 'BOUNDARY_VIOLATION: %s\n' "$f" >&2
+                        violations=1
+                        ;;
+                esac
+            done <<< "$changed_files"
+            if [ "$violations" -ne 0 ]; then
+                exit 6
+            fi
+            printf 'BOUNDARY_OK: all changes within prompts/\n'
+            ;;
+
+        *)
+            printf 'USAGE_ERROR: unknown prompts subcommand: %s\n' "$subcmd" >&2
+            exit 2
+            ;;
+    esac
+}
+
+cmd_sync_links() {
+    local dry_run="0"
+    local force_backup="0"
+    local backup_dir=""
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run)
+                dry_run="1"
+                shift
+                ;;
+            --force-backup)
+                force_backup="1"
+                shift
+                ;;
+            --backup-dir)
+                if [ $# -lt 2 ]; then
+                    printf 'USAGE_ERROR: --backup-dir requires a directory argument\n' >&2
+                    exit 2
+                fi
+                backup_dir="$2"
+                shift 2
+                ;;
+            *)
+                printf 'USAGE_ERROR: unknown option for sync-links: %s\n' "$1" >&2
+                exit 2
+                ;;
+        esac
+    done
+
+    local root="${AI_WORKFLOW_ROOT:-$HOME/.config/ai-workflow}"
+    if [ -z "$backup_dir" ]; then
+        backup_dir="$HOME/.ai-setup-backup/sync-links-$(date +%Y%m%d-%H%M%S)"
+    fi
+
+    python3 - "$root" "$HOME" "$dry_run" "$force_backup" "$backup_dir" << 'PYEOF'
+import os, shutil, sys, tempfile
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+home = Path(sys.argv[2]).resolve()
+dry_run = sys.argv[3] == "1"
+force_backup = sys.argv[4] == "1"
+backup_dir = Path(sys.argv[5])
+
+START_MARKER = b"<!-- ai-workflow:start -->"
+END_MARKER = b"<!-- ai-workflow:end -->"
+GENTLE_PREFIX = b"<!-- gentle-ai:"
+
+# Build managed symlink list
+symlink_targets: list[tuple[Path, Path]] = [
+    (root / "bin" / "ai-workflow", home / ".local" / "bin" / "ai-workflow"),
+    (root / "bin" / "ai-delegate", home / ".local" / "bin" / "ai-delegate"),
+    (root / "bin" / "project-bootstrap", home / ".local" / "bin" / "project-bootstrap"),
+    (root / "plugins" / "sdlc-studio", home / ".gemini" / "config" / "plugins" / "sdlc-studio"),
+    (root / "plugins" / "sdlc-studio" / "agents" / "adversarial-verifier.md", home / ".claude" / "agents" / "adversarial-verifier.md"),
+    (root / "rules" / "GEMINI.md", home / ".gemini" / "GEMINI.md"),
+]
+
+skills_root = root / "plugins" / "sdlc-studio" / "skills"
+if skills_root.is_dir():
+    for sdir in sorted(skills_root.iterdir()):
+        if sdir.is_dir() and (sdir / "SKILL.md").is_file():
+            symlink_targets.append((sdir, home / ".claude" / "skills" / sdir.name))
+
+# Phase 1: Preflight (strictly zero writes)
+plan: list[tuple[str, str, dict]] = []
+conflicts: list[str] = []
+
+for src, dst in symlink_targets:
+    if not src.exists():
+        plan.append(("SKIP", f"{dst} (source missing)", {}))
+        continue
+    if dst.is_symlink() and os.path.realpath(dst) == os.path.realpath(src):
+        plan.append(("NOOP", str(dst), {}))
+        continue
+    if os.path.lexists(dst):
+        if force_backup:
+            plan.append(("BACKUP", str(dst), {"dst": dst}))
+            plan.append(("LINK", f"{dst} -> {src}", {"src": src, "dst": dst}))
+        else:
+            conflicts.append(str(dst))
+            plan.append(("CONFLICT", str(dst), {}))
+    else:
+        plan.append(("LINK", f"{dst} -> {src}", {"src": src, "dst": dst}))
+
+# Claude workflow block target
+block_src = root / "rules" / "claude-workflow-block.md"
+claude_dst = home / ".claude" / "CLAUDE.md"
+
+if not block_src.is_file():
+    plan.append(("SKIP", f"{claude_dst} (source missing)", {}))
+else:
+    block_bytes = block_src.read_bytes()
+    if not block_bytes.endswith(b"\n"):
+        block_bytes += b"\n"
+
+    if not claude_dst.exists():
+        plan.append(("UPDATE_BLOCK", str(claude_dst), {"dst": claude_dst, "content": block_bytes}))
+    else:
+        cur_bytes = claude_dst.read_bytes()
+        s_idx = cur_bytes.find(START_MARKER)
+        e_idx = cur_bytes.find(END_MARKER)
+        if s_idx != -1 and e_idx != -1 and s_idx < e_idx:
+            end_of_marker_line = cur_bytes.find(b"\n", e_idx)
+            if end_of_marker_line == -1:
+                after = b""
+            else:
+                after = cur_bytes[end_of_marker_line + 1 :]
+            new_bytes = cur_bytes[:s_idx] + block_bytes + after
+            if new_bytes == cur_bytes:
+                plan.append(("NOOP", str(claude_dst), {}))
+            else:
+                plan.append(("UPDATE_BLOCK", str(claude_dst), {"dst": claude_dst, "content": new_bytes}))
+        else:
+            # Markers absent
+            g_idx = cur_bytes.find(GENTLE_PREFIX)
+            if g_idx != -1:
+                # Preserve every byte from first <!-- gentle-ai: line to EOF identically
+                new_bytes = block_bytes + b"\n" + cur_bytes[g_idx:]
+            else:
+                new_bytes = block_bytes
+            if force_backup:
+                plan.append(("BACKUP", str(claude_dst), {"dst": claude_dst}))
+                plan.append(("UPDATE_BLOCK", str(claude_dst), {"dst": claude_dst, "content": new_bytes}))
+            else:
+                conflicts.append(str(claude_dst))
+                plan.append(("CONFLICT", str(claude_dst), {}))
+
+if dry_run:
+    for kind, msg, _ in plan:
+        print(f"{kind}: {msg}")
+    raise SystemExit(0)
+
+if conflicts:
+    for c in conflicts:
+        print(f"CONFLICT: {c}", file=sys.stderr)
+    raise SystemExit(7)
+
+mutating = [p for p in plan if p[0] in ("BACKUP", "LINK", "UPDATE_BLOCK")]
+if not mutating:
+    for kind, msg, _ in plan:
+        if kind == "SKIP":
+            print(f"{kind}: {msg}")
+    print("STATUS: OK (0 changes)")
+    raise SystemExit(0)
+
+# Phase 2: Apply
+for kind, msg, payload in plan:
+    if kind == "SKIP":
+        print(f"SKIP: {msg}")
+    elif kind == "NOOP":
+        continue
+    elif kind == "BACKUP":
+        dst: Path = payload["dst"]
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        b_dst = backup_dir / dst.name
+        if dst.is_dir() and not dst.is_symlink():
+            if b_dst.exists():
+                shutil.rmtree(b_dst)
+            shutil.copytree(dst, b_dst)
+        elif dst.is_symlink():
+            b_dst.write_text(os.readlink(dst), encoding="utf-8")
+        else:
+            shutil.copy2(dst, b_dst)
+        print(f"BACKUP: {dst} -> {b_dst}")
+    elif kind == "LINK":
+        src: Path = payload["src"]
+        dst = payload["dst"]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(dst):
+            if dst.is_dir() and not dst.is_symlink():
+                shutil.rmtree(dst)
+            else:
+                dst.unlink()
+        os.symlink(str(src), str(dst))
+        print(f"LINK: {msg}")
+    elif kind == "UPDATE_BLOCK":
+        dst = payload["dst"]
+        content: bytes = payload["content"]
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=str(dst.parent), prefix=".ai-wf-tmp-")
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(content)
+            os.replace(tmp_name, dst)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
+        print(f"UPDATE_BLOCK: {msg}")
+PYEOF
+}
+
 main() {
     local cmd="${1:-help}"
     shift || true
@@ -239,6 +662,12 @@ main() {
             ;;
         status)
             cmd_status "$@"
+            ;;
+        prompts)
+            cmd_prompts "$@"
+            ;;
+        sync-links)
+            cmd_sync_links "$@"
             ;;
         help|--help|-h)
             cmd_help

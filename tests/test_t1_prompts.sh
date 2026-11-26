@@ -1,0 +1,318 @@
+#!/usr/bin/env bash
+# T1 verification suite: S1.1–S1.5 (prompts CLI, review promote/reject, error codes,
+# check-boundary, and sync-links across all 6 isolated HOME scenarios).
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+AI_WF="$REPO_ROOT/bin/ai-workflow"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+
+pass() {
+    printf 'PASS: %s\n' "$1"
+    PASS_COUNT=$((PASS_COUNT + 1))
+}
+
+fail() {
+    printf 'FAIL: %s\n' "$1" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+}
+
+assert_eq() {
+    local desc="$1" expected="$2" actual="$3"
+    if [ "$expected" = "$actual" ]; then
+        pass "$desc"
+    else
+        fail "$desc (expected='$expected', actual='$actual')"
+    fi
+}
+
+TMP_BASE="$(mktemp -d)"
+trap 'rm -rf "$TMP_BASE"' EXIT
+
+# --- S1.1: Repo prompts schema validation ---
+if python3 "$REPO_ROOT/tests/validate_schemas.py" --prompts >/dev/null 2>&1; then
+    pass "S1.1: validate_schemas.py --prompts passes on repo prompts/"
+else
+    fail "S1.1: validate_schemas.py --prompts failed on repo prompts/"
+fi
+
+# --- S1.2: Isolated pinned ?? current resolution & review queue approve/reject ---
+create_fixture_prompts() {
+    local dir="$1"
+    local pinned_val="${2:-v1}"
+    mkdir -p "$dir/builder"
+    cat > "$dir/builder/tdd-slice.md" << EOF
+---
+id: builder/tdd-slice
+model_targets: [sonnet, hydrogen]
+current: v2
+pinned: $pinned_val
+max_lines: 60
+versions:
+  - version: v1
+    created: "2026-11-14"
+    source: initial
+    status: accepted
+  - version: v2
+    created: "2026-11-25"
+    source: retro
+    status: pending_review
+    task: T1
+---
+
+## v1
+Body of v1 builder prompt.
+
+## v2
+Body of v2 improved builder prompt.
+EOF
+}
+
+P_APPROVE="$TMP_BASE/prompts-approve"
+create_fixture_prompts "$P_APPROVE" "v1"
+
+meta_out="$(AI_WORKFLOW_PROMPTS_DIR="$P_APPROVE" "$AI_WF" prompts resolve builder/tdd-slice --meta 2>/dev/null || true)"
+assert_eq "S1.2.1a: resolve --meta uses pinned v1 over current v2" "builder/tdd-slice@v1" "$meta_out"
+
+body_out="$(AI_WORKFLOW_PROMPTS_DIR="$P_APPROVE" "$AI_WF" prompts resolve builder/tdd-slice 2>/dev/null || true)"
+assert_eq "S1.2.1b: resolve outputs exact v1 body" "Body of v1 builder prompt." "$body_out"
+
+review_list="$(AI_WORKFLOW_PROMPTS_DIR="$P_APPROVE" "$AI_WF" prompts review 2>/dev/null || true)"
+if printf '%s\n' "$review_list" | grep -Fq "builder/tdd-slice@v2 [pending_review]"; then
+    pass "S1.2.1c: prompts review lists pending_review version"
+else
+    fail "S1.2.1c: prompts review output unexpected: '$review_list'"
+fi
+
+if AI_WORKFLOW_PROMPTS_DIR="$P_APPROVE" "$AI_WF" prompts review builder/tdd-slice --approve v2 >/dev/null 2>&1; then
+    meta_after="$(AI_WORKFLOW_PROMPTS_DIR="$P_APPROVE" "$AI_WF" prompts resolve builder/tdd-slice --meta 2>/dev/null || true)"
+    assert_eq "S1.2.2a: --approve v2 promotes v2 and clears safety pin" "builder/tdd-slice@v2" "$meta_after"
+else
+    fail "S1.2.2a: prompts review --approve v2 exited non-zero"
+fi
+
+# Explicit human pin override preservation with WARN: PINNED_OVERRIDE_ACTIVE
+P_PINNED="$TMP_BASE/prompts-pinned"
+mkdir -p "$P_PINNED/builder"
+cat > "$P_PINNED/builder/tdd-slice.md" << 'EOF'
+---
+id: builder/tdd-slice
+model_targets: [sonnet]
+current: v3
+pinned: v1
+max_lines: 60
+versions:
+  - version: v1
+    created: "2026-11-10"
+    source: initial
+    status: accepted
+  - version: v2
+    created: "2026-11-14"
+    source: manual
+    status: accepted
+  - version: v3
+    created: "2026-11-25"
+    source: retro
+    status: pending_review
+---
+
+## v1
+Body v1.
+
+## v2
+Body v2.
+
+## v3
+Body v3.
+EOF
+pin_stderr="$(AI_WORKFLOW_PROMPTS_DIR="$P_PINNED" "$AI_WF" prompts review builder/tdd-slice --approve v3 2>&1 >/dev/null || true)"
+pin_meta="$(AI_WORKFLOW_PROMPTS_DIR="$P_PINNED" "$AI_WF" prompts resolve builder/tdd-slice --meta 2>/dev/null || true)"
+if printf '%s' "$pin_stderr" | grep -Fq "WARN: PINNED_OVERRIDE_ACTIVE (v1)" && [ "$pin_meta" = "builder/tdd-slice@v1" ]; then
+    pass "S1.2.2b: --approve preserves explicit human pin and warns PINNED_OVERRIDE_ACTIVE"
+else
+    fail "S1.2.2b: pin override check failed (meta='$pin_meta', stderr='$pin_stderr')"
+fi
+
+# Reject flow
+P_REJECT="$TMP_BASE/prompts-reject"
+create_fixture_prompts "$P_REJECT" "v1"
+if AI_WORKFLOW_PROMPTS_DIR="$P_REJECT" "$AI_WF" prompts review builder/tdd-slice --reject v2 >/dev/null 2>&1; then
+    rej_meta="$(AI_WORKFLOW_PROMPTS_DIR="$P_REJECT" "$AI_WF" prompts resolve builder/tdd-slice --meta 2>/dev/null || true)"
+    rej_list="$(AI_WORKFLOW_PROMPTS_DIR="$P_REJECT" "$AI_WF" prompts review 2>/dev/null || true)"
+    if [ "$rej_meta" = "builder/tdd-slice@v1" ] && printf '%s\n' "$rej_list" | grep -Fq "builder/tdd-slice@v2 [reverted]"; then
+        pass "S1.2.3: --reject v2 marks reverted and restores v1"
+    else
+        fail "S1.2.3: --reject state mismatch (meta='$rej_meta', list='$rej_list')"
+    fi
+else
+    fail "S1.2.3: prompts review --reject v2 exited non-zero"
+fi
+
+# --- S1.3: Deterministic Error Codes (3, 4, 9) ---
+rc=0; err="$(AI_WORKFLOW_PROMPTS_DIR="$P_APPROVE" "$AI_WF" prompts resolve unknown/id 2>&1)" || rc=$?
+if [ "$rc" -eq 3 ] && printf '%s' "$err" | grep -Fq "PROMPT_NOT_FOUND"; then
+    pass "S1.3a: unknown prompt exits 3 (PROMPT_NOT_FOUND)"
+else
+    fail "S1.3a: expected rc=3 PROMPT_NOT_FOUND, got rc=$rc err='$err'"
+fi
+
+rc=0; err="$(AI_WORKFLOW_PROMPTS_DIR="$P_APPROVE" "$AI_WF" prompts review builder/tdd-slice --approve v99 2>&1)" || rc=$?
+if [ "$rc" -eq 4 ] && printf '%s' "$err" | grep -Fq "VERSION_NOT_FOUND"; then
+    pass "S1.3b: missing version exits 4 (VERSION_NOT_FOUND)"
+else
+    fail "S1.3b: expected rc=4 VERSION_NOT_FOUND, got rc=$rc err='$err'"
+fi
+
+rc=0; err="$(AI_WORKFLOW_PROMPTS_DIR="$P_APPROVE" "$AI_WF" prompts review builder/tdd-slice --approve v1 2>&1)" || rc=$?
+if [ "$rc" -eq 9 ] && printf '%s' "$err" | grep -Fq "VERSION_STATE_INVALID"; then
+    pass "S1.3c: approve on already-accepted version exits 9 (VERSION_STATE_INVALID)"
+else
+    fail "S1.3c: expected rc=9 VERSION_STATE_INVALID, got rc=$rc err='$err'"
+fi
+
+# --- S1.4: Prompt Retro Write-Boundary Enforcement (exit 6 vs exit 0) ---
+B_REPO="$TMP_BASE/boundary-repo"
+mkdir -p "$B_REPO/prompts/builder"
+(
+    cd "$B_REPO"
+    git init -q
+    git config user.email "test@example.com"
+    git config user.name "Test"
+    printf 'v1\n' > prompts/builder/tdd-slice.md
+    printf 'rules\n' > GLOBAL_RULES.md
+    git add . && git commit -q -m "init"
+
+    printf 'v2\n' >> prompts/builder/tdd-slice.md
+    git add prompts/builder/tdd-slice.md && git commit -q -m "prompts only"
+)
+if (cd "$B_REPO" && "$AI_WF" prompts check-boundary HEAD~1 >/dev/null 2>&1); then
+    pass "S1.4a: check-boundary exits 0 for prompts-only commit"
+else
+    fail "S1.4a: check-boundary failed on prompts-only commit"
+fi
+
+(
+    cd "$B_REPO"
+    printf 'hack\n' >> GLOBAL_RULES.md
+    git add GLOBAL_RULES.md && git commit -q -m "outside prompts"
+)
+rc=0; err="$(cd "$B_REPO" && "$AI_WF" prompts check-boundary HEAD~1 2>&1)" || rc=$?
+if [ "$rc" -eq 6 ] && printf '%s' "$err" | grep -Fq "BOUNDARY_VIOLATION"; then
+    pass "S1.4b: check-boundary exits 6 (BOUNDARY_VIOLATION) for non-prompts change"
+else
+    fail "S1.4b: expected rc=6 BOUNDARY_VIOLATION, got rc=$rc err='$err'"
+fi
+
+# --- S1.5: sync-links across all 6 scenarios in isolated HOME ---
+TMP_HOME="$TMP_BASE/home"
+TMP_REPO="$TMP_BASE/repo"
+mkdir -p "$TMP_HOME/.gemini" "$TMP_HOME/.claude" "$TMP_HOME/.local/bin"
+mkdir -p "$TMP_REPO/bin" "$TMP_REPO/plugins/sdlc-studio/skills/sdlc-tdd-builder" "$TMP_REPO/plugins/sdlc-studio/agents"
+
+printf '#!/usr/bin/env bash\necho wf\n' > "$TMP_REPO/bin/ai-workflow"
+printf '#!/usr/bin/env bash\necho del\n' > "$TMP_REPO/bin/ai-delegate"
+printf '#!/usr/bin/env bash\necho boot\n' > "$TMP_REPO/bin/project-bootstrap"
+chmod +x "$TMP_REPO/bin/"*
+printf '# skill\n' > "$TMP_REPO/plugins/sdlc-studio/skills/sdlc-tdd-builder/SKILL.md"
+printf '# verifier\n' > "$TMP_REPO/plugins/sdlc-studio/agents/adversarial-verifier.md"
+
+printf 'Legacy GEMINI rules\n' > "$TMP_HOME/.gemini/GEMINI.md"
+cat > "$TMP_HOME/.claude/CLAUDE.md" << 'EOF'
+# Legacy Preamble Line 1
+Legacy workflow text before markers.
+
+<!-- gentle-ai:persona -->
+Persona content exact bytes.
+<!-- /gentle-ai:persona -->
+<!-- gentle-ai:codegraph-guidance -->
+Codegraph content exact bytes.
+<!-- /gentle-ai:codegraph-guidance -->
+EOF
+
+GENTLE_SHA_BEFORE="$(awk '/^<!-- gentle-ai:/{f=1} f{print}' "$TMP_HOME/.claude/CLAUDE.md" | sha256sum | awk '{print $1}')"
+
+# Scenario 1 (N10a): Missing-source skip (rules/ absent)
+s1_out="$(HOME="$TMP_HOME" AI_WORKFLOW_ROOT="$TMP_REPO" "$AI_WF" sync-links 2>&1 || true)"
+if [ -L "$TMP_HOME/.local/bin/ai-delegate" ] \
+    && [ -L "$TMP_HOME/.gemini/config/plugins/sdlc-studio" ] \
+    && [ ! -L "$TMP_HOME/.gemini/GEMINI.md" ] \
+    && printf '%s\n' "$s1_out" | grep -Fq "SKIP:" ; then
+    pass "S1.5.1: missing repo sources skipped cleanly without conflict"
+else
+    fail "S1.5.1: missing-source skip failed: $s1_out"
+fi
+
+# Populate rules/ for Scenarios 2–6
+mkdir -p "$TMP_REPO/rules"
+printf '# New GEMINI rules v2.5\n' > "$TMP_REPO/rules/GEMINI.md"
+cat > "$TMP_REPO/rules/claude-workflow-block.md" << 'EOF'
+<!-- ai-workflow:start -->
+# AI-Workflow v2.5 Claude Header
+<!-- ai-workflow:end -->
+EOF
+
+# Scenario 2: --dry-run modifies nothing
+claude_sha_pre_dry="$(sha256sum "$TMP_HOME/.claude/CLAUDE.md" | awk '{print $1}')"
+dry_out="$(HOME="$TMP_HOME" AI_WORKFLOW_ROOT="$TMP_REPO" "$AI_WF" sync-links --dry-run 2>&1 || true)"
+claude_sha_post_dry="$(sha256sum "$TMP_HOME/.claude/CLAUDE.md" | awk '{print $1}')"
+if [ "$claude_sha_pre_dry" = "$claude_sha_post_dry" ] && [ ! -L "$TMP_HOME/.gemini/GEMINI.md" ] && printf '%s\n' "$dry_out" | grep -Eq 'CONFLICT|LINK|UPDATE_BLOCK|BACKUP'; then
+    pass "S1.5.2: --dry-run prints planned actions and modifies nothing"
+else
+    fail "S1.5.2: --dry-run check failed"
+fi
+
+# Scenario 3 (N10b): All-or-nothing conflict refusal (exit 7)
+rm -f "$TMP_HOME/.local/bin/ai-workflow"
+rc=0; err="$(HOME="$TMP_HOME" AI_WORKFLOW_ROOT="$TMP_REPO" "$AI_WF" sync-links 2>&1)" || rc=$?
+if [ "$rc" -eq 7 ] && [ ! -e "$TMP_HOME/.local/bin/ai-workflow" ] && printf '%s\n' "$err" | grep -Fq "CONFLICT:"; then
+    pass "S1.5.3: all-or-nothing preflight exits 7 without creating partial links"
+else
+    fail "S1.5.3: expected rc=7 atomic refusal, got rc=$rc link_exists=$(test -e "$TMP_HOME/.local/bin/ai-workflow" && echo yes || echo no)"
+fi
+
+# Scenario 4: Initial migration with --force-backup --backup-dir
+if HOME="$TMP_HOME" AI_WORKFLOW_ROOT="$TMP_REPO" "$AI_WF" sync-links --force-backup --backup-dir "$TMP_HOME/backup" >/dev/null 2>&1; then
+    GENTLE_SHA_AFTER="$(awk '/^<!-- gentle-ai:/{f=1} f{print}' "$TMP_HOME/.claude/CLAUDE.md" | sha256sum | awk '{print $1}')"
+    if [ -L "$TMP_HOME/.gemini/GEMINI.md" ] \
+        && [ -L "$TMP_HOME/.local/bin/ai-workflow" ] \
+        && [ -f "$TMP_HOME/backup/GEMINI.md" ] \
+        && [ "$GENTLE_SHA_BEFORE" = "$GENTLE_SHA_AFTER" ]; then
+        pass "S1.5.4: --force-backup backs up conflicts, links all targets, and keeps gentle-ai blocks byte-identical"
+    else
+        fail "S1.5.4: post-migration assertions failed (sha match: $GENTLE_SHA_BEFORE vs $GENTLE_SHA_AFTER)"
+    fi
+else
+    fail "S1.5.4: sync-links --force-backup exited non-zero"
+fi
+
+# Scenario 5: Idempotency (0 changes, zero mtime change)
+mtime_before="$(stat -c %Y "$TMP_HOME/.claude/CLAUDE.md")"
+idem_out="$(HOME="$TMP_HOME" AI_WORKFLOW_ROOT="$TMP_REPO" "$AI_WF" sync-links 2>&1 || true)"
+mtime_after="$(stat -c %Y "$TMP_HOME/.claude/CLAUDE.md")"
+if printf '%s\n' "$idem_out" | grep -Fq "STATUS: OK (0 changes)" && [ "$mtime_before" = "$mtime_after" ]; then
+    pass "S1.5.5: second run is a strict idempotent no-op (STATUS: OK (0 changes))"
+else
+    fail "S1.5.5: idempotency check failed: '$idem_out'"
+fi
+
+# Scenario 6 (N10c): In-place UPDATE_BLOCK without --force-backup
+cat > "$TMP_REPO/rules/claude-workflow-block.md" << 'EOF'
+<!-- ai-workflow:start -->
+# AI-Workflow v2.5 Claude Header
+<!-- updated comment -->
+<!-- ai-workflow:end -->
+EOF
+upd_out="$(HOME="$TMP_HOME" AI_WORKFLOW_ROOT="$TMP_REPO" "$AI_WF" sync-links 2>&1 || true)"
+GENTLE_SHA_UPDATED="$(awk '/^<!-- gentle-ai:/{f=1} f{print}' "$TMP_HOME/.claude/CLAUDE.md" | sha256sum | awk '{print $1}')"
+if printf '%s\n' "$upd_out" | grep -Fq "UPDATE_BLOCK" \
+    && grep -Fq "<!-- updated comment -->" "$TMP_HOME/.claude/CLAUDE.md" \
+    && [ "$GENTLE_SHA_BEFORE" = "$GENTLE_SHA_UPDATED" ]; then
+    pass "S1.5.6: in-place UPDATE_BLOCK succeeds without --force-backup and preserves gentle-ai blocks"
+else
+    fail "S1.5.6: UPDATE_BLOCK check failed: '$upd_out'"
+fi
+
+printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
+[ "$FAIL_COUNT" -eq 0 ]
