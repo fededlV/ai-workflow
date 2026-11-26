@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/workflow-v2-bootstrap/spec.md`
 - **Tasks:** `specs/workflow-v2-bootstrap/tasks.md`
-- **Current Phase:** `Build (T4 complete — Ready for T5)`
+- **Current Phase:** `Complete (T0–T5 done & independently verified — Ready for merge to main)`
 - **Engram Topic Key:** `spec/workflow-v2-bootstrap/decisions`
 
 ---
@@ -12,8 +12,8 @@
 - **Spec Status:** `Approved`
 - **Last Updated By:** `Antigravity`
 - **Git Baseline Commit (`~/.config/ai-workflow`):** `9167de5` (`main`), active branch `feat/workflow-v2-bootstrap`
-- **Completed Tasks:** `T0`, `T1`, `T2`, `T3`, `T4` (`T4.1`–`T4.7`)
-- **Pending Tasks:** `T5`
+- **Completed Tasks:** `T0`, `T1`, `T2`, `T3`, `T4` (`T4.1`–`T4.7`), `T5`
+- **Pending Tasks:** `None`
 
 ---
 
@@ -226,6 +226,11 @@ All **6 findings (`N10`–`N15`, including Blocking `N10` and Important `N11`–
   `["conversation_id","denied_actions","duration_seconds","num_turns","response","status","usage"]`
   - Confirmed `.conversation_id` and `.response` extracted cleanly from stdout.
   - **Live-caught flag fix:** `agy` requires `-p` to take the prompt as its direct argument (`--output-format json ... -p "<prompt>"`), not `-p --output-format json "<prompt>"`. Fixed in `bin/ai-delegate` and asserted in `tests/test_t2_ai_delegate.sh`.
+
+### 2h. T5 `gentle-ai sync` Survival Proof (`S5.1.4b` / `N11`, `2026-11-25`)
+- **Pre-`T5` backup:** `/home/fede/.ai-setup-backup/t5-pre-global-rules/` (`gentle-ai-blocks.sha256`: `878acc75168786591b3bdbdf9b932260b1c8e4c3d28225f48b1d4c50686560b6`).
+- **Sync execution:** Ran `gentle-ai sync --agent claude-code` after human confirmation (`1 files changed`: `~/.claude.json`; `~/.claude/CLAUDE.md` untouched).
+- **Observed proof:** `awk '/^<!-- ai-workflow:start -->$/{f=1} f{print} /^<!-- ai-workflow:end -->$/{exit}' ~/.claude/CLAUDE.md | diff -u rules/claude-workflow-block.md -` exited `0` (zero diff), `python3 tests/verify_budgets.py` exited `0`, and `bash tests/run_all.sh` exited `0` (`ALL SUITES PASSED (T0–T5)`).
 
 ---
 

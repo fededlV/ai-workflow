@@ -124,9 +124,9 @@
   - `tests/verify_budgets.py`
   - `tests/run_all.sh`
 - **Acceptance Criteria:**
-  - [ ] Save pre-`T5` backup snapshot of `GLOBAL_RULES.md`, `~/.gemini/GEMINI.md`, and `~/.claude/CLAUDE.md` to `/home/fede/.ai-setup-backup/t5-pre-global-rules/`.
-  - [ ] RED test `python3 tests/verify_budgets.py` written and observed failing on current v1 files (missing `<!-- ai-workflow:start -->` markers, presence of `"NO Implementation Code"`, missing v2.5 marker strings).
-  - [ ] Update `GLOBAL_RULES.md`, `rules/GEMINI.md`, and `rules/claude-workflow-block.md`, run `ai-workflow sync-links --force-backup --backup-dir /home/fede/.ai-setup-backup/t5-pre-global-rules/`, and verify automated `python3 tests/verify_budgets.py` (which includes extracting the `<!-- ai-workflow:start -->`...`<!-- ai-workflow:end -->` block of `~/.claude/CLAUDE.md` and asserting zero diff against `rules/claude-workflow-block.md`, without ever invoking `gentle-ai sync`) passes GREEN.
-  - [ ] **One-Time Human-Approved `gentle-ai sync` Survival Proof (`S5.1.4b`, `N11`):** Request explicit human approval to run `gentle-ai sync --agent claude-code` once, immediately re-run `python3 tests/verify_budgets.py` and `bash tests/run_all.sh` (100% GREEN), record the observed survival proof in `specs/workflow-v2-bootstrap/handoff.md`, and complete high-risk independent verification.
+  - [x] Save pre-`T5` backup snapshot of `GLOBAL_RULES.md`, `~/.gemini/GEMINI.md`, and `~/.claude/CLAUDE.md` to `/home/fede/.ai-setup-backup/t5-pre-global-rules/`.
+  - [x] RED test `python3 tests/verify_budgets.py` written and observed failing on current v1 files (missing `<!-- ai-workflow:start -->` markers, presence of `"NO Implementation Code"`, missing v2.5 marker strings).
+  - [x] Update `GLOBAL_RULES.md`, `rules/GEMINI.md`, and `rules/claude-workflow-block.md`, run `ai-workflow sync-links --force-backup --backup-dir /home/fede/.ai-setup-backup/t5-pre-global-rules/`, and verify automated `python3 tests/verify_budgets.py` (which includes extracting the `<!-- ai-workflow:start -->`...`<!-- ai-workflow:end -->` block of `~/.claude/CLAUDE.md` and asserting zero diff against `rules/claude-workflow-block.md`, without ever invoking `gentle-ai sync`) passes GREEN.
+  - [x] **One-Time Human-Approved `gentle-ai sync` Survival Proof (`S5.1.4b`, `N11`):** Request explicit human approval to run `gentle-ai sync --agent claude-code` once, immediately re-run `python3 tests/verify_budgets.py` and `bash tests/run_all.sh` (100% GREEN), record the observed survival proof in `specs/workflow-v2-bootstrap/handoff.md`, and complete high-risk independent verification.
 - **Verification Command:** `bash tests/run_all.sh && python3 tests/verify_budgets.py`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
