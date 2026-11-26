@@ -106,7 +106,7 @@ Inherited from `/home/fede/.config/ai-workflow/AGENTS.md` (`## Commands`):
   - **Then:**
     1. `test -L ~/.local/bin/ai-workflow && test -L ~/.local/bin/project-bootstrap` exits `0`.
     2. `bash scripts/restore-backup.sh --verify /home/fede/.ai-setup-backup/t0-v2-bootstrap/` exits `0`.
-    3. In a temporary Git repo (`mktemp -d`) initialized with 1 commit (`git commit -m init`) plus 1 modified tracked file, `gentle-ai review status --cwd "$tmpd" --contract gentle-ai.review-integration/v2 --agent claude-code --next-transition` exits `0` and outputs `.next_transition.kind == "start"` (no longer `managed_assets_outdated`).
+    3. In a temporary Git repo (`mktemp -d`) initialized with 1 commit (`git commit -m init`) plus 1 modified tracked file, `gentle-ai review status --cwd "$tmpd" --contract gentle-ai.review-integration/v2 --agent claude-code --next-transition` exits `0` and outputs `.action == "start"`, `.next_transition.kind == "execute"`, `.next_transition.reason_code == "fresh_target_ready"`, and `.next_transition.execute.operation == "review.start"` (verified `gentle-ai.review-integration.status/v9` shape; no longer `managed_assets_outdated`).
 
 ### `S1`: Versioned Prompt Library, Resolution CLI & `sync-links` (`T1`)
 - **`S1.1` (Complete Prompt Schema, `max_lines` Validation, 2-Strike Rollback & Retro Tie-Breaker — Resolves I5, N6, N13):**

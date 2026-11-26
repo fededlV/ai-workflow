@@ -18,13 +18,13 @@
   - `scripts/restore-backup.sh`
   - `tests/test_t0_rdd_env.sh`
 - **Acceptance Criteria:**
-  - [ ] RED test `tests/test_t0_rdd_env.sh` written. Pre-existing GREEN checks (`rdd_mode == "on"`, `GEMINI.md <= 24000` bytes, clean non-interactive `claude` + `agy` PATH check) are documented; RED is observed on: (a) `test -L ~/.local/bin/ai-workflow`, (b) `scripts/restore-backup.sh --verify`, and (c) `gentle-ai review status --agent claude-code` returning `managed_assets_outdated` instead of `start`.
-  - [ ] Save backup snapshot of `~/.gemini/GEMINI.md`, `~/.gemini/settings.json`, `~/.claude/CLAUDE.md`, and `~/.gentle-ai/state.json` to `/home/fede/.ai-setup-backup/t0-v2-bootstrap/`, implement `scripts/restore-backup.sh`, and verify `bash scripts/restore-backup.sh --verify /home/fede/.ai-setup-backup/t0-v2-bootstrap/` exits `0`.
-  - [ ] Move `ai-workflow` and `project-bootstrap` into `bin/` inside the Git repo and create symlinks in `~/.local/bin/`.
-  - [ ] **Explicit Human-Approval Checkpoint (`AGENTS.md -> Ask First`, `N2a`):** Present verified backup confirmation to the human and obtain explicit confirmation before running `gentle-ai sync --agent claude-code` (or let the human run it directly).
-  - [ ] All assertions in `bash tests/test_t0_rdd_env.sh` pass GREEN, and high-risk verification (`gentle-ai review assess` / independent verifier check) completes cleanly.
+  - [x] RED test `tests/test_t0_rdd_env.sh` written. Pre-existing GREEN checks (`rdd_mode == "on"`, `GEMINI.md <= 24000` bytes, clean non-interactive `claude` + `agy` PATH check) are documented; RED is observed on: (a) `test -L ~/.local/bin/ai-workflow`, (b) `scripts/restore-backup.sh --verify`, and (c) `gentle-ai review status --agent claude-code` returning `managed_assets_outdated` instead of `start`.
+  - [x] Save backup snapshot of `~/.gemini/GEMINI.md`, `~/.gemini/settings.json`, `~/.claude/CLAUDE.md`, and `~/.gentle-ai/state.json` to `/home/fede/.ai-setup-backup/t0-v2-bootstrap/`, implement `scripts/restore-backup.sh`, and verify `bash scripts/restore-backup.sh --verify /home/fede/.ai-setup-backup/t0-v2-bootstrap/` exits `0`.
+  - [x] Move `ai-workflow` and `project-bootstrap` into `bin/` inside the Git repo and create symlinks in `~/.local/bin/`.
+  - [x] **Explicit Human-Approval Checkpoint (`AGENTS.md -> Ask First`, `N2a`):** Present verified backup confirmation to the human and obtain explicit confirmation before running `gentle-ai sync --agent claude-code` (or let the human run it directly).
+  - [x] All assertions in `bash tests/test_t0_rdd_env.sh` pass GREEN, and high-risk verification (`gentle-ai review assess` / independent verifier check) completes cleanly.
 - **Verification Command:** `bash tests/test_t0_rdd_env.sh && bash -n bin/ai-workflow && bash -n bin/project-bootstrap`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ---
 
