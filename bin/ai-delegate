@@ -1,0 +1,442 @@
+#!/usr/bin/env bash
+# ai-delegate — Symmetric multi-agent delegation CLI for AI-Workflow v2.5.
+#
+# Usage:
+#   ai-delegate <claude|gemini|agy> --prompt-id <role/task> [options] [prompt-text]
+#   ai-delegate [claude|gemini|agy] --cleanup-worktree <name>
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+REPO_ROOT_DEFAULT="$(cd "$SCRIPT_DIR/.." && pwd)"
+AI_WF_ROOT="${AI_WORKFLOW_ROOT:-$REPO_ROOT_DEFAULT}"
+AI_WF_BIN="${AI_WORKFLOW_BIN:-$AI_WF_ROOT/bin/ai-workflow}"
+
+CLAUDE_BIN="${AI_DELEGATE_CLAUDE_BIN:-/home/fede/.local/bin/claude}"
+AGY_BIN="${AI_DELEGATE_AGY_BIN:-/home/fede/.local/bin/agy}"
+
+usage_error() {
+    printf 'USAGE_ERROR: %s\n' "$1" >&2
+    exit 2
+}
+
+usage_help() {
+    cat << 'EOF'
+ai-delegate — Symmetric Multi-Agent Delegation Bridge (claude / agy)
+
+USAGE:
+  ai-delegate <claude|gemini|agy> --prompt-id <role/task> [OPTIONS] [prompt-text]
+  ai-delegate [claude|gemini|agy] --cleanup-worktree <name>
+
+OPTIONS:
+  --prompt-id <role/task>          Versioned prompt ID (required except --cleanup-worktree)
+  --spec <slug>                    Spec slug for handoff.md session tracking (requires --task)
+  --task <T#>                      Task ID (e.g. T1)
+  --model <model>                  Model identifier
+  --effort <level>                 Effort level (low|medium|high|xhigh|max)
+  --worktree <name>                Create/reuse sibling <repo>-worktrees/<name> on wt/<name>
+  --cleanup-worktree <name>        Remove clean worktree (keeps unmerged branch with warning)
+  --dry-run                        Print compiled command without executing or mutating handoff.md
+  --record-only                    Record session in handoff.md without invoking external CLI
+  --mock-session-id <id>           Session ID used with --record-only
+  -h, --help                       Show this help
+EOF
+}
+
+if [ $# -eq 0 ]; then
+    usage_error "missing arguments"
+fi
+
+case "$1" in
+    -h|--help)
+        usage_help
+        exit 0
+        ;;
+esac
+
+AGENT_RAW=""
+AGENT=""
+PROMPT_ID=""
+SPEC_SLUG=""
+TASK_ID=""
+MODEL=""
+EFFORT=""
+WORKTREE_NAME=""
+CLEANUP_WORKTREE=""
+DRY_RUN="0"
+RECORD_ONLY="0"
+MOCK_SESSION_ID=""
+PROMPT_PARTS=()
+
+# Optional leading agent positional argument
+if [[ "$1" != -* ]]; then
+    AGENT_RAW="$1"
+    shift
+    case "$AGENT_RAW" in
+        claude) AGENT="claude" ;;
+        gemini|agy) AGENT="gemini" ;;
+        *) usage_error "unknown agent '$AGENT_RAW' (expected claude, gemini, or agy)" ;;
+    esac
+fi
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --prompt-id)
+            [ $# -ge 2 ] || usage_error "--prompt-id requires a value"
+            PROMPT_ID="$2"; shift 2 ;;
+        --spec)
+            [ $# -ge 2 ] || usage_error "--spec requires a value"
+            SPEC_SLUG="$2"; shift 2 ;;
+        --task)
+            [ $# -ge 2 ] || usage_error "--task requires a value"
+            TASK_ID="$2"; shift 2 ;;
+        --model)
+            [ $# -ge 2 ] || usage_error "--model requires a value"
+            MODEL="$2"; shift 2 ;;
+        --effort)
+            [ $# -ge 2 ] || usage_error "--effort requires a value"
+            EFFORT="$2"; shift 2 ;;
+        --worktree)
+            [ $# -ge 2 ] || usage_error "--worktree requires a value"
+            WORKTREE_NAME="$2"; shift 2 ;;
+        --cleanup-worktree)
+            [ $# -ge 2 ] || usage_error "--cleanup-worktree requires a value"
+            CLEANUP_WORKTREE="$2"; shift 2 ;;
+        --dry-run)
+            DRY_RUN="1"; shift ;;
+        --record-only)
+            RECORD_ONLY="1"; shift ;;
+        --mock-session-id)
+            [ $# -ge 2 ] || usage_error "--mock-session-id requires a value"
+            MOCK_SESSION_ID="$2"; shift 2 ;;
+        -h|--help)
+            usage_help; exit 0 ;;
+        --)
+            shift
+            PROMPT_PARTS+=("$@")
+            break ;;
+        -*)
+            usage_error "unknown option '$1'" ;;
+        *)
+            PROMPT_PARTS+=("$1"); shift ;;
+    esac
+done
+
+# --- Helper: sibling worktree paths ---
+resolve_worktree_paths() {
+    local wt_name="$1"
+    if [[ ! "$wt_name" =~ ^[a-zA-Z0-9._-]+$ ]] || [[ "$wt_name" == *".."* ]]; then
+        printf 'WORKTREE_CONFLICT: invalid worktree name: %s\n' "$wt_name" >&2
+        exit 8
+    fi
+    local git_root
+    git_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+    if [ -z "$git_root" ]; then
+        printf 'WORKTREE_CONFLICT: not inside a git repository\n' >&2
+        exit 8
+    fi
+    local repo_parent repo_base
+    repo_parent="$(dirname "$git_root")"
+    repo_base="$(basename "$git_root")"
+    WT_GIT_ROOT="$git_root"
+    WT_DIR="${repo_parent}/${repo_base}-worktrees/${wt_name}"
+    WT_BRANCH="wt/${wt_name}"
+}
+
+# --- Standalone mode: --cleanup-worktree <name> ---
+if [ -n "$CLEANUP_WORKTREE" ]; then
+    resolve_worktree_paths "$CLEANUP_WORKTREE"
+    if [ ! -d "$WT_DIR" ]; then
+        printf 'WORKTREE_CONFLICT: worktree path does not exist: %s\n' "$WT_DIR" >&2
+        exit 8
+    fi
+    if ! git -C "$WT_GIT_ROOT" worktree list --porcelain | grep -Fxq "worktree $WT_DIR"; then
+        printf 'WORKTREE_CONFLICT: not a valid git worktree: %s\n' "$WT_DIR" >&2
+        exit 8
+    fi
+    if [ -n "$(git -C "$WT_DIR" status --porcelain 2>/dev/null)" ]; then
+        printf 'WORKTREE_CONFLICT: dirty worktree cannot be removed: %s\n' "$WT_DIR" >&2
+        exit 8
+    fi
+
+    git -C "$WT_GIT_ROOT" worktree remove "$WT_DIR"
+    if git -C "$WT_GIT_ROOT" show-ref --verify --quiet "refs/heads/$WT_BRANCH"; then
+        if git -C "$WT_GIT_ROOT" merge-base --is-ancestor "$WT_BRANCH" HEAD 2>/dev/null; then
+            git -C "$WT_GIT_ROOT" branch -d "$WT_BRANCH" >/dev/null
+        else
+            printf 'WARN: BRANCH_UNMERGED_KEPT (%s)\n' "$WT_BRANCH" >&2
+        fi
+    fi
+    printf 'WORKTREE_CLEANED: %s\n' "$WT_DIR"
+    exit 0
+fi
+
+# --- Standard delegation validation ---
+if [ -z "$AGENT" ]; then
+    usage_error "missing agent (expected claude, gemini, or agy)"
+fi
+if [ -z "$PROMPT_ID" ]; then
+    usage_error "missing required --prompt-id <role/task>"
+fi
+if [ -n "$SPEC_SLUG" ] && [ -z "$TASK_ID" ]; then
+    usage_error "--spec requires --task <T#>"
+fi
+
+# Resolve handoff.md path if --spec is provided
+HANDOFF_FILE=""
+if [ -n "$SPEC_SLUG" ]; then
+    local_specs_dir="${AI_WORKFLOW_SPECS_DIR:-}"
+    if [ -z "$local_specs_dir" ]; then
+        git_top="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+        if [ -n "$git_top" ]; then
+            local_specs_dir="$git_top/specs"
+        else
+            local_specs_dir="./specs"
+        fi
+    fi
+    HANDOFF_FILE="$local_specs_dir/$SPEC_SLUG/handoff.md"
+    if [ ! -f "$HANDOFF_FILE" ]; then
+        printf 'HANDOFF_INVALID: missing %s\n' "$HANDOFF_FILE" >&2
+        exit 5
+    fi
+fi
+
+# Resolve versioned prompt body & meta
+PROMPT_META="$("$AI_WF_BIN" prompts resolve "$PROMPT_ID" --meta)"
+SYS_PROMPT_TMP="$(mktemp)"
+trap 'rm -f "$SYS_PROMPT_TMP"' EXIT
+"$AI_WF_BIN" prompts resolve "$PROMPT_ID" > "$SYS_PROMPT_TMP"
+
+# Role-scoped permission modes (never --dangerously-skip-permissions or --yolo)
+PROMPT_ROLE="${PROMPT_ID%%/*}"
+CLAUDE_PERM_MODE="acceptEdits"
+AGY_MODE="accept-edits"
+case "$PROMPT_ROLE" in
+    reviewer|architect)
+        CLAUDE_PERM_MODE="plan"
+        AGY_MODE="plan"
+        ;;
+esac
+
+# Worktree setup / validation
+EXEC_CWD="$PWD"
+WT_LABEL="-"
+if [ -n "$WORKTREE_NAME" ]; then
+    resolve_worktree_paths "$WORKTREE_NAME"
+    WT_LABEL="$WORKTREE_NAME"
+    if [ -e "$WT_DIR" ]; then
+        # Verify existing path is a valid registered worktree on WT_BRANCH
+        wt_cur_branch="$(git -C "$WT_DIR" symbolic-ref --short HEAD 2>/dev/null || true)"
+        if [ "$wt_cur_branch" != "$WT_BRANCH" ] \
+            || ! git -C "$WT_GIT_ROOT" worktree list --porcelain | grep -Fq "worktree $WT_DIR"; then
+            printf 'WORKTREE_CONFLICT: %s exists and is not a valid worktree for %s\n' "$WT_DIR" "$WT_BRANCH" >&2
+            exit 8
+        fi
+    elif [ "$DRY_RUN" = "0" ]; then
+        mkdir -p "$(dirname "$WT_DIR")"
+        if git -C "$WT_GIT_ROOT" show-ref --verify --quiet "refs/heads/$WT_BRANCH"; then
+            if ! git -C "$WT_GIT_ROOT" worktree add "$WT_DIR" "$WT_BRANCH" >/dev/null 2>&1; then
+                printf 'WORKTREE_CONFLICT: failed to attach branch %s at %s\n' "$WT_BRANCH" "$WT_DIR" >&2
+                exit 8
+            fi
+        else
+            if ! git -C "$WT_GIT_ROOT" worktree add -b "$WT_BRANCH" "$WT_DIR" HEAD >/dev/null 2>&1; then
+                printf 'WORKTREE_CONFLICT: failed to create worktree %s on %s\n' "$WT_DIR" "$WT_BRANCH" >&2
+                exit 8
+            fi
+        fi
+    fi
+    EXEC_CWD="$WT_DIR"
+fi
+
+# Lookup existing session in handoff.md for symmetric resume (with model-switch reset)
+RESUME_SESSION_ID=""
+if [ -n "$HANDOFF_FILE" ]; then
+    RESUME_SESSION_ID="$(python3 - "$HANDOFF_FILE" "$TASK_ID" "$AGENT" "$MODEL" << 'PYEOF'
+import sys
+from pathlib import Path
+
+handoff = Path(sys.argv[1]).read_text(encoding="utf-8")
+task_id, agent, req_model = sys.argv[2], sys.argv[3], sys.argv[4]
+
+in_sessions = False
+for line in handoff.splitlines():
+    stripped = line.strip()
+    if stripped.startswith("## ") and "Delegation Sessions" in stripped:
+        in_sessions = True
+        continue
+    if in_sessions and stripped.startswith("## "):
+        break
+    if in_sessions and stripped.startswith("|") and not stripped.startswith("| :---") and not stripped.startswith("| Task"):
+        cols = [c.strip().strip("`") for c in stripped.strip("|").split("|")]
+        if len(cols) >= 4 and cols[0] == task_id and cols[1] == agent:
+            rec_model, rec_sess = cols[2], cols[3]
+            if rec_sess and rec_sess != "-":
+                if not req_model or req_model == rec_model:
+                    print(rec_sess)
+            break
+PYEOF
+)"
+fi
+
+USER_PROMPT="${PROMPT_PARTS[*]:-}"
+
+# Build CLI command array
+CMD=()
+if [ "$AGENT" = "claude" ]; then
+    CMD+=("$CLAUDE_BIN" -p --output-format json)
+    [ -n "$MODEL" ] && CMD+=(--model "$MODEL")
+    [ -n "$EFFORT" ] && CMD+=(--effort "$EFFORT")
+    CMD+=(--permission-mode "$CLAUDE_PERM_MODE")
+    [ -n "$RESUME_SESSION_ID" ] && CMD+=(--resume "$RESUME_SESSION_ID")
+    CMD+=(--append-system-prompt-file "$SYS_PROMPT_TMP")
+    [ -n "$USER_PROMPT" ] && CMD+=("$USER_PROMPT")
+else
+    CMD+=("$AGY_BIN" --output-format json)
+    [ -n "$MODEL" ] && CMD+=(--model "$MODEL")
+    [ -n "$EFFORT" ] && CMD+=(--effort "$EFFORT")
+    CMD+=(--mode "$AGY_MODE")
+    [ -n "$RESUME_SESSION_ID" ] && CMD+=(--conversation "$RESUME_SESSION_ID")
+    SYS_CONTENT="$(cat "$SYS_PROMPT_TMP")"
+    if [ -n "$USER_PROMPT" ]; then
+        CMD+=(-p "${SYS_CONTENT}"$'\n\n'"${USER_PROMPT}")
+    else
+        CMD+=(-p "$SYS_CONTENT")
+    fi
+fi
+
+# Helper: update handoff.md atomically
+update_handoff() {
+    local sess_id="$1"
+    [ -n "$HANDOFF_FILE" ] || return 0
+    local today
+    today="$(date +%Y-%m-%d)"
+    python3 - "$HANDOFF_FILE" "$TASK_ID" "$AGENT" "${MODEL:--}" "${sess_id:--}" "$WT_LABEL" "$today" "$PROMPT_META" "$PROMPT_ROLE" << 'PYEOF'
+import os, sys, tempfile
+from pathlib import Path
+
+handoff_path = Path(sys.argv[1])
+task_id, agent, model, sess_id, wt_label, today, prompt_meta, role = sys.argv[2:10]
+
+lines = handoff_path.read_text(encoding="utf-8").splitlines()
+new_session_row = f"| {task_id} | {agent} | {model} | {sess_id} | {wt_label} | {today} |"
+builder_m = model if role in ("builder", "qa") else "-"
+verifier_m = model if role in ("reviewer", "architect") else "-"
+new_prompt_row = f"| {task_id} | {prompt_meta} | {builder_m} | {verifier_m} | - | - |"
+
+def is_placeholder(row: str) -> bool:
+    cols = [c.strip().strip("`") for c in row.strip().strip("|").split("|")]
+    return all(c == "-" for c in cols if c != "")
+
+def update_section(all_lines: list[str], heading_sub: str, new_row: str, upsert_key: tuple[str, str] | None) -> list[str]:
+    out = []
+    i = 0
+    n = len(all_lines)
+    while i < n:
+        line = all_lines[i]
+        out.append(line)
+        if line.strip().startswith("## ") and heading_sub in line:
+            i += 1
+            table_rows = []
+            prefix = []
+            in_table = False
+            while i < n and not all_lines[i].strip().startswith("## "):
+                cur = all_lines[i]
+                if cur.strip().startswith("|"):
+                    in_table = True
+                    table_rows.append(cur)
+                else:
+                    if not in_table:
+                        prefix.append(cur)
+                    else:
+                        break
+                i += 1
+            out.extend(prefix)
+            if len(table_rows) >= 2:
+                header = table_rows[:2]
+                data_rows = [r for r in table_rows[2:] if not is_placeholder(r)]
+                if upsert_key is not None:
+                    replaced = False
+                    updated_data = []
+                    for r in data_rows:
+                        cols = [c.strip().strip("`") for c in r.strip().strip("|").split("|")]
+                        if len(cols) >= 2 and cols[0] == upsert_key[0] and cols[1] == upsert_key[1]:
+                            updated_data.append(new_row)
+                            replaced = True
+                        else:
+                            updated_data.append(r)
+                    if not replaced:
+                        updated_data.append(new_row)
+                    data_rows = updated_data
+                else:
+                    data_rows.append(new_row)
+                out.extend(header)
+                out.extend(data_rows)
+            else:
+                out.extend(table_rows)
+                out.append(new_row)
+            continue
+        i += 1
+    return out
+
+lines = update_section(lines, "Delegation Sessions", new_session_row, (task_id, agent))
+lines = update_section(lines, "Prompt Versions", new_prompt_row, None)
+
+content = "\n".join(lines) + "\n"
+fd, tmp_name = tempfile.mkstemp(dir=str(handoff_path.parent), prefix=".handoff-tmp-")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(content)
+    os.replace(tmp_name, handoff_path)
+except Exception:
+    if os.path.exists(tmp_name):
+        os.unlink(tmp_name)
+    raise
+PYEOF
+}
+
+# Print compiled command cleanly (masking multi-line prompt arg for readability)
+print_compiled_cmd() {
+    local arg
+    local first=1
+    for arg in "${CMD[@]}"; do
+        if [ "$first" -eq 0 ]; then
+            printf ' '
+        fi
+        first=0
+        printf '%q' "$arg"
+    done
+    printf '\n'
+}
+
+if [ "$DRY_RUN" = "1" ]; then
+    print_compiled_cmd
+    exit 0
+fi
+
+if [ "$RECORD_ONLY" = "1" ]; then
+    print_compiled_cmd
+    update_handoff "${MOCK_SESSION_ID:--}"
+    exit 0
+fi
+
+# Real execution
+CLI_RC=0
+RAW_OUT="$(cd "$EXEC_CWD" && "${CMD[@]}")" || CLI_RC=$?
+
+EXTRACTED_ID="$(printf '%s' "$RAW_OUT" | jq -r '.session_id // .conversation_id // .conversationId // empty' 2>/dev/null || true)"
+EXTRACTED_TEXT="$(printf '%s' "$RAW_OUT" | jq -r '.result // .response // .text // empty' 2>/dev/null || true)"
+
+if [ -z "$EXTRACTED_ID" ]; then
+    printf 'WARN: SESSION_ID_MISSING\n' >&2
+    EXTRACTED_ID="-"
+fi
+
+update_handoff "$EXTRACTED_ID"
+
+if [ -n "$EXTRACTED_TEXT" ]; then
+    printf '%s\n' "$EXTRACTED_TEXT"
+else
+    printf '%s\n' "$RAW_OUT"
+fi
+
+exit "$CLI_RC"

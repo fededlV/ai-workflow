@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/workflow-v2-bootstrap/spec.md`
 - **Tasks:** `specs/workflow-v2-bootstrap/tasks.md`
-- **Current Phase:** `Build (T1 complete — Ready for T2)`
+- **Current Phase:** `Build (T2 complete — Ready for T3)`
 - **Engram Topic Key:** `spec/workflow-v2-bootstrap/decisions`
 
 ---
@@ -12,8 +12,8 @@
 - **Spec Status:** `Approved`
 - **Last Updated By:** `Antigravity`
 - **Git Baseline Commit (`~/.config/ai-workflow`):** `9167de5` (`main`), active branch `feat/workflow-v2-bootstrap`
-- **Completed Tasks:** `T0`, `T1`
-- **Pending Tasks:** `T2`, `T3`, `T4` (`T4.1`–`T4.7`), `T5`
+- **Completed Tasks:** `T0`, `T1`, `T2`
+- **Pending Tasks:** `T3`, `T4` (`T4.1`–`T4.7`), `T5`
 
 ---
 
@@ -217,6 +217,15 @@ All **6 findings (`N10`–`N15`, including Blocking `N10` and Important `N11`–
 - **`N15` Resolved (`S4.1.3` & `T4.1` — Comma-Separated String Format for Claude Code Agent Tools):**
   - Verified `/home/fede/.claude/agents/jd-judge-a.md` on disk (`tools: Read, Glob, Grep`) and updated `S4.1.3` / `T4.1` to use comma-separated strings (`tools: Read, Grep, Glob` and `disallowedTools: Write, Edit, MultiEdit, Bash`) for Claude Code alongside Antigravity's `enabledTools` / `disabledTools`.
 - **Resolution:** `All N10–N15 resolved — Ready for Claude Code short delta check (S1.5, S5.1.4, T2, T4.7, T5) and Human Sign-Off (Status: Approved)`
+
+### 2g. T2 Live CLI JSON Smoke Check (`N12`, `2026-11-25`)
+- **`claude -p --output-format json "Reply OK"` top-level keys (`jq -c 'keys'`):**
+  `["api_error_status","duration_api_ms","duration_ms","fast_mode_disabled_reason","fast_mode_state","is_error","modelUsage","num_turns","permission_denials","queued_turn_count","result","result_index","safety_stops","session_id","stop_reason","subagent_stats","subtype","terminal_reason","total_cost_usd","type","usage","uuid"]`
+  - Confirmed `.session_id` and `.result` extracted cleanly. *(Note: OAuth session expired — human should run `claude auth login` before live Claude CLI runs).*
+- **`agy --output-format json -p "Reply OK"` top-level keys (`jq -c 'keys'`):**
+  `["conversation_id","denied_actions","duration_seconds","num_turns","response","status","usage"]`
+  - Confirmed `.conversation_id` and `.response` extracted cleanly from stdout.
+  - **Live-caught flag fix:** `agy` requires `-p` to take the prompt as its direct argument (`--output-format json ... -p "<prompt>"`), not `-p --output-format json "<prompt>"`. Fixed in `bin/ai-delegate` and asserted in `tests/test_t2_ai_delegate.sh`.
 
 ---
 
