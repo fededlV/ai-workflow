@@ -83,10 +83,10 @@
   - `templates/specs/_template/{spec.md,tasks.md,handoff.md}`
   - `tests/test_t3_templates.sh`
 - **Acceptance Criteria:**
-  - [ ] RED test `tests/test_t3_templates.sh` written and observed failing on `## High-Risk Surfaces` in `AGENTS.md`, `## Delegation Sessions` and `## Prompt Versions` in `handoff.md`, `GLOSSARY.md` v2.5 terms, and removal of `"Docs Only"` / `"NO Implementation Code"` in both `GEMINI.md` and `CLAUDE.md`.
-  - [ ] Update template files and verify `ai-workflow init` + `ai-workflow new-spec` in an isolated `mktemp -d` directory pass all assertions GREEN.
+  - [x] RED test `tests/test_t3_templates.sh` written and observed failing on `## High-Risk Surfaces` in `AGENTS.md`, `## Delegation Sessions` and `## Prompt Versions` in `handoff.md`, `GLOSSARY.md` v2.5 terms, and removal of `"Docs Only"` / `"NO Implementation Code"` in both `GEMINI.md` and `CLAUDE.md`.
+  - [x] Update template files and verify `ai-workflow init` + `ai-workflow new-spec` in an isolated `mktemp -d` directory pass all assertions GREEN.
 - **Verification Command:** `bash tests/test_t3_templates.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ---
 

@@ -1,7 +1,8 @@
-@AGENTS.md
+# Claude Code Project Instructions (`CLAUDE.md`)
 
-# Claude Code Project Context
+Read `AGENTS.md` and `~/.config/ai-workflow/GLOBAL_RULES.md` before making changes.
 
-- **Global Workflow & Engineering Rules:** `~/.config/ai-workflow/GLOBAL_RULES.md` (enforced via `~/.claude/CLAUDE.md`).
-- **Mandatory Spec Gate:** Start in Plan Mode. Read `AGENTS.md` and `specs/<change>/spec.md`. Do not write implementation code unless `specs/<change>/spec.md` has `Status: Approved`.
-- **Commands:** Resolve all test, lint, typecheck, and build commands from `AGENTS.md` (`## Commands`).
+- **Capabilities:** Full SDLC (specify, build via TDD, test, and verify) under **AI-Workflow v2.5**.
+- **Governance:** Triage changes via `AGENTS.md` (`## High-Risk Surfaces`) into `Tier 1 | Tier 2 | Tier 3`. Require `specs/<change>/spec.md` (`Status: Approved`) for Tier 2/3 implementation.
+- **Verification:** Maintain strict Author/Auditor separation — run verification commands as Builder/Parent and hand evidence + diff to read-only `adversarial-verifier` or `ai-delegate`.
+- **Memory & Handoff:** Record delegation sessions and prompt versions in `specs/<change>/handoff.md` and persist durable decisions in Engram.
