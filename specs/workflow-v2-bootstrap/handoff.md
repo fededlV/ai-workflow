@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/workflow-v2-bootstrap/spec.md`
 - **Tasks:** `specs/workflow-v2-bootstrap/tasks.md`
-- **Current Phase:** `Build (T3 complete — Ready for T4)`
+- **Current Phase:** `Build (T4 complete — Ready for T5)`
 - **Engram Topic Key:** `spec/workflow-v2-bootstrap/decisions`
 
 ---
@@ -12,8 +12,8 @@
 - **Spec Status:** `Approved`
 - **Last Updated By:** `Antigravity`
 - **Git Baseline Commit (`~/.config/ai-workflow`):** `9167de5` (`main`), active branch `feat/workflow-v2-bootstrap`
-- **Completed Tasks:** `T0`, `T1`, `T2`, `T3`
-- **Pending Tasks:** `T4` (`T4.1`–`T4.7`), `T5`
+- **Completed Tasks:** `T0`, `T1`, `T2`, `T3`, `T4` (`T4.1`–`T4.7`)
+- **Pending Tasks:** `T5`
 
 ---
 

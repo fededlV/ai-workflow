@@ -104,11 +104,11 @@
   - `T4.6`: `plugins/sdlc-studio/skills/sdlc-security-and-adversarial-review/SKILL.md` (documenting dual-runtime read-only verifier invocation: `EnableWriteTools: false` / `jd-judge-*` / `ai-delegate gemini --mode plan` on Antigravity and `adversarial-verifier` / `ai-delegate claude --permission-mode plan` on Claude Code, with parent-executed verification commands)
   - `T4.7`: `plugins/sdlc-studio/skills/sdlc-release-and-observability/SKILL.md` + `ai-workflow sync-links` creating symlinks at `~/.gemini/config/plugins/sdlc-studio`, `~/.claude/skills/<skill>`, and `~/.claude/agents/adversarial-verifier.md` (while cleanly skipping not-yet-created `rules/` sources per `S1.5.1` without needing `--force-backup`)
 - **Acceptance Criteria:**
-  - [ ] RED test `tests/test_t4_skills.sh` and `python3 tests/validate_schemas.py --skills --no-duplication` written and observed failing prior to implementation.
-  - [ ] Each sub-unit `T4.1`–`T4.7` is committed separately in `~/.config/ai-workflow` (`<= 400` lines per commit).
-  - [ ] All 6 skills and `plugin.json` + `adversarial-verifier.md` validate against schemas, resolve via symlinks in `~/.gemini/config/plugins/sdlc-studio` and `~/.claude/`, have zero prose duplication (`>= 50` chars) against `GLOBAL_RULES.md`, and pass high-risk independent verification.
+  - [x] RED test `tests/test_t4_skills.sh` and `python3 tests/validate_schemas.py --skills --no-duplication` written and observed failing prior to implementation.
+  - [x] Each sub-unit `T4.1`–`T4.7` is committed separately in `~/.config/ai-workflow` (`<= 400` lines per commit).
+  - [x] All 6 skills and `plugin.json` + `adversarial-verifier.md` validate against schemas, resolve via symlinks in `~/.gemini/config/plugins/sdlc-studio` and `~/.claude/`, have zero prose duplication (`>= 50` chars) against `GLOBAL_RULES.md`, and pass high-risk independent verification.
 - **Verification Command:** `bash tests/test_t4_skills.sh && python3 tests/validate_schemas.py --skills --no-duplication`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ---
 

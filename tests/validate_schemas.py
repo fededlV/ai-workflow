@@ -268,7 +268,9 @@ def validate_skills(plugin_dir: Path) -> int:
         except Exception as exc:
             errors.append(f"Invalid JSON in plugin.json: {exc}")
             manifest = {}
-        if isinstance(manifest, dict):
+        if not isinstance(manifest, dict):
+            errors.append("plugin.json must be a JSON object")
+        else:
             extra = set(manifest.keys()) - ALLOWED_PLUGIN_KEYS
             if extra:
                 errors.append(f"plugin.json has disallowed keys: {sorted(extra)}")
@@ -364,17 +366,17 @@ def main() -> int:
     parser.add_argument("--no-duplication", action="store_true", help="Check zero prose duplication (T4)")
     args = parser.parse_args()
 
-    run_prompts = args.prompts or (not args.skills and not args.no_duplication)
+    run_all = not args.prompts and not args.skills and not args.no_duplication
     plugin_dir = REPO_ROOT / "plugins" / "sdlc-studio"
     rc = 0
-    if run_prompts:
+    if run_all or args.prompts:
         prompts_dir = args.prompts_dir or Path(
             os.environ.get("AI_WORKFLOW_PROMPTS_DIR", str(REPO_ROOT / "prompts"))
         )
         rc = max(rc, validate_prompts(prompts_dir))
-    if args.skills:
+    if run_all or args.skills:
         rc = max(rc, validate_skills(plugin_dir))
-    if args.no_duplication:
+    if run_all or args.no_duplication:
         rc = max(rc, validate_no_duplication(REPO_ROOT / "GLOBAL_RULES.md", plugin_dir))
     return rc
 
