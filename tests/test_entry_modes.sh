@@ -231,5 +231,37 @@ else
     fail "S4.5(b) symlinked dir (rc=$sym2_rc, outside_count=$outside_count, out=$sym2_out)"
 fi
 
+# S4.4: Health audit template structure (8 axes + Impact x Effort x Risk + Characterization + Strangler Fig) & mode isolation
+AUDIT_TPL="$REPO_ROOT/templates-optional/entry-modes/legacy/docs/health-audit-report.md"
+missing_sections=""
+for pat in "Architecture" "Tech Debt" "Security" "Dependencies" "Infra" "Observability" "Tests" "Docs" "Impact" "Effort" "Risk" "Characterization Test Plan" "Strangler Fig Plan"; do
+    if ! grep -Fq "$pat" "$AUDIT_TPL" 2>/dev/null; then
+        missing_sections="$missing_sections $pat"
+    fi
+done
+if [ -f "$AUDIT_TPL" ] && [ -z "$missing_sections" ]; then
+    pass "S4.4(a) health-audit-report.md contains all 8 audit axes, backlog table, characterization & strangler fig plans"
+else
+    fail "S4.4(a) health-audit-report.md missing:$missing_sections"
+fi
+
+R_GREEN="$TMP_BASE/repo_green_isolated"
+mkdir -p "$R_GREEN"
+HOME="$ISO_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$BOOTSTRAP" "$R_GREEN" --mode greenfield --yes </dev/null >/dev/null
+if [ -f "$R_GREEN/docs/product-brief.md" ] && [ ! -e "$R_GREEN/docs/health-audit-report.md" ] && [ ! -e "$R_GREEN/docs/reverse-spec-report.md" ]; then
+    pass "S4.4(b) greenfield bootstrap copies product-brief.md and excludes legacy/in-progress templates"
+else
+    fail "S4.4(b) greenfield mode isolation failed"
+fi
+
+R_LEG="$TMP_BASE/repo_leg_isolated"
+mkdir -p "$R_LEG"
+HOME="$ISO_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$BOOTSTRAP" "$R_LEG" --mode legacy --yes </dev/null >/dev/null
+if [ -f "$R_LEG/docs/health-audit-report.md" ] && [ -f "$R_LEG/specs/000-characterization-baseline/spec.md" ] && [ ! -e "$R_LEG/docs/product-brief.md" ]; then
+    pass "S4.4(c) legacy bootstrap copies health-audit-report.md + characterization spec and excludes greenfield templates"
+else
+    fail "S4.4(c) legacy mode isolation failed"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
