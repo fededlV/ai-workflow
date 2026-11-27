@@ -1,6 +1,6 @@
 # Estado de Progreso — Planificación Integral `ai-workflow` v2.5 → v3.x
 
-> **Estado actual:** **RELEASE `v2.7` IMPLEMENTADA, AUDITADA CROSS-VENDOR (0 blockers, I1–I6 endurecidos, 110/110 tests PASS, `+0` B en reglas globales) Y `sdlc-testing-strategy` SINCRONIZADO EN VIVO (`sync-links`). Siguiente paso: Release `v3.0` (`specs/007-packs-and-profiles`, `specs/008-devops-ci-containers-and-dev-env`, `specs/006` Etapas 2–3, `specs/009-expanded-sdlc-roles`).**
+> **Estado actual:** **RELEASE `v3.0` WAVE 1 (`specs/007` + `specs/008`) IMPLEMENTADA, AUDITADA CROSS-VENDOR Y ENDURECIDA (B-1 digests OCI reales + I-1..I-6 corregidos, 133/133 tests PASS, `+0` B en reglas globales, `+0` skills globales). Siguiente paso: Release `v3.0` Wave 2 (`specs/006` Etapas 2–3 y `specs/009-expanded-sdlc-roles`).**
 > **Prompt fuente (copia intacta):** [SOURCE-PROMPT.md](./SOURCE-PROMPT.md) (copiado desde `~/Downloads/PROMPT-plan-mejoras-ai-workflow.md` sin modificar el original).
 > **Regla crítica:** Modo **planificación, solo lectura**. Cero archivos existentes modificados; todos los artefactos en `Status: Draft` / `Proposed`.
 
@@ -79,6 +79,30 @@ Cuando el usuario apruebe y responda las decisiones en [open-questions.md](./ope
   - **Adversarial Diff Review cross-vendor (`7952e70..HEAD`):** **0 Blocking**, todos los criterios `S4.1`–`S4.5` y `S5.1`–`S5.4` **PASS**. Endurecidos los 6 hallazgos Important (`I1`–`I6`) + menores (`M2`, `M4`, `M5`, `M6`, `M7`, `M8`): runner exit code fail-closed (`exit 5`), guard `pinned != current` en `--record`, marcador `mnm_fail` en `prompts review`, tests aislados con `AI_WORKFLOW_ROOT`, lectura acotada anti-symlink/FIFO en `detect_mode.py`, y `mktemp -d` para backups `--force`.
 - **Siguiente paso:**
   1. Iniciar **Release `v3.0`** (`specs/007-packs-and-profiles`, `specs/008-devops-ci-containers-and-dev-env`, `specs/006` Etapas 2–3, `specs/009-expanded-sdlc-roles`): Spec-Challenge cross-vendor → `Status: Approved` → TDD.
+
+### Sesión 7 — `2026-11-27`
+- **Release `v3.0` Wave 1 (`specs/007` + `specs/008`) completada, auditada cross-vendor y endurecida:**
+  - **Spec-Challenge (Rondas 1 y 2):** Resueltos todos los blockers (`B1`–`B5`, `R2-B1`) e importantes (`I1`–`I9`, `R2-I1`–`R2-I5`): modelo de destinos namespaced sin colisiones (`docker/<lang>.Dockerfile`, `.devcontainer/<lang>/devcontainer.json`), `VERSION` (`3.0.0`), `ai-workflow upgrade` con SHA-256 `[MANUAL-MERGE]` y baseline `2.x-legacy`, skills de pack copiados (portables), y `sdlc-devops-and-ci` pack-scoped (`+0` skills globales). Aprobadas por humano (`Status: Approved`).
+  - **Implementación TDD (10 slices `c9dfc13..dc138b3`, todos `<= 383` líneas):**
+    - `specs/007`: `VERSION`, `CHANGELOG.md`, 10 packs (`core`, Wave 1 `lang-python`/`lang-ts`/`api`/`web`, Wave 2 `lang-go`/`mobile`/`lang-java`/`data`/`ai-app`), `bin/lib/detect_packs.py`, `bin/lib/upgrade.py`, `ai-workflow upgrade`, `--packs`/`--task-runner`/`--ci-provider` en `project-bootstrap`, `--packs` en `validate_schemas.py`, `tests/test_packs_upgrade.sh`.
+    - `specs/008`: 2 devcontainers strict JSON, 4 Dockerfiles multi-stage hardened + `.dockerignore`, `prompts/reviewer/devops-container-review.md`, GitHub Actions 9-stage SHA-pinned + GitLab CI 9-stage, `release-please`, `packs/core/skills/sdlc-devops-and-ci/SKILL.md`, `tests/test_devops_templates.sh`.
+  - **Adversarial Diff Review cross-vendor (`a6f560d..dc138b3`) & Fixes:**
+    - `B-1` cerrado: 8 digests OCI reales obtenidos en vivo desde Docker Hub, GCR y MCR (`python:3.12-slim`, `node:22-alpine`, `golang:1.23-alpine`, `distroless/static-debian12:nonroot`, `eclipse-temurin:21-jdk/jre-alpine`, `devcontainers/python:3.12`, `devcontainers/typescript-node:22`).
+    - `I-1`–`I-6` cerrados: preservación de claves custom + validación estricta de campos en `upgrade.py`, Kahn topological sort en `detect_packs.py`, regex de secretos `(?<![A-Za-z])`, checks de `privileged`/`capAdd`/`mounts` en devcontainer, `when: manual` + `allow_failure: false` dentro de `rules:` en GitLab CI, `persist-credentials: false` en GHA, y `0644` en manifests.
+- **Siguiente paso:**
+  1. Iniciar **Release `v3.0` Wave 2** (`specs/006` Etapas 2–3 y `specs/009-expanded-sdlc-roles`): Spec-Challenge cross-vendor → `Status: Approved` → TDD.
+
+### Sesión 7 — `2026-11-27`
+- **Release `v3.0` Wave 1 (`specs/007` + `specs/008`) completada, auditada cross-vendor y endurecida:**
+  - **Spec-Challenge (Rondas 1 y 2, Claude Code):** Resuelto modelo namespaced sin colisiones (`docker/<lang>.Dockerfile`, `.devcontainer/<lang>/`), contrato completo de `ai-workflow upgrade` (`VERSION`, `2.x-legacy`, SHA-256 `[MANUAL-MERGE]`, `exit 4/6/9`), orden determinista por `kind` + topológico, skills de pack copiados (portables, `+0` footprint global), y tests 100% offline. Aprobadas por humano (`Status: Approved`).
+  - **Implementación TDD (10 slices atómicos `c9dfc13..dc138b3`, todos `<= 383` líneas):**
+    - `specs/007`: `VERSION` (`3.0.0`), `CHANGELOG.md`, 10 packs (`core`, Wave 1 `lang-python`/`lang-ts`/`api`/`web`, Wave 2 `lang-go`/`mobile`/`lang-java`/`data`/`ai-app`), `bin/lib/detect_packs.py`, `bin/lib/upgrade.py`, `ai-workflow upgrade`, `.ai-workflow.yml`, `tests/test_packs_upgrade.sh`.
+    - `specs/008`: `.editorconfig`, 2 devcontainers strict JSON, 4 Dockerfiles multi-stage hardened + `.dockerignore`, GitHub Actions + GitLab CI de 9 etapas, `release-please`, `packs/core/skills/sdlc-devops-and-ci/SKILL.md`, `prompts/reviewer/devops-container-review.md`, `tests/test_devops_templates.sh`.
+  - **Adversarial Diff Review cross-vendor (`a6f560d..HEAD`):** Detectó `B-1` (digests placeholder) + `I-1`..`I-6` — **todos corregidos**:
+    - `B-1`: 8 digests OCI reales y verificados en vivo contra Docker Hub, GCR y MCR (`python:3.12-slim`, `node:22-alpine`, `golang:1.23-alpine`, `distroless/static-debian12:nonroot`, `eclipse-temurin:21-{jdk,jre}-alpine`, `devcontainers/{python:3.12,typescript-node:22}`).
+    - `I-1`–`I-6`: preservación de claves custom en `.ai-workflow.yml` + validación estricta (`exit 4`), Kahn topological sort en `detect_packs.py`, regex de secretos `(?<![A-Za-z])` + checks de `privileged`/`capAdd`/`mounts` en devcontainers, y `when: manual` + `allow_failure: false` dentro de `rules:` en GitLab CI.
+- **Siguiente paso:**
+  1. **Release `v3.0` Wave 2** (`specs/006` Etapas 2–3 y `specs/009-expanded-sdlc-roles`): Spec-Challenge cross-vendor → `Status: Approved` → TDD.
 
 ---
 

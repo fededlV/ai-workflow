@@ -199,5 +199,41 @@ else
     fail "S7.3(c): negative guards failed (yaml=$rc_y, nonsem=$rc_ns, future=$rc_fv, sym=$rc_su)"
 fi
 
+# I-1 & I-2 regressions: preserve custom user keys in .ai-workflow.yml & reject invalid manifest fields (exit 4)
+PRES_PROJ="$TMP_BASE/preserve_keys"
+mkdir -p "$PRES_PROJ"
+cat > "$PRES_PROJ/.ai-workflow.yml" << 'EOF'
+workflow_version: "2.7.0"
+entry_mode: greenfield
+packs: [core]
+task_runner: just
+ci_provider: github-actions
+custom_team_owner: platform-team
+EOF
+"$AI_WF" upgrade "$PRES_PROJ" --packs api >/dev/null
+if grep -Fq "custom_team_owner: platform-team" "$PRES_PROJ/.ai-workflow.yml" \
+    && grep -Fq "api" "$PRES_PROJ/.ai-workflow.yml" \
+    && [ ! -e "$PRES_PROJ/.gitlab-ci.yml" ]; then
+    pass "I-1: upgrade preserves extra user keys, merges --packs additively, and honors ci_provider"
+else
+    fail "I-1: upgrade failed to preserve custom keys or honor ci_provider"
+fi
+
+BAD_CI="$TMP_BASE/bad_ci_provider"
+mkdir -p "$BAD_CI"
+printf 'workflow_version: "3.0.0"\npacks: [core]\nci_provider: github\n' > "$BAD_CI/.ai-workflow.yml"
+set +e; "$AI_WF" upgrade "$BAD_CI" --dry-run >/dev/null 2>&1; rc_bci=$?; set -e
+
+BAD_PK="$TMP_BASE/bad_packs_str"
+mkdir -p "$BAD_PK"
+printf 'workflow_version: "3.0.0"\npacks: "core,api"\n' > "$BAD_PK/.ai-workflow.yml"
+set +e; "$AI_WF" upgrade "$BAD_PK" --dry-run >/dev/null 2>&1; rc_bpk=$?; set -e
+
+if [ "$rc_bci" -eq 4 ] && [ "$rc_bpk" -eq 4 ]; then
+    pass "I-2: invalid ci_provider and non-list packs exit 4 (MANIFEST_INVALID)"
+else
+    fail "I-2: expected rc=4 for bad ci_provider ($rc_bci) and non-list packs ($rc_bpk)"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

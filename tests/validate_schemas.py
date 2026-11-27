@@ -464,6 +464,8 @@ def validate_packs(packs_dir: Path, templates_dir: Path, global_rules: Path) -> 
 
     manifests: dict[str, dict[str, Any]] = {}
     exported_owners: dict[str, str] = {}
+    skill_owners: dict[str, str] = {}
+    skill_owners: dict[str, str] = {}
 
     for pdir in sorted(packs_dir.iterdir()):
         if not pdir.is_dir() or pdir.name.startswith("_"):
@@ -527,8 +529,15 @@ def validate_packs(packs_dir: Path, templates_dir: Path, global_rules: Path) -> 
                 for d in dups:
                     errors.append(f"packs/{pname}/files/{norm_exp}: duplicate prose vs GLOBAL_RULES.md: {d!r}")
 
-        # Validate pack-scoped skills (<= 40 lines, valid frontmatter, zero duplication)
+        # Validate pack-scoped skills (<= 40 lines, valid name & frontmatter, zero collisions/duplication)
         for sname in data.get("skills", []):
+            if not SKILL_NAME_RE.match(sname) or len(sname) > 64:
+                errors.append(f"packs/{pname}: invalid pack skill name '{sname}'")
+                continue
+            if sname in skill_owners:
+                errors.append(f"packs/{pname}: skill '{sname}' collides with pack '{skill_owners[sname]}'")
+            else:
+                skill_owners[sname] = pname
             sfile = pdir / "skills" / sname / "SKILL.md"
             if not sfile.is_file():
                 errors.append(f"packs/{pname}: declared skill missing: skills/{sname}/SKILL.md")

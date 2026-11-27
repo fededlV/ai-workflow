@@ -314,6 +314,13 @@ if [ "$DRY_RUN" = true ]; then
   echo "Dry-run summary: $created_count to create, $overwritten_count to overwrite, $skipped_count to skip (0 files written)."
 else
   if [ ! -e "$MANIFEST_PATH" ] || [ "$FORCE" = true ]; then
+    if [ -e "$MANIFEST_PATH" ] && [ "$FORCE" = true ]; then
+      if [ -z "$backup_dir" ]; then
+        mkdir -p "${HOME}/.ai-setup-backup"
+        backup_dir="$(mktemp -d "${HOME}/.ai-setup-backup/bootstrap-$(date +%Y%m%d-%H%M%S)-XXXXXX")"
+      fi
+      cp -p "$MANIFEST_PATH" "$backup_dir/.ai-workflow.yml"
+    fi
     python3 -B - "$MANIFEST_PATH" "$INSTALLED_VERSION" "$MODE" "$PACKS_CSV" "$TASK_RUNNER" "$CI_PROVIDER" << 'PYEOF'
 import os, sys, tempfile
 from pathlib import Path
@@ -332,6 +339,7 @@ fd, tmp_name = tempfile.mkstemp(dir=str(dst.parent), prefix=".ai-wf-manifest-")
 try:
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         fh.write(content)
+    os.chmod(tmp_name, 0o644)
     os.replace(tmp_name, dst)
 except Exception:
     if os.path.exists(tmp_name):

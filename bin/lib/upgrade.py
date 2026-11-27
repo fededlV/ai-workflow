@@ -108,6 +108,9 @@ def main(argv: list[str] | None = None) -> int:
     if manifest_path.is_symlink():
         print("BOUNDARY_VIOLATION: symlink not allowed in destination path: .ai-workflow.yml", file=sys.stderr)
         return 6
+    if manifest_path.exists() and not manifest_path.is_file():
+        print("MANIFEST_INVALID: .ai-workflow.yml exists but is not a regular file", file=sys.stderr)
+        return 4
 
     existing_manifest: dict[str, Any] | None = None
     if manifest_path.is_file():
@@ -133,12 +136,29 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 9
+        raw_packs = parsed.get("packs")
+        if raw_packs is not None and (not isinstance(raw_packs, list) or not all(isinstance(x, str) for x in raw_packs)):
+            print("MANIFEST_INVALID: packs must be a list of strings", file=sys.stderr)
+            return 4
+        raw_runner = parsed.get("task_runner", "just")
+        if raw_runner not in ("just", "make"):
+            print(f"MANIFEST_INVALID: invalid task_runner '{raw_runner}'", file=sys.stderr)
+            return 4
+        raw_ci = parsed.get("ci_provider", "both")
+        if raw_ci not in ("both", "github-actions", "gitlab-ci"):
+            print(f"MANIFEST_INVALID: invalid ci_provider '{raw_ci}'", file=sys.stderr)
+            return 4
+        raw_mode = parsed.get("entry_mode")
+        if raw_mode is not None and raw_mode not in ("greenfield", "in-progress", "legacy"):
+            print(f"MANIFEST_INVALID: invalid entry_mode '{raw_mode}'", file=sys.stderr)
+            return 4
+
         existing_manifest = parsed
         from_ver = proj_ver_raw
-        cur_packs = parsed.get("packs") if isinstance(parsed.get("packs"), list) else ["core"]
-        entry_mode = str(parsed.get("entry_mode") or detect_mode.detect_mode(resolved_target)["mode"])
-        task_runner = str(parsed.get("task_runner") or "just")
-        ci_provider = str(parsed.get("ci_provider") or "both")
+        cur_packs = list(raw_packs) if raw_packs is not None else ["core"]
+        entry_mode = str(raw_mode) if raw_mode is not None else detect_mode.detect_mode(resolved_target)["mode"]
+        task_runner = str(raw_runner)
+        ci_provider = str(raw_ci)
     else:
         from_ver = "2.x-legacy"
         cur_packs = ["core"]
@@ -188,13 +208,16 @@ def main(argv: list[str] | None = None) -> int:
         else:
             manual_merge.append(rel)
 
-    new_manifest = {
-        "workflow_version": installed_ver,
-        "entry_mode": entry_mode,
-        "packs": ordered_packs,
-        "task_runner": task_runner,
-        "ci_provider": ci_provider,
-    }
+    new_manifest = dict(existing_manifest) if existing_manifest is not None else {}
+    new_manifest.update(
+        {
+            "workflow_version": installed_ver,
+            "entry_mode": entry_mode,
+            "packs": ordered_packs,
+            "task_runner": task_runner,
+            "ci_provider": ci_provider,
+        }
+    )
     manifest_changed = existing_manifest != new_manifest
 
     print(f"Upgrade plan for {resolved_target}: {from_ver} -> {installed_ver} (packs: [{','.join(ordered_packs)}])")
@@ -227,6 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(content)
+            os.chmod(tmp_name, 0o644)
             os.replace(tmp_name, manifest_path)
         except Exception:
             if os.path.exists(tmp_name):

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import os
 import re
@@ -120,10 +121,32 @@ def resolve_and_order_packs(selected: list[str], available: dict[str, dict[str, 
     if "core" in available:
         expanded.add("core")
 
-    return sorted(
-        expanded,
-        key=lambda n: (KIND_ORDER.get(str(available[n].get("kind", "domain")), 99), n),
-    )
+    # Kahn's topological sort using priority queue keyed by (kind_rank, name)
+    in_degree: dict[str, int] = {n: 0 for n in expanded}
+    dependents: dict[str, list[str]] = {n: [] for n in expanded}
+    for n in expanded:
+        for req in available[n].get("requires", []):
+            if req in expanded:
+                in_degree[n] += 1
+                dependents[req].append(n)
+
+    def sort_key(n: str) -> tuple[int, str]:
+        return (KIND_ORDER.get(str(available[n].get("kind", "domain")), 99), n)
+
+    heap: list[tuple[int, str]] = [sort_key(n) for n, deg in in_degree.items() if deg == 0]
+    heapq.heapify(heap)
+    ordered: list[str] = []
+    while heap:
+        _, cur = heapq.heappop(heap)
+        ordered.append(cur)
+        for dep in dependents[cur]:
+            in_degree[dep] -= 1
+            if in_degree[dep] == 0:
+                heapq.heappush(heap, sort_key(dep))
+
+    if len(ordered) != len(expanded):
+        raise ValueError("requires cycle detected in selected packs")
+    return ordered
 
 
 def collect_pack_exports(
