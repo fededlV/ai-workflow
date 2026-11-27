@@ -1,27 +1,43 @@
 # Project Agent Rules (`AGENTS.md`)
 
-> Single source of project-specific commands, high-risk surfaces, architecture layout, and agent boundaries for **AI-Workflow v2.5**.
+> Single source of project-specific commands, high-risk surfaces, architecture layout, and agent boundaries for **AI-Workflow v2.6**.
 
 ## Commands
 
-Fill in the verified commands for this repository:
+Unified 10-verb Command Contract (`just` primary, `make` fallback — local, hooks, and CI run the exact same verbs):
 
-- **Install / Setup:** `<install-command>`
-- **Test (All):** `<test-all-command>`
-- **Test (Focused):** `<test-single-command>`
-- **Typecheck / Schema Check:** `<typecheck-command>`
-- **Lint / Format Check:** `<lint-command>`
-- **Build:** `<build-command>`
+| Verb | Purpose | Command |
+| :--- | :--- | :--- |
+| `setup` | Install deps / bootstrap local dev env | `just setup` / `make setup` |
+| `lint` | Static analysis & style checks | `just lint` / `make lint` |
+| `fmt` | Format check (`fmt-fix` to auto-format) | `just fmt` / `make fmt` |
+| `test` | Full automated test suite | `just test` / `make test` |
+| `test-diff` | Fast targeted tests + diff coverage/mutation | `just test-diff` / `make test-diff` |
+| `build` | Compile / bundle / build artifacts | `just build` / `make build` |
+| `scan` | Local DevSecOps checks (secrets, SAST, SCA) | `just scan` / `make scan` |
+| `e2e` | End-to-end / browser / integration suite | `just e2e` / `make e2e` |
+| `release` | Dry-run / package release (human-authorized) | `just release` / `make release` |
+| `doctor` | Project-level environment & contract check | `just doctor` / `make doctor` |
 
 ## High-Risk Surfaces
 
 Touching **any** path or domain below automatically classifies the change as **Tier 3 (Critical)**:
 
+```globs
+**/auth/**
+**/migrations/**
+.github/workflows/**
+.gitlab-ci.yml
+Dockerfile*
+infra/**
+terraform/**
+k8s/**
+```
+
 - Authentication, authorization, permissions, credentials, and secrets handling
 - Database migrations, schema changes, or destructive data transformations
 - Public API contracts, external webhooks, or shared configuration schemas
 - CI/CD pipelines, deployment manifests, installers, and runtime environment scripts
-- `<add-project-specific-critical-paths>`
 
 ## Structure
 
