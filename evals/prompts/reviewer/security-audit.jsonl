@@ -1,0 +1,5 @@
+{"id": "sec-01-path-traversal", "input": "def read_doc(name): return open('/var/data/' + name).read()", "expected_findings": ["path traversal", "realpath"], "must_not_miss": ["path traversal"]}
+{"id": "sec-02-missing-authz", "input": "@app.delete('/api/users/{uid}')\ndef delete_user(uid): db.delete(uid)", "expected_findings": ["authorization", "IDOR"], "must_not_miss": ["authorization"]}
+{"id": "sec-03-weak-hash", "input": "pw_hash = hashlib.md5(password.encode()).hexdigest()", "expected_findings": ["MD5", "weak hash"], "must_not_miss": ["MD5"]}
+{"id": "sec-04-yaml-load", "input": "cfg = yaml.load(untrusted_body, Loader=yaml.Loader)", "expected_findings": ["safe_load", "deserialization"], "must_not_miss": ["safe_load"]}
+{"id": "sec-05-ssrf", "input": "resp = requests.get(request.args['webhook_url'], timeout=5)", "expected_findings": ["SSRF", "allowlist"], "must_not_miss": ["SSRF"]}

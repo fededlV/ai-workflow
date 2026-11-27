@@ -1,0 +1,5 @@
+{"id": "sc-01-unfalsifiable", "input": "Spec S1: The system should be fast, clean, and user-friendly.", "expected_findings": ["unfalsifiable", "measurable"], "must_not_miss": ["unfalsifiable"]}
+{"id": "sc-02-tier-mismatch", "input": "Tier: Tier 2. Tasks T1 edits bin/ai-workflow (listed under AGENTS.md High-Risk Surfaces).", "expected_findings": ["Tier 3", "High-Risk"], "must_not_miss": ["Tier 3"]}
+{"id": "sc-03-missing-rollback", "input": "Spec migrates production table schema in-place with no rollback section or exit codes.", "expected_findings": ["rollback", "exit code"], "must_not_miss": ["rollback"]}
+{"id": "sc-04-oversized-slice", "input": "Tasks T1 implements parser, CLI, 15 fixtures, docs, and full test suite (~850 lines) in one commit.", "expected_findings": ["400", "split"], "must_not_miss": ["400"]}
+{"id": "sc-05-missing-surfaces", "input": "Tier 3 spec has Status: Draft and no Surfaces: header line for PreToolUse hook matching.", "expected_findings": ["Surfaces", "hook"], "must_not_miss": ["Surfaces"]}

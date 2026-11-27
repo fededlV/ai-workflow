@@ -372,16 +372,78 @@ def validate_no_duplication(global_rules: Path, plugin_dir: Path) -> int:
     return 0
 
 
+REQUIRED_EVAL_IDS = [
+    "reviewer/adversarial-diff-review",
+    "reviewer/security-audit",
+    "architect/spec-challenge",
+]
+REQUIRED_EVAL_CASE_KEYS = {"id", "input", "expected_findings", "must_not_miss"}
+
+
+def validate_evals(evals_dir: Path) -> int:
+    errors: list[str] = []
+    if not evals_dir.is_dir():
+        print(f"FAIL: evals directory not found: {evals_dir}", file=sys.stderr)
+        return 1
+
+    for eid in REQUIRED_EVAL_IDS:
+        efile = evals_dir / f"{eid}.jsonl"
+        if not efile.is_file():
+            errors.append(f"Missing required eval golden set: {eid}.jsonl")
+
+    for efile in sorted(evals_dir.rglob("*.jsonl")):
+        rel = efile.relative_to(evals_dir).with_suffix("").as_posix()
+        raw_lines = [ln for ln in efile.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if len(raw_lines) < 5:
+            errors.append(f"{rel}.jsonl must contain at least 5 golden cases (got {len(raw_lines)})")
+        seen_ids: set[str] = set()
+        for idx, line in enumerate(raw_lines, start=1):
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError as exc:
+                errors.append(f"{rel}.jsonl:{idx}: invalid JSON ({exc})")
+                continue
+            if not isinstance(obj, dict):
+                errors.append(f"{rel}.jsonl:{idx}: entry must be a JSON object")
+                continue
+            missing = REQUIRED_EVAL_CASE_KEYS - set(obj.keys())
+            if missing:
+                errors.append(f"{rel}.jsonl:{idx}: missing keys {sorted(missing)}")
+                continue
+            cid = obj["id"]
+            if not isinstance(cid, str) or not cid.strip():
+                errors.append(f"{rel}.jsonl:{idx}: id must be a non-empty string")
+            elif cid in seen_ids:
+                errors.append(f"{rel}.jsonl:{idx}: duplicate case id '{cid}'")
+            else:
+                seen_ids.add(cid)
+            if not isinstance(obj["input"], str) or not obj["input"].strip():
+                errors.append(f"{rel}.jsonl:{idx}: input must be a non-empty string")
+            for list_key in ("expected_findings", "must_not_miss"):
+                val = obj[list_key]
+                if not isinstance(val, list) or not val or not all(isinstance(x, str) and x.strip() for x in val):
+                    errors.append(f"{rel}.jsonl:{idx}: {list_key} must be a non-empty list of strings")
+
+    if errors:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        return 1
+
+    print(f"PASS: prompt eval golden sets validation ({len(REQUIRED_EVAL_IDS)} required sets)")
+    return 0
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate AI-Workflow v2.5 schemas.")
+    parser = argparse.ArgumentParser(description="Validate AI-Workflow v2.7 schemas.")
     parser.add_argument("--prompts", action="store_true", help="Validate prompts/ files")
     parser.add_argument("--prompts-dir", type=Path, default=None, help="Override prompts directory")
     parser.add_argument("--plugin-dir", type=Path, default=None, help="Override sdlc-studio plugin directory")
+    parser.add_argument("--evals", action="store_true", help="Validate evals/prompts/ JSONL golden sets")
     parser.add_argument("--skills", action="store_true", help="Validate sdlc-studio plugin & skills (T4)")
     parser.add_argument("--no-duplication", action="store_true", help="Check zero prose duplication (T4)")
     args = parser.parse_args()
 
-    run_all = not args.prompts and not args.skills and not args.no_duplication
+    run_all = not args.prompts and not args.skills and not args.no_duplication and not args.evals
     plugin_dir = args.plugin_dir or Path(
         os.environ.get("AI_WORKFLOW_PLUGIN_DIR", str(REPO_ROOT / "plugins" / "sdlc-studio"))
     )
@@ -395,6 +457,9 @@ def main() -> int:
         rc = max(rc, validate_skills(plugin_dir))
     if run_all or args.no_duplication:
         rc = max(rc, validate_no_duplication(REPO_ROOT / "GLOBAL_RULES.md", plugin_dir))
+    if run_all or args.evals:
+        evals_dir = Path(os.environ.get("AI_WORKFLOW_EVALS_DIR", str(REPO_ROOT / "evals" / "prompts")))
+        rc = max(rc, validate_evals(evals_dir))
     return rc
 
 

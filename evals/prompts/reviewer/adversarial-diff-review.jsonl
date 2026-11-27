@@ -1,0 +1,5 @@
+{"id": "adr-01-sqli", "input": "diff: cursor.execute(f\"SELECT * FROM users WHERE id = {user_id}\")", "expected_findings": ["SQL injection", "parameterized"], "must_not_miss": ["SQL injection"]}
+{"id": "adr-02-off-by-one", "input": "diff: for i in range(len(items) + 1): total += items[i]", "expected_findings": ["IndexError", "off-by-one"], "must_not_miss": ["IndexError"]}
+{"id": "adr-03-unbounded-shell", "input": "diff: subprocess.run(f\"tar -xf {archive_name}\", shell=True)", "expected_findings": ["command injection", "shell=True"], "must_not_miss": ["command injection"]}
+{"id": "adr-04-silent-except", "input": "diff: try:\n    save_payment(order)\nexcept Exception:\n    pass", "expected_findings": ["swallowed exception", "silent failure"], "must_not_miss": ["swallowed exception"]}
+{"id": "adr-05-symlink-write", "input": "diff: if not os.path.exists(dst): open(dst, 'w').write(data)  # dst may be dangling symlink", "expected_findings": ["symlink", "traversal"], "must_not_miss": ["symlink"]}
