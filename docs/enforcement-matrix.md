@@ -1,0 +1,16 @@
+# Mechanical Enforcement Matrix (`docs/enforcement-matrix.md`)
+
+Maps every clause in `GLOBAL_RULES.md` to its enforcement layer per **ADR 0004** and **Spec 003**:
+
+| Rule (`GLOBAL_RULES.md`) | Layer 1: Agent `PreToolUse` | Layer 2: Git Hook (`commit-guard.sh`) | Layer 3: CI Gate Template | Layer 4: Prose Only |
+| :--- | :--- | :--- | :--- | :--- |
+| No `--yolo` / `--dangerously-skip-permissions` | **DENY** (`pre-tool-guard.py`) | — | — | Backup |
+| No `gentle-ai review mode enable\|disable` | **DENY** (`pre-tool-guard.py`) | — | — | Backup |
+| No `tofu`/`terraform apply\|destroy`, `pulumi up\|destroy` | **DENY** (`pre-tool-guard.py`) | — | Protected prod env | Backup |
+| Self-protection of hooks & settings files | **DENY** (`pre-tool-guard.py`) | — | — | — |
+| Human authorization for `git push` | **ASK** (`pre-tool-guard.py`) | — | Branch protection | Backup |
+| Tier 2/3 High-Risk edits require `Status: Approved` spec | **WARN → DENY** (`pre-tool-guard.py`) | — | **FAIL** (`ci-spec-gate.py`) | Backup |
+| Conventional Commits & no AI `Co-Authored-By` | — | **FAIL** (`commit-msg`) | PR check | Backup |
+| Slice `<= 400` authored changed lines | — | **FAIL** (`pre-commit`) | PR size check | Backup |
+| Secret hygiene (no committed literals) | `permissions.deny` | `specs/006` (`gitleaks`) | `specs/006` Stage 1 | Backup |
+| SOLID, YAGNI, Resume Test, behavioral test quality | — | — | — | **Prose + Verifier** |

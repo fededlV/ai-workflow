@@ -1,0 +1,12 @@
+# Opt-in lefthook configuration (Spec 003 / ADR 0004)
+# Copy to project root as lefthook.yml and run `lefthook install`.
+
+commit-msg:
+  commands:
+    conventional-commits:
+      run: bash ~/.config/ai-workflow/hooks/commit-guard.sh commit-msg {1}
+
+pre-commit:
+  commands:
+    authored-diff-limit:
+      run: bash ~/.config/ai-workflow/hooks/commit-guard.sh pre-commit
