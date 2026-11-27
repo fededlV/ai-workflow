@@ -36,6 +36,7 @@ bash tests/test_t5_secret_hygiene.sh
 bash tests/test_doctor.sh
 bash tests/test_hooks.sh
 bash tests/test_devsecops.sh
+bash tests/test_entry_modes.sh
 
 echo ""
 echo "ALL SUITES PASSED (T0–T5)"

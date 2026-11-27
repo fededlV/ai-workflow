@@ -154,9 +154,9 @@ if [ "$DRY_RUN" = true ]; then
 fi
 echo "------------------------------------------------------------"
 
-# Interactive confirmation only on TTY when neither --mode, --yes, nor --dry-run
+# Interactive confirmation only when both stdin & stdout are a TTY and neither --mode, --yes, nor --dry-run
 if [ "$DRY_RUN" = false ] && [ "$ASSUME_YES" = false ] && [ -z "$EXPLICIT_MODE" ]; then
-  if [ -t 0 ]; then
+  if [ -t 0 ] && [ -t 1 ]; then
     printf "Proceed with '%s' mode? [Y/n] " "$MODE"
     read -r reply
     case "$reply" in

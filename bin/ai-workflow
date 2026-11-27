@@ -37,7 +37,8 @@ USAGE:
     ai-workflow <command> [arguments] [options]
 
 COMMANDS:
-    init [path] [--force]                 Initialize a project with the Spec-Driven AI Workflow
+    init [path] [--dry-run] [--mode greenfield|in-progress|legacy] [--force] [--yes]
+                                          Initialize a project with entry-mode-aware Spec-Driven AI Workflow templates
     new-spec <slug> [--type <kind>]       Create a new change specification (feature|refactor|audit|migration|incident|deprecation)
     status [path]                         Inspect workflow status, agents configuration, and active specs
     doctor (--global|--project [path]) [--json]
@@ -62,65 +63,10 @@ EOF
 }
 
 cmd_init() {
-    local target_dir="."
-    local force=false
-
-    while [[ $# -gt 0 ]]; do
-        case "$1" in
-            --force|-f)
-                force=true
-                shift
-                ;;
-            *)
-                target_dir="$1"
-                shift
-                ;;
-        esac
-    done
-
-    mkdir -p "$target_dir"
-    target_dir="$(cd "$target_dir" && pwd)"
-
-    if [ ! -d "$TEMPLATES_DIR" ]; then
-        log_error "Templates directory not found at $TEMPLATES_DIR"
-        exit 1
-    fi
-
-    printf "\n${color_bold}🚀 Initializing Spec-Driven AI Workflow in:${color_reset} %s\n\n" "$target_dir"
-
-    # List of files to copy
-    local files=("AGENTS.md" "CLAUDE.md" "GEMINI.md" "GLOSSARY.md" "justfile" "Makefile")
-    for f in "${files[@]}"; do
-        local src="$TEMPLATES_DIR/$f"
-        local dst="$target_dir/$f"
-        if [ -f "$dst" ] && [ "$force" = false ]; then
-            log_warn "File already exists, skipping: $f (use --force to overwrite)"
-        else
-            cp "$src" "$dst"
-            log_success "Created: $f"
-        fi
-    done
-
-    # Copy directories (docs, specs)
-    mkdir -p "$target_dir/docs/adr"
-    if [ ! -f "$target_dir/docs/adr/0000-template.md" ] || [ "$force" = true ]; then
-        cp "$TEMPLATES_DIR/docs/adr/0000-template.md" "$target_dir/docs/adr/"
-        log_success "Created: docs/adr/0000-template.md"
-    fi
-
-    mkdir -p "$target_dir/specs/_template"
-    for sf in spec.md tasks.md handoff.md; do
-        if [ ! -f "$target_dir/specs/_template/$sf" ] || [ "$force" = true ]; then
-            cp "$TEMPLATES_DIR/specs/_template/$sf" "$target_dir/specs/_template/"
-        fi
-    done
-    log_success "Created: specs/_template/{spec.md,tasks.md,handoff.md}"
-
-    printf "\n${color_green}${color_bold}Initialization complete!${color_reset}\n"
-    printf "Next steps:\n"
-    printf "  1. Open ${color_bold}AGENTS.md${color_reset} and fill in the test, lint, and build commands.\n"
-    printf "  2. Run ${color_bold}ai-workflow new-spec <change-slug>${color_reset} to scaffold a new feature spec.\n"
-    printf "  3. In Antigravity: interview and draft the specification.\n\n"
+    local script_dir
+    script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+    local root="${AI_WORKFLOW_ROOT:-$(cd "$script_dir/.." && pwd)}"
+    AI_WORKFLOW_ROOT="$root" "$script_dir/project-bootstrap" "$@"
 }
 
 cmd_new_spec() {

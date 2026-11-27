@@ -21,3 +21,8 @@ Inspect the repository's `AGENTS.md` (`## High-Risk Surfaces`) and classify the 
 3. Slice `tasks.md` bottom-up into reviewable vertical commits (`<= 400` authored changed lines each) with explicit verification commands and risk tiers.
 4. Record architectural tradeoffs in `docs/adr/NNNN-<slug>.md` using `architect/adr-draft`.
 5. **Approval Stop Gate:** Leave `Status: Draft` until the human explicitly approves; never self-approve a specification.
+
+## 3. Brownfield Entry-Mode Routing
+
+- Run `ai-workflow init --dry-run` on unfamiliar repos to classify `greenfield | in-progress | legacy`.
+- Route `in-progress` repos through read-only `architect/reverse-spec` and `legacy` repos through `reviewer/health-audit` before drafting change specs.

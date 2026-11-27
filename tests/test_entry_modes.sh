@@ -263,5 +263,19 @@ else
     fail "S4.4(c) legacy mode isolation failed"
 fi
 
+# T3: ai-workflow init delegates to project-bootstrap (--dry-run zero writes)
+AI_WF="$REPO_ROOT/bin/ai-workflow"
+before_init="$(cd "$R_DRY" && find . -maxdepth 4 | sort)"
+set +e
+init_out="$(HOME="$ISO_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$AI_WF" init "$R_DRY" --dry-run </dev/null 2>&1)"
+init_rc=$?
+set -e
+after_init="$(cd "$R_DRY" && find . -maxdepth 4 | sort)"
+if [ "$init_rc" -eq 0 ] && [ "$before_init" = "$after_init" ] && printf '%s' "$init_out" | grep -qi 'legacy' && printf '%s' "$init_out" | grep -q '\[CREATE\]'; then
+    pass "T3: ai-workflow init --dry-run delegates to project-bootstrap with 0 writes"
+else
+    fail "T3: ai-workflow init --dry-run failed (rc=$init_rc, out=$init_out)"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
