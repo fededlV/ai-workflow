@@ -103,16 +103,28 @@ chmod +x "$STUB_BIN/gitleaks" "$STUB_BIN/semgrep" "$STUB_BIN/osv-scanner"
 stub_out="$(PATH="$STUB_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 1 --no-docker --target "$TMP_DIR" 2>&1)"
 stub_rc=$?
 
+# D4: Scanner crash (non-zero exit with NO SARIF output) must fail closed in --ci mode (SCANNER_FAILED)
+CRASH_BIN="$TMP_DIR/crash_bin"
+mkdir -p "$CRASH_BIN"
+cp "$STUB_BIN/gitleaks" "$STUB_BIN/osv-scanner" "$CRASH_BIN/"
+printf '#!/usr/bin/env bash\nexit 2\n' > "$CRASH_BIN/semgrep"
+chmod +x "$CRASH_BIN/semgrep"
+set +e
+crash_out="$(PATH="$CRASH_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 1 --no-docker --ci --target "$TMP_DIR" 2>&1)"
+crash_rc=$?
+set -e
+
 if [ "$loc_rc" -eq 0 ] && printf '%s\n' "$loc_out" | grep -Fq "SKIP (gitleaks)" \
     && ! printf '%s\n' "$loc_out" | grep -Fq "DOCKER_MUST_NOT_BE_CALLED" \
     && [ "$ci_rc" -eq 1 ] && printf '%s\n' "$ci_out" | grep -Fq "TOOL_MISSING" \
     && [ "$rc_missing_val" -eq 2 ] && [ "$dock_rc" -eq 2 ] \
     && printf '%s\n' "$dock_out" | grep -Fq "DOCKER_DIGEST_REQUIRED" \
     && ! grep -Fq "0000000000000000" "$SCANNER" \
-    && [ "$stub_rc" -eq 0 ] && printf '%s\n' "$stub_out" | grep -Fq "ran=3 skipped=0 sarif=3"; then
-    pass "S6.3: Stage 1 scan skips with --no-docker (never invokes docker), fails closed in --ci, rejects fake digests, and wires all 3 tools to SARIF gate"
+    && [ "$stub_rc" -eq 0 ] && printf '%s\n' "$stub_out" | grep -Fq "ran=3 skipped=0 sarif=3" \
+    && [ "$crash_rc" -eq 1 ] && printf '%s\n' "$crash_out" | grep -Fq "SCANNER_FAILED"; then
+    pass "S6.3: Stage 1 scan skips with --no-docker (never invokes docker), fails closed in --ci (missing or crashed), rejects fake digests, and wires all 3 tools to SARIF gate"
 else
-    fail "S6.3: scan runner check failed (loc=$loc_rc ci=$ci_rc miss=$rc_missing_val dock=$dock_rc stub=$stub_rc)"
+    fail "S6.3: scan runner check failed (loc=$loc_rc ci=$ci_rc miss=$rc_missing_val dock=$dock_rc stub=$stub_rc crash=$crash_rc)"
 fi
 
 # S6.4: Opt-in templates validation (Renovate must NOT set requiredStatusChecks: null)

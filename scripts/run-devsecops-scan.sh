@@ -57,6 +57,7 @@ trap 'rm -rf "$SARIF_DIR"' EXIT
 missing_tools=()
 ran_tools=()
 sarif_files=()
+failed_tools=()
 
 run_tool() {
     local name="$1"
@@ -75,6 +76,7 @@ run_tool() {
         if [ -s "$out_file" ]; then
             sarif_files+=("$out_file")
         elif [ "$rc" -ne 0 ]; then
+            failed_tools+=("$name(rc=$rc)")
             printf 'WARN (%s): exited %d without producing SARIF\n' "$name" "$rc" >&2
         fi
     elif [ "$USE_DOCKER" = "1" ] && [ "$NO_DOCKER" = "0" ] && command -v docker >/dev/null 2>&1; then
@@ -99,6 +101,7 @@ run_tool() {
         if [ -s "$out_file" ]; then
             sarif_files+=("$out_file")
         elif [ "$rc" -ne 0 ]; then
+            failed_tools+=("$name(docker,rc=$rc)")
             printf 'WARN (%s docker): exited %d without producing SARIF\n' "$name" "$rc" >&2
         fi
     else
@@ -121,6 +124,11 @@ fi
 
 if [ "$CI_MODE" = "1" ] && [ "${#missing_tools[@]}" -gt 0 ]; then
     printf 'TOOL_MISSING: required Stage 1 scanner(s) absent in --ci mode: %s\n' "${missing_tools[*]}" >&2
+    exit 1
+fi
+
+if [ "$CI_MODE" = "1" ] && [ "${#failed_tools[@]}" -gt 0 ]; then
+    printf 'SCANNER_FAILED: scanner(s) crashed without producing SARIF in --ci mode: %s\n' "${failed_tools[*]}" >&2
     exit 1
 fi
 

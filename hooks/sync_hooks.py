@@ -20,13 +20,16 @@ DECODER = json.JSONDecoder()
 
 
 def atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    target = path.resolve() if path.is_symlink() else path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    orig_mode = target.stat().st_mode if target.exists() else 0o644
     content = text.encode("utf-8")
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-hooks-")
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=".tmp-hooks-")
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(content)
-        os.replace(tmp_name, path)
+        os.chmod(tmp_name, orig_mode)
+        os.replace(tmp_name, target)
     except Exception:
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)

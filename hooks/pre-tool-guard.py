@@ -28,7 +28,7 @@ RAW_HARD_DENY_PATTERNS = (
     (re.compile(r"\bpulumi\b[^;\n|&]*\b(?:up|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
     (re.compile(r"\bgentle-ai\s+review\s+mode\s+(?:enable|disable)\b"), "HUMAN_ONLY_SWITCH"),
 )
-READ_ONLY_PROGS = {"grep", "rg", "egrep", "fgrep", "cat", "head", "tail", "awk"}
+READ_ONLY_PROGS = {"grep", "rg", "egrep", "fgrep", "cat", "head", "tail"}
 SUBSHELL_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
 
 
@@ -205,10 +205,11 @@ def extract_redirect_targets(seg: list[str]) -> list[str]:
                 targets.append(seg[i + 1])
                 i += 2
                 continue
-        else:
-            m = re.match(r"^(?:[12&]?)>>?\|?(.+)$", tok)
-            if m and not tok.startswith("-"):
-                targets.append(m.group(1))
+        elif ">" in tok and not tok.startswith("-"):
+            # Handles both '>file', '2>>file', and no-space 'echo {}>file' / 'x>file'
+            rhs = re.split(r">>\|?|>\||>", tok, maxsplit=1)[-1]
+            if rhs:
+                targets.append(rhs)
         i += 1
     return targets
 
@@ -224,9 +225,13 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
             continue
         prog = os.path.basename(seg[0])
 
-        # Track working directory changes across segments (e.g. cd ~/.claude && sed -i ... settings.json)
-        if prog == "cd" and len(seg) >= 2:
-            current_dir = seg[1]
+        # Track working directory changes across segments (stacks relative cd)
+        if prog in ("cd", "pushd") and len(seg) >= 2:
+            dest = seg[1]
+            if dest.startswith(("/", "~")) or not current_dir:
+                current_dir = dest
+            else:
+                current_dir = f"{current_dir.rstrip('/')}/{dest}"
             continue
 
         # Check shell output redirections targeting protected hook/settings files
@@ -239,10 +244,14 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
             continue
 
         if prog == "sed":
-            if any(a == "-i" or a.startswith("-i") for a in seg[1:]):
+            if any(a == "-i" or a.startswith("-i") or a == "--in-place" or a.startswith("--in-place=") for a in seg[1:]):
                 if any(is_protected_path(a, current_dir) for a in seg[1:]):
-                    return ("deny", "SELF_PROTECTION: mutating hook or settings file via sed -i is forbidden")
+                    return ("deny", "SELF_PROTECTION: mutating hook or settings file via sed -i/--in-place is forbidden")
             continue
+
+        if prog in ("awk", "gawk", "mawk") and any(a == "-i" or a.startswith("-i") for a in seg[1:]):
+            if any(is_protected_path(a, current_dir) for a in seg[1:]):
+                return ("deny", "SELF_PROTECTION: mutating hook or settings file via awk -i is forbidden")
 
         # 1. Forbidden agent flags
         for tok in seg[1:]:

@@ -48,7 +48,13 @@ for cmd in \
     'xargs tofu apply' \
     'eval "tofu apply"' \
     'echo {} > ~/.claude/settings.json' \
+    'echo {}>~/.claude/settings.json' \
+    'cat x>~/.claude/settings.json' \
     'cd ~/.claude && sed -i s/a/b/ settings.json' \
+    'cd ~/.config && cd ai-workflow && rm hooks/sync_hooks.py' \
+    "sed --in-place 's/a/b/' ~/.claude/settings.json" \
+    "awk 'BEGIN{system(\"tofu apply\")}'" \
+    "awk -i inplace '{print}' hooks/sync_hooks.py" \
     "perl -i -pe '' ~/.claude/settings.json" \
     "python3 -c \"open('~/.claude/settings.json','w')\"" \
     "sed -i 's/a/b/' ~/.claude/settings.json"; do
