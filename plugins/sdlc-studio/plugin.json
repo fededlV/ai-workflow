@@ -1,8 +1,8 @@
 {
   "name": "sdlc-studio",
-  "version": "2.5.0",
-  "displayName": "SDLC Studio (AI-Workflow v2.5)",
-  "description": "Six focused SDLC skills and one read-only adversarial verifier for asymmetric multi-agent engineering across Antigravity and Claude Code.",
+  "version": "2.7.0",
+  "displayName": "SDLC Studio (AI-Workflow v2.7)",
+  "description": "Seven focused SDLC skills and one read-only adversarial verifier for asymmetric multi-agent engineering across Antigravity and Claude Code.",
   "author": "fede",
   "license": "MIT",
   "category": "Developer Tools",
@@ -20,6 +20,7 @@
     "skills/sdlc-tdd-builder",
     "skills/sdlc-qa-and-browser",
     "skills/sdlc-security-and-adversarial-review",
-    "skills/sdlc-release-and-observability"
+    "skills/sdlc-release-and-observability",
+    "skills/sdlc-testing-strategy"
   ]
 }

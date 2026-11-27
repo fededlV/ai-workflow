@@ -26,6 +26,7 @@ SKILLS=(
     "sdlc-qa-and-browser"
     "sdlc-security-and-adversarial-review"
     "sdlc-release-and-observability"
+    "sdlc-testing-strategy"
 )
 
 # S4.1: Schema validation for plugin.json, adversarial-verifier.md, and all 6 SKILL.md
@@ -66,7 +67,7 @@ if [ ! -L "$VERIFIER_DST" ] || [ "$(readlink -f "$VERIFIER_DST")" != "$PLUGIN_SR
     all_claude_links=0
 fi
 if [ "$all_claude_links" -eq 1 ]; then
-    pass "S4.2.2: all 6 Claude skills and adversarial-verifier.md symlinks valid"
+    pass "S4.2.2: all 7 Claude skills and adversarial-verifier.md symlinks valid"
 fi
 
 # S4.2.3: Legacy agent-skills/agents does not exist
@@ -81,6 +82,23 @@ if python3 "$REPO_ROOT/tests/validate_schemas.py" --no-duplication >/dev/null 2>
     pass "S4.3: zero prose duplication (>=50 chars) against GLOBAL_RULES.md"
 else
     fail "S4.3: prose duplication check failed"
+fi
+
+# S5.4 negative test: 41-line sdlc-testing-strategy/SKILL.md must fail validate_schemas.py --skills
+TMP_PLUGIN="$(mktemp -d)"
+trap 'rm -rf "$TMP_PLUGIN"' EXIT
+cp -a "$PLUGIN_SRC/." "$TMP_PLUGIN/"
+for _ in $(seq 1 25); do
+    printf '# extra line\n' >> "$TMP_PLUGIN/skills/sdlc-testing-strategy/SKILL.md"
+done
+set +e
+neg_out="$(AI_WORKFLOW_PLUGIN_DIR="$TMP_PLUGIN" python3 "$REPO_ROOT/tests/validate_schemas.py" --skills 2>&1)"
+neg_rc=$?
+set -e
+if [ "$neg_rc" -ne 0 ] && printf '%s' "$neg_out" | grep -Fq "exceeds max_lines=40"; then
+    pass "S5.4: negative test confirms >40-line sdlc-testing-strategy/SKILL.md fails schema check"
+else
+    fail "S5.4: negative 41-line skill test should fail (rc=$neg_rc, out=$neg_out)"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

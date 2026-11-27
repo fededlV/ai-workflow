@@ -50,7 +50,12 @@ REQUIRED_SKILLS = [
     "sdlc-qa-and-browser",
     "sdlc-security-and-adversarial-review",
     "sdlc-release-and-observability",
+    "sdlc-testing-strategy",
 ]
+
+SKILL_MAX_LINES = {
+    "sdlc-testing-strategy": 40,
+}
 
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$")
 SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -306,13 +311,22 @@ def validate_skills(plugin_dir: Path) -> int:
             errors.append(f"adversarial-verifier.md frontmatter error: {exc}")
 
     skills_dir = plugin_dir / "skills"
+    manifest_skills = manifest.get("skills") if isinstance(manifest, dict) else None
     for skill in REQUIRED_SKILLS:
+        if isinstance(manifest_skills, list) and f"skills/{skill}" not in manifest_skills:
+            errors.append(f"plugin.json missing required skill entry: 'skills/{skill}'")
         sfile = skills_dir / skill / "SKILL.md"
         if not sfile.is_file():
             errors.append(f"Missing skill file: {sfile}")
             continue
+        raw_text = sfile.read_text(encoding="utf-8")
+        max_l = SKILL_MAX_LINES.get(skill)
+        if max_l is not None:
+            line_count = len(raw_text.splitlines())
+            if line_count > max_l:
+                errors.append(f"{skill}/SKILL.md exceeds max_lines={max_l} ({line_count} lines)")
         try:
-            smeta, _ = split_frontmatter(sfile.read_text(encoding="utf-8"))
+            smeta, _ = split_frontmatter(raw_text)
         except Exception as exc:
             errors.append(f"{skill}/SKILL.md frontmatter error: {exc}")
             continue
@@ -362,12 +376,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Validate AI-Workflow v2.5 schemas.")
     parser.add_argument("--prompts", action="store_true", help="Validate prompts/ files")
     parser.add_argument("--prompts-dir", type=Path, default=None, help="Override prompts directory")
+    parser.add_argument("--plugin-dir", type=Path, default=None, help="Override sdlc-studio plugin directory")
     parser.add_argument("--skills", action="store_true", help="Validate sdlc-studio plugin & skills (T4)")
     parser.add_argument("--no-duplication", action="store_true", help="Check zero prose duplication (T4)")
     args = parser.parse_args()
 
     run_all = not args.prompts and not args.skills and not args.no_duplication
-    plugin_dir = REPO_ROOT / "plugins" / "sdlc-studio"
+    plugin_dir = args.plugin_dir or Path(
+        os.environ.get("AI_WORKFLOW_PLUGIN_DIR", str(REPO_ROOT / "plugins" / "sdlc-studio"))
+    )
     rc = 0
     if run_all or args.prompts:
         prompts_dir = args.prompts_dir or Path(
