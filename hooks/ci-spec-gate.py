@@ -21,7 +21,9 @@ def parse_high_risk_globs(agents_md: Path) -> list[str]:
 
 
 def glob_match(rel_path: str, pattern: str) -> bool:
-    rel = rel_path.lstrip("./")
+    rel = rel_path
+    while rel.startswith("./"):
+        rel = rel[2:]
     if fnmatch.fnmatch(rel, pattern):
         return True
     if pattern.startswith("**/") and fnmatch.fnmatch(rel, pattern[3:]):

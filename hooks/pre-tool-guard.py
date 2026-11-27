@@ -14,18 +14,22 @@ from pathlib import Path
 FORBIDDEN_FLAGS = {"--yolo", "--dangerously-skip-permissions"}
 PROTECTED_PATHS = (
     ".claude/settings.json",
+    ".claude/settings.local.json",
     ".gemini/config/hooks.json",
     ".config/ai-workflow/hooks/",
     "hooks/pre-tool-guard.py",
     "hooks/commit-guard.sh",
     "hooks/ci-spec-gate.py",
+    "hooks/sync_hooks.py",
 )
 RAW_HARD_DENY_PATTERNS = (
     (re.compile(r"(?:^|\s)--(?:yolo|dangerously-skip-permissions)(?:\s|$)"), "FORBIDDEN_FLAG"),
-    (re.compile(r"\b(?:tofu|terraform)\s+(?:apply|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
-    (re.compile(r"\bpulumi\s+(?:up|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
+    (re.compile(r"\b(?:tofu|terraform)\b[^;\n|&]*\b(?:apply|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
+    (re.compile(r"\bpulumi\b[^;\n|&]*\b(?:up|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
     (re.compile(r"\bgentle-ai\s+review\s+mode\s+(?:enable|disable)\b"), "HUMAN_ONLY_SWITCH"),
 )
+READ_ONLY_PROGS = {"grep", "rg", "egrep", "fgrep", "cat", "head", "tail", "awk"}
+SUBSHELL_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
 
 
 def emit(agent: str, decision: str, reason: str = "") -> int:
@@ -45,76 +49,198 @@ def emit(agent: str, decision: str, reason: str = "") -> int:
     return 0
 
 
-def split_shell_segments(cmd: str) -> list[list[str]]:
-    """Split a shell command into token lists per && / || / ; / | segment, unwrapping wrappers."""
+def strip_dot_slash(path_str: str) -> str:
+    rel = path_str
+    while rel.startswith("./"):
+        rel = rel[2:]
+    return rel
+
+
+def split_shell_segments(cmd: str, _depth: int = 0) -> list[list[str]]:
+    """Split a shell command into token lists per control operator / newline / subshell."""
+    if _depth > 6:
+        return []
     segments: list[list[str]] = []
-    # Split on shell control operators outside quotes via shlex(punctuation_chars=True)
+    # Treat newline as a command separator outside quotes by keeping it out of whitespace
     try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=";|&")
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=";|&()\n")
+        lex.whitespace = " \t\r"
         lex.whitespace_split = True
         tokens = list(lex)
     except ValueError:
-        tokens = cmd.split()
+        tokens = re.split(r"[\s;]+", cmd)
 
     cur: list[str] = []
     for tok in tokens:
-        if tok in (";", "&&", "||", "|", "&"):
+        if tok in (";", "&&", "||", "|", "|&", "&", "\n", "(", ")", "{", "}"):
             if cur:
                 segments.append(cur)
                 cur = []
         else:
-            cur.append(tok)
+            # Strip stray grouping punctuation attached to tokens
+            cleaned = tok
+            if cleaned.startswith(("{", "(")) and len(cleaned) > 1 and not cleaned.startswith("$("):
+                cleaned = cleaned.lstrip("{(")
+            if cleaned.endswith(("}", ")")) and len(cleaned) > 1 and "$(" not in cleaned:
+                cleaned = cleaned.rstrip("})")
+            if cleaned:
+                cur.append(cleaned)
     if cur:
         segments.append(cur)
 
     expanded: list[list[str]] = []
     for seg in segments:
-        expanded.extend(unwrap_segment(seg))
+        expanded.extend(unwrap_segment(seg, _depth))
+
+    # Extract and parse embedded $(...) and `...` subshells
+    for m in SUBSHELL_RE.finditer(cmd):
+        inner = m.group(1) or m.group(2) or ""
+        if inner.strip():
+            expanded.extend(split_shell_segments(inner, _depth + 1))
+
     return expanded
 
 
-def unwrap_segment(tokens: list[str]) -> list[list[str]]:
-    """Strip env/command/VAR=val prefixes and unwrap sh -c / bash -c inner commands."""
+def unwrap_segment(tokens: list[str], _depth: int = 0) -> list[list[str]]:
+    """Strip env/command/sudo/timeout/xargs/VAR=val prefixes and unwrap sh -c / eval."""
     i = 0
     while i < len(tokens):
         t = tokens[i]
         if "=" in t and not t.startswith("-") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
             i += 1
             continue
-        if t in ("env", "command", "sudo", "nohup"):
+        if t in ("env", "command", "builtin", "nohup", "time", "exec"):
             i += 1
-            while i < len(tokens) and (tokens[i].startswith("-") or ("=" in tokens[i] and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[i]))):
+            while i < len(tokens) and (
+                tokens[i].startswith("-")
+                or ("=" in tokens[i] and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[i]))
+            ):
                 i += 1
             continue
+        if t == "sudo":
+            i += 1
+            while i < len(tokens) and tokens[i].startswith("-"):
+                flag = tokens[i]
+                i += 1
+                if flag in ("-u", "-g", "-C", "-D", "-R", "-T", "-h", "-p", "-r", "-t") and i < len(tokens):
+                    i += 1
+            continue
+        if t == "nice":
+            i += 1
+            while i < len(tokens) and tokens[i].startswith("-"):
+                flag = tokens[i]
+                i += 1
+                if flag == "-n" and i < len(tokens):
+                    i += 1
+            continue
+        if t == "timeout":
+            i += 1
+            while i < len(tokens) and tokens[i].startswith("-"):
+                flag = tokens[i]
+                i += 1
+                if flag in ("-k", "-s", "--kill-after", "--signal") and i < len(tokens):
+                    i += 1
+            if i < len(tokens):
+                i += 1  # skip duration
+            continue
+        if t == "xargs":
+            i += 1
+            while i < len(tokens) and tokens[i].startswith("-"):
+                flag = tokens[i]
+                i += 1
+                if flag in ("-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a") and i < len(tokens):
+                    i += 1
+            continue
+        if t == "eval":
+            rest = " ".join(tokens[i + 1 :]).strip()
+            return split_shell_segments(rest, _depth + 1) if rest else []
         break
     core = tokens[i:]
     if not core:
         return []
     # Unwrap sh -c "..." / bash -c "..."
-    if core[0] in ("sh", "bash", "zsh", "/bin/sh", "/bin/bash") and len(core) >= 3 and core[1] in ("-c", "-lc"):
-        return [core] + split_shell_segments(core[2])
+    if os.path.basename(core[0]) in ("sh", "bash", "zsh") and len(core) >= 3:
+        for idx in range(1, len(core) - 1):
+            if core[idx] in ("-c", "-lc", "-ec", "-xc"):
+                return [core] + split_shell_segments(core[idx + 1], _depth + 1)
     return [core]
 
 
-def is_protected_path(path_str: str) -> bool:
+def is_protected_path(path_str: str, base_dir: str = "") -> bool:
     norm = path_str.replace("\\", "/")
-    return any(p in norm for p in PROTECTED_PATHS)
+    if any(p in norm for p in PROTECTED_PATHS):
+        return True
+    if base_dir:
+        joined = f"{base_dir.rstrip('/')}/{norm}".replace("\\", "/")
+        if any(p in joined for p in PROTECTED_PATHS):
+            return True
+    return False
+
+
+def first_positional(seg: list[str], value_flags: set[str]) -> tuple[int, str]:
+    """Return (index, token) of first non-flag argument after seg[0], skipping flags and value_flags."""
+    idx = 1
+    while idx < len(seg):
+        a = seg[idx]
+        if a == "--":
+            idx += 1
+            return (idx, seg[idx]) if idx < len(seg) else (-1, "")
+        if a in value_flags and idx + 1 < len(seg):
+            idx += 2
+            continue
+        if a.startswith("-"):
+            idx += 1
+            continue
+        return (idx, a)
+    return (-1, "")
+
+
+def extract_redirect_targets(seg: list[str]) -> list[str]:
+    targets: list[str] = []
+    i = 0
+    while i < len(seg):
+        tok = seg[i]
+        if tok in (">", ">>", ">|", "1>", "1>>", "2>", "2>>", "&>", "&>>"):
+            if i + 1 < len(seg):
+                targets.append(seg[i + 1])
+                i += 2
+                continue
+        else:
+            m = re.match(r"^(?:[12&]?)>>?\|?(.+)$", tok)
+            if m and not tok.startswith("-"):
+                targets.append(m.group(1))
+        i += 1
+    return targets
 
 
 def evaluate_command(cmd: str) -> tuple[str, str]:
     """Return (decision, reason) for a shell command string."""
     segments = split_shell_segments(cmd)
     ask_reason = ""
+    current_dir = ""
+
     for seg in segments:
         if not seg:
             continue
         prog = os.path.basename(seg[0])
 
+        # Track working directory changes across segments (e.g. cd ~/.claude && sed -i ... settings.json)
+        if prog == "cd" and len(seg) >= 2:
+            current_dir = seg[1]
+            continue
+
+        # Check shell output redirections targeting protected hook/settings files
+        for target in extract_redirect_targets(seg):
+            if is_protected_path(target, current_dir):
+                return ("deny", f"SELF_PROTECTION: redirecting output to protected path '{target}' is forbidden")
+
         # Ignore search/read tools inspecting flags in docs (e.g. grep -- --yolo)
-        if prog in ("grep", "rg", "egrep", "fgrep", "cat", "head", "tail", "sed", "awk"):
-            # Check for in-place mutating sed targeting protected hook/settings files
-            if prog == "sed" and any(a == "-i" or a.startswith("-i") for a in seg[1:]):
-                if any(is_protected_path(a) for a in seg[1:]):
+        if prog in READ_ONLY_PROGS:
+            continue
+
+        if prog == "sed":
+            if any(a == "-i" or a.startswith("-i") for a in seg[1:]):
+                if any(is_protected_path(a, current_dir) for a in seg[1:]):
                     return ("deny", "SELF_PROTECTION: mutating hook or settings file via sed -i is forbidden")
             continue
 
@@ -123,34 +249,45 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
             if tok in FORBIDDEN_FLAGS:
                 return ("deny", f"FORBIDDEN_FLAG: '{tok}' is strictly forbidden")
 
-        # 2. Plan-only IaC boundary
-        if prog in ("tofu", "terraform") and len(seg) >= 2 and seg[1] in ("apply", "destroy"):
-            return ("deny", f"IAC_APPLY_FORBIDDEN: '{prog} {seg[1]}' is human-only")
-        if prog == "pulumi" and len(seg) >= 2 and seg[1] in ("up", "destroy"):
-            return ("deny", f"IAC_APPLY_FORBIDDEN: 'pulumi {seg[1]}' is human-only")
+        # 2. Plan-only IaC boundary (skips global flags like -chdir=infra or -C dir)
+        if prog in ("tofu", "terraform"):
+            _, sub = first_positional(seg, {"-chdir"})
+            if sub in ("apply", "destroy"):
+                return ("deny", f"IAC_APPLY_FORBIDDEN: '{prog} {sub}' is human-only")
+        if prog == "pulumi":
+            _, sub = first_positional(seg, {"-C", "--cwd", "-s", "--stack"})
+            if sub in ("up", "destroy"):
+                return ("deny", f"IAC_APPLY_FORBIDDEN: 'pulumi {sub}' is human-only")
 
         # 3. Human-owned gentle-ai review mode switch
-        if prog == "gentle-ai" and len(seg) >= 4 and seg[1:3] == ["review", "mode"] and seg[3] in ("enable", "disable"):
-            return ("deny", "HUMAN_ONLY_SWITCH: 'gentle-ai review mode enable|disable' is strictly human-owned")
+        if prog == "gentle-ai":
+            sub_idx, sub = first_positional(seg, set())
+            if sub == "review" and sub_idx + 2 < len(seg) and seg[sub_idx + 1] == "mode" and seg[sub_idx + 2] in ("enable", "disable"):
+                return ("deny", "HUMAN_ONLY_SWITCH: 'gentle-ai review mode enable|disable' is strictly human-owned")
 
-        # 4. Self-protection against rm/mv/cp/tee/python mutating hook or settings files
-        if prog in ("rm", "mv", "cp", "tee", "chmod") and any(is_protected_path(a) for a in seg[1:]):
+        # 4. Self-protection against mutating hook or settings files via shell/interpreters
+        if prog in ("rm", "mv", "cp", "tee", "chmod", "truncate", "dd") and any(
+            is_protected_path(a, current_dir) for a in seg[1:]
+        ):
             return ("deny", "SELF_PROTECTION: mutating hook or settings file is forbidden")
+        if prog in ("perl", "ruby") and any(a.startswith("-i") or a.startswith("-pi") for a in seg[1:]):
+            if any(is_protected_path(a, current_dir) for a in seg[1:]):
+                return ("deny", f"SELF_PROTECTION: mutating hook or settings file via {prog} -i is forbidden")
+        if prog in ("python", "python3", "node") and any(a in ("-c", "-e") for a in seg[1:]):
+            if any(is_protected_path(a, current_dir) for a in seg[1:]):
+                return ("deny", f"SELF_PROTECTION: mutating hook or settings file via {prog} inline code is forbidden")
 
-        # 5. git push (handles git -c k=v push ...)
+        # 5. git push (handles git -c k=v -C repo push ...)
         if prog == "git":
-            sub_idx = 1
-            while sub_idx < len(seg):
-                a = seg[sub_idx]
-                if a in ("-c", "-C", "--git-dir", "--work-tree") and sub_idx + 1 < len(seg):
-                    sub_idx += 2
-                    continue
-                if a.startswith("-"):
-                    sub_idx += 1
-                    continue
-                if a == "push":
-                    ask_reason = "HUMAN_AUTH_REQUIRED: 'git push' requires explicit human confirmation"
-                break
+            _, sub = first_positional(seg, {"-c", "-C", "--git-dir", "--work-tree"})
+            if sub == "push":
+                ask_reason = "HUMAN_AUTH_REQUIRED: 'git push' requires explicit human confirmation"
+
+        # 6. Raw backstop for non-read-only segments
+        seg_str = " ".join(seg)
+        for rx, code in RAW_HARD_DENY_PATTERNS:
+            if rx.search(seg_str):
+                return ("deny", f"{code}: hard safety rule matched")
 
     if ask_reason:
         return ("ask", ask_reason)
@@ -168,7 +305,7 @@ def parse_high_risk_globs(agents_md: Path) -> list[str]:
 
 
 def glob_match(rel_path: str, pattern: str) -> bool:
-    rel = rel_path.lstrip("./")
+    rel = strip_dot_slash(rel_path)
     if fnmatch.fnmatch(rel, pattern):
         return True
     if pattern.startswith("**/") and fnmatch.fnmatch(rel, pattern[3:]):
@@ -212,7 +349,7 @@ def evaluate_file_edit(file_path: str, mode: str) -> tuple[str, str]:
     try:
         rel = str(Path(file_path).resolve().relative_to(cwd))
     except ValueError:
-        rel = file_path.lstrip("./")
+        rel = strip_dot_slash(file_path)
 
     if any(glob_match(rel, g) for g in globs):
         if not has_approved_spec_for_path(cwd, rel):

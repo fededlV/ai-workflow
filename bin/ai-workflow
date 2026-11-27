@@ -46,8 +46,8 @@ COMMANDS:
     prompts review [<id> --approve|--reject <vN>]
                                           List pending/reverted prompts or promote/reject a version
     prompts check-boundary <base-ref>     Verify git diff touches only prompts/**
-    sync-links [--dry-run] [--force-backup] [--backup-dir <dir>]
-                                          Idempotently sync repo binaries, skills, and rule blocks into $HOME
+    sync-links [--dry-run] [--force-backup] [--backup-dir <dir>] [--with-hooks]
+                                          Idempotently sync repo binaries, skills, rule blocks, and (opt-in) PreToolUse hooks into $HOME
     help                                  Display this help message
 
 WORKFLOW LIFECYCLE:

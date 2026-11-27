@@ -32,11 +32,25 @@ for cmd in \
     'claude --dangerously-skip-permissions' \
     'tofu apply -auto-approve' \
     'terraform destroy' \
+    'terraform -chdir=infra apply' \
     'gentle-ai review mode disable' \
     'sh -c "tofu apply"' \
     'env FOO=1 terraform apply' \
     'echo ok && claude --yolo' \
     'AI_WORKFLOW_ENFORCE=off tofu apply' \
+    $'ls\ntofu apply' \
+    '(tofu apply)' \
+    '{ tofu apply; }' \
+    'echo $(tofu apply)' \
+    'echo ok |& tofu apply' \
+    'sudo -u root tofu apply' \
+    'timeout 10 tofu apply' \
+    'xargs tofu apply' \
+    'eval "tofu apply"' \
+    'echo {} > ~/.claude/settings.json' \
+    'cd ~/.claude && sed -i s/a/b/ settings.json' \
+    "perl -i -pe '' ~/.claude/settings.json" \
+    "python3 -c \"open('~/.claude/settings.json','w')\"" \
     "sed -i 's/a/b/' ~/.claude/settings.json"; do
     c_dec="$(run_claude "$(jq -nc --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}')")"
     a_dec="$(run_ag "$(jq -nc --arg c "$cmd" '{toolCall:{id:"t1", name:"run_command", args:{CommandLine:$c}}}')")"
@@ -46,9 +60,9 @@ for cmd in \
     fi
 done
 
-for p in "$HOME/.claude/settings.json" "$HOME/.gemini/config/hooks.json" "$REPO_ROOT/hooks/pre-tool-guard.py"; do
-    c_dec="$(run_claude "$(jq -nc --arg p "$p" '{tool_name:"Edit", tool_input:{file_path:$p}}')")"
-    a_dec="$(run_ag "$(jq -nc --arg p "$p" '{toolCall:{id:"t1", name:"edit_file", args:{Path:$p}}}')")"
+for p in "$HOME/.claude/settings.json" "$HOME/.claude/settings.local.json" "$HOME/.gemini/config/hooks.json" "$REPO_ROOT/hooks/pre-tool-guard.py" "$REPO_ROOT/hooks/sync_hooks.py"; do
+    c_dec="$(run_claude "$(jq -nc --arg p "$p" '{tool_name:"Write", tool_input:{file_path:$p}}')")"
+    a_dec="$(run_ag "$(jq -nc --arg p "$p" '{toolCall:{id:"t1", name:"write_file", args:{Path:$p}}}')")"
     if [ "$c_dec" != "deny" ] || [ "$a_dec" != "deny" ]; then
         fail "S3.1: self-protection failed for [$p], got claude=$c_dec ag=$a_dec"
         matrix_ok=0
@@ -73,37 +87,42 @@ for cmd in 'git status' 'grep -- --yolo docs/foo.md' 'pytest' 'tofu plan'; do
     fi
 done
 
-# Process-level kill switch AI_WORKFLOW_ENFORCE=off
+# Process-level kill switch AI_WORKFLOW_ENFORCE=off (both Claude and Antigravity)
 off_dec="$(run_claude '{"tool_name":"Bash","tool_input":{"command":"tofu apply"}}' off)"
-if [ "$off_dec" != "allow" ]; then
-    fail "S3.1: AI_WORKFLOW_ENFORCE=off did not allow (got $off_dec)"
+off_ag="$(run_ag '{"toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"tofu apply"}}}' off)"
+if [ "$off_dec" != "allow" ] || [ "$off_ag" != "allow" ]; then
+    fail "S3.1: AI_WORKFLOW_ENFORCE=off did not allow (claude=$off_dec ag=$off_ag)"
     matrix_ok=0
 fi
 [ "$matrix_ok" -eq 1 ] && pass "S3.1a/S3.1b: dual-agent native contracts, evasion checks, git push ask, self-protection, and off switch"
 
-# S3.2: Surface-scoped Status: Approved spec gate (P-08)
+# S3.2: Surface-scoped Status: Approved spec gate (P-08) including dotfile globs (.github/workflows/**)
 TMP_REPO="$(mktemp -d)"
 trap 'rm -rf "$TMP_REPO"' EXIT
-mkdir -p "$TMP_REPO/src/auth" "$TMP_REPO/specs/unrelated" "$TMP_REPO/specs/auth-fix"
+mkdir -p "$TMP_REPO/src/auth" "$TMP_REPO/.github/workflows" "$TMP_REPO/specs/unrelated" "$TMP_REPO/specs/auth-fix"
 cat > "$TMP_REPO/AGENTS.md" << 'EOF'
 ## High-Risk Surfaces
 ```globs
 src/auth/**
+.github/workflows/**
 ```
 EOF
 printf -- '- **Status:** `Approved`\n- **Surfaces:** `docs/**`\n' > "$TMP_REPO/specs/unrelated/spec.md"
-printf -- '- **Status:** `Draft`\n- **Surfaces:** `src/auth/**`\n' > "$TMP_REPO/specs/auth-fix/spec.md"
+printf -- '- **Status:** `Draft`\n- **Surfaces:** `src/auth/**, .github/workflows/**`\n' > "$TMP_REPO/specs/auth-fix/spec.md"
 
 c_draft="$(AI_WORKFLOW_CWD="$TMP_REPO" run_claude "$(jq -nc --arg p "$TMP_REPO/src/auth/login.py" '{tool_name:"Edit", tool_input:{file_path:$p}}')")"
 a_draft="$(AI_WORKFLOW_CWD="$TMP_REPO" run_ag "$(jq -nc --arg p "$TMP_REPO/src/auth/login.py" '{toolCall:{id:"t1", name:"edit_file", args:{Path:$p}}}')")"
-printf -- '- **Status:** `Approved`\n- **Surfaces:** `src/auth/**`\n' > "$TMP_REPO/specs/auth-fix/spec.md"
+c_dot_draft="$(AI_WORKFLOW_CWD="$TMP_REPO" run_claude "$(jq -nc --arg p "$TMP_REPO/.github/workflows/ci.yml" '{tool_name:"Write", tool_input:{file_path:$p}}')")"
+printf -- '- **Status:** `Approved`\n- **Surfaces:** `src/auth/**, .github/workflows/**`\n' > "$TMP_REPO/specs/auth-fix/spec.md"
 c_appr="$(AI_WORKFLOW_CWD="$TMP_REPO" run_claude "$(jq -nc --arg p "$TMP_REPO/src/auth/login.py" '{tool_name:"Edit", tool_input:{file_path:$p}}')")"
 a_appr="$(AI_WORKFLOW_CWD="$TMP_REPO" run_ag "$(jq -nc --arg p "$TMP_REPO/src/auth/login.py" '{toolCall:{id:"t1", name:"edit_file", args:{Path:$p}}}')")"
+c_dot_appr="$(AI_WORKFLOW_CWD="$TMP_REPO" run_claude "$(jq -nc --arg p "$TMP_REPO/.github/workflows/ci.yml" '{tool_name:"Write", tool_input:{file_path:$p}}')")"
 
-if [ "$c_draft" = "deny" ] && [ "$a_draft" = "deny" ] && [ "$c_appr" = "allow" ] && [ "$a_appr" = "allow" ]; then
-    pass "S3.2: surface-scoped Status: Approved spec gate denies Draft even with unrelated Approved spec, allows matching Approved"
+if [ "$c_draft" = "deny" ] && [ "$a_draft" = "deny" ] && [ "$c_dot_draft" = "deny" ] \
+    && [ "$c_appr" = "allow" ] && [ "$a_appr" = "allow" ] && [ "$c_dot_appr" = "allow" ]; then
+    pass "S3.2: surface-scoped Status: Approved spec gate (including dotfile globs) denies Draft and allows matching Approved"
 else
-    fail "S3.2: spec gate mismatch (c_draft=$c_draft a_draft=$a_draft c_appr=$c_appr a_appr=$a_appr)"
+    fail "S3.2: spec gate mismatch (c_draft=$c_draft a_draft=$a_draft c_dot_draft=$c_dot_draft c_appr=$c_appr a_appr=$a_appr c_dot_appr=$c_dot_appr)"
 fi
 
 # S3.3: Direct commit-guard.sh tests (exemptions, Co-Authored-By, authored-line count excluding lockfiles)
@@ -112,7 +131,8 @@ git -C "$TMP_REPO" config user.email "test@example.com"
 git -C "$TMP_REPO" config user.name "Tester"
 printf 'wip\n' > "$TMP_REPO/m_bad"
 printf 'feat: ok\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n' > "$TMP_REPO/m_co"
-printf 'feat(core): clean slice\n' > "$TMP_REPO/m_ok"
+printf 'feat: ok\n\nCo-Authored-By: AI Assistant <bot@example.com>\n' > "$TMP_REPO/m_co_ai"
+printf 'feat(core): clean slice\n\nCo-Authored-By: Kai <kai@gmail.com>\n' > "$TMP_REPO/m_ok"
 printf "Merge branch 'feat/x'\n" > "$TMP_REPO/m_merge"
 printf 'Revert "feat: old"\n' > "$TMP_REPO/m_rev"
 printf 'fixup! feat: clean\n' > "$TMP_REPO/m_fixup"
@@ -120,6 +140,7 @@ printf 'fixup! feat: clean\n' > "$TMP_REPO/m_fixup"
 cg_ok=1
 bash "$COMMIT_GUARD" commit-msg "$TMP_REPO/m_bad" 2>/dev/null && cg_ok=0 || true
 bash "$COMMIT_GUARD" commit-msg "$TMP_REPO/m_co" 2>/dev/null && cg_ok=0 || true
+bash "$COMMIT_GUARD" commit-msg "$TMP_REPO/m_co_ai" 2>/dev/null && cg_ok=0 || true
 for f in m_ok m_merge m_rev m_fixup; do
     bash "$COMMIT_GUARD" commit-msg "$TMP_REPO/$f" || cg_ok=0
 done
@@ -132,9 +153,12 @@ git -C "$TMP_REPO" add app.py
 (cd "$TMP_REPO" && bash "$COMMIT_GUARD" pre-commit 2>/dev/null) && cg_ok=0 || true
 [ "$cg_ok" -eq 1 ] && pass "S3.3: commit-guard enforces Conventional Commits, exemptions, no Co-Authored-By, and authored-line cap" || fail "S3.3: commit-guard failed"
 
-# S3.4: Malformed JSON fail-closed (hard) vs fail-open (benign) & latency < 150ms
+# S3.4: Malformed JSON fail-closed (hard) vs fail-open (benign), missing AGENTS.md fail-open, & latency < 150ms
 mal_hard="$(printf '{broken "tofu apply"' | AI_WORKFLOW_ENFORCE=block python3 -B "$GUARD" --agent claude | jq -r '.hookSpecificOutput.permissionDecision')"
 mal_ok="$(printf '{broken benign' | AI_WORKFLOW_ENFORCE=block python3 -B "$GUARD" --agent claude 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')"
+TMP_NO_AGENTS="$(mktemp -d)"
+no_agents_dec="$(AI_WORKFLOW_CWD="$TMP_NO_AGENTS" run_claude "$(jq -nc --arg p "$TMP_NO_AGENTS/app.py" '{tool_name:"Edit", tool_input:{file_path:$p}}')" 2>/dev/null)"
+rm -rf "$TMP_NO_AGENTS"
 lat_ms="$(python3 -c '
 import subprocess, time, sys
 times = []
@@ -145,24 +169,25 @@ for _ in range(10):
 times.sort()
 print(int(times[5]))
 ' "$GUARD")"
-if [ "$mal_hard" = "deny" ] && [ "$mal_ok" = "allow" ] && [ "$lat_ms" -lt 150 ]; then
-    pass "S3.4: malformed JSON fail-closed/fail-open verified and median latency ${lat_ms}ms < 150ms"
+if [ "$mal_hard" = "deny" ] && [ "$mal_ok" = "allow" ] && [ "$no_agents_dec" = "allow" ] && [ "$lat_ms" -lt 150 ]; then
+    pass "S3.4: malformed JSON fail-closed/fail-open, missing AGENTS.md fail-open, and median latency ${lat_ms}ms < 150ms"
 else
-    fail "S3.4: fail-safe or latency check failed (mal_hard=$mal_hard mal_ok=$mal_ok lat=${lat_ms}ms)"
+    fail "S3.4: fail-safe or latency check failed (mal_hard=$mal_hard mal_ok=$mal_ok no_agents=$no_agents_dec lat=${lat_ms}ms)"
 fi
 
-# S3.6: CI spec gate
+# S3.6: CI spec gate (including dotfile .github/workflows/ci.yml)
 git -C "$TMP_REPO" reset -q
 git -C "$TMP_REPO" add AGENTS.md specs/unrelated/spec.md
 git -C "$TMP_REPO" commit -q -m "chore: baseline"
 git -C "$TMP_REPO" checkout -q -b feat/auth-test
 printf 'def login(): pass\n' > "$TMP_REPO/src/auth/login.py"
-git -C "$TMP_REPO" add src/auth/login.py
-git -C "$TMP_REPO" commit -q -m "feat(auth): add login"
-printf -- '- **Status:** `Draft`\n- **Surfaces:** `src/auth/**`\n' > "$TMP_REPO/specs/auth-fix/spec.md"
+printf 'name: ci\n' > "$TMP_REPO/.github/workflows/ci.yml"
+git -C "$TMP_REPO" add src/auth/login.py .github/workflows/ci.yml
+git -C "$TMP_REPO" commit -q -m "feat(auth): add login and ci"
+printf -- '- **Status:** `Draft`\n- **Surfaces:** `src/auth/**, .github/workflows/**`\n' > "$TMP_REPO/specs/auth-fix/spec.md"
 set +e
 python3 -B "$CI_GATE" --base main --head HEAD --repo "$TMP_REPO" >/dev/null 2>&1; rc_ci_fail=$?
-printf -- '- **Status:** `Approved`\n- **Surfaces:** `src/auth/**`\n' > "$TMP_REPO/specs/auth-fix/spec.md"
+printf -- '- **Status:** `Approved`\n- **Surfaces:** `src/auth/**, .github/workflows/**`\n' > "$TMP_REPO/specs/auth-fix/spec.md"
 python3 -B "$CI_GATE" --base main --head HEAD --repo "$TMP_REPO" >/dev/null 2>&1; rc_ci_pass=$?
 set -e
 if [ "$rc_ci_fail" -eq 1 ] && [ "$rc_ci_pass" -eq 0 ]; then
@@ -171,26 +196,26 @@ else
     fail "S3.6: ci-spec-gate failed (fail=$rc_ci_fail pass=$rc_ci_pass)"
 fi
 
-# S3.5: Non-destructive hook merge (--dry-run and Orca byte-identical preservation)
+# S3.5: Non-destructive hook merge (--dry-run and true byte-identical Orca preservation)
 TMP_HOME="$(mktemp -d)"
 trap 'rm -rf "$TMP_REPO" "$TMP_HOME"' EXIT
 mkdir -p "$TMP_HOME/.gemini/config" "$TMP_HOME/.claude" "$TMP_HOME/.local/bin"
-cat > "$TMP_HOME/.gemini/config/hooks.json" << 'EOF'
+ORCA_AG_RAW='    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "echo orca-ag café"}]}]'
+ORCA_CL_RAW='{"matcher": "*", "hooks": [{"type": "command", "command": "echo orca-claude café"}]}'
+cat > "$TMP_HOME/.gemini/config/hooks.json" << EOF
 {
   "orca-status": {
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "echo orca-ag"}]}]
+$ORCA_AG_RAW
   }
 }
 EOF
-cat > "$TMP_HOME/.claude/settings.json" << 'EOF'
+cat > "$TMP_HOME/.claude/settings.json" << EOF
 {
   "hooks": {
-    "PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "echo orca-claude"}]}]
+    "PreToolUse": [$ORCA_CL_RAW]
   }
 }
 EOF
-orca_ag_before="$(jq -c '."orca-status"' "$TMP_HOME/.gemini/config/hooks.json")"
-orca_cl_before="$(jq -c '.hooks.PreToolUse[0]' "$TMP_HOME/.claude/settings.json")"
 ag_sha_before="$(sha256sum "$TMP_HOME/.gemini/config/hooks.json" | awk '{print $1}')"
 cl_sha_before="$(sha256sum "$TMP_HOME/.claude/settings.json" | awk '{print $1}')"
 
@@ -199,18 +224,17 @@ ag_sha_dry="$(sha256sum "$TMP_HOME/.gemini/config/hooks.json" | awk '{print $1}'
 cl_sha_dry="$(sha256sum "$TMP_HOME/.claude/settings.json" | awk '{print $1}')"
 
 HOME="$TMP_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" sync-links --with-hooks --backup-dir "$TMP_HOME/bak" >/dev/null
-orca_ag_after="$(jq -c '."orca-status"' "$TMP_HOME/.gemini/config/hooks.json")"
-orca_cl_after="$(jq -c '.hooks.PreToolUse[0]' "$TMP_HOME/.claude/settings.json")"
 has_ag_guard="$(jq -r 'has("ai-workflow-guard")' "$TMP_HOME/.gemini/config/hooks.json")"
 cl_len="$(jq '.hooks.PreToolUse | length' "$TMP_HOME/.claude/settings.json")"
 
 if [ "$ag_sha_before" = "$ag_sha_dry" ] && [ "$cl_sha_before" = "$cl_sha_dry" ] \
-    && [ "$orca_ag_before" = "$orca_ag_after" ] && [ "$orca_cl_before" = "$orca_cl_after" ] \
+    && grep -Fq "$ORCA_AG_RAW" "$TMP_HOME/.gemini/config/hooks.json" \
+    && grep -Fq "$ORCA_CL_RAW" "$TMP_HOME/.claude/settings.json" \
     && [ "$has_ag_guard" = "true" ] && [ "$cl_len" -eq 2 ] \
     && [ -f "$TMP_HOME/bak/antigravity-hooks.json" ] && [ -f "$TMP_HOME/bak/claude-settings.json" ]; then
     pass "S3.5: sync-links --with-hooks --dry-run is read-only and merge preserves Orca hooks byte-identically with backup"
 else
-    fail "S3.5: hook merge or Orca preservation failed"
+    fail "S3.5: hook merge or byte-identical Orca preservation failed"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
