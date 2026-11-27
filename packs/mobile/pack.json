@@ -1,0 +1,12 @@
+{
+  "name": "mobile",
+  "version": "3.0.0",
+  "kind": "domain",
+  "description": "Mobile domain pack (React Native / Expo offline resilience, secure keychain storage, and store release gates).",
+  "requires": ["core"],
+  "exports": [],
+  "skills": [],
+  "commands": {
+    "e2e": "npx detox test"
+  }
+}

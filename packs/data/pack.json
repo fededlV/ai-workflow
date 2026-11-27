@@ -1,0 +1,10 @@
+{
+  "name": "data",
+  "version": "3.0.0",
+  "kind": "domain",
+  "description": "Data & Analytics domain pack (expand/contract schema migrations, data quality assertions, and PII governance).",
+  "requires": ["core"],
+  "exports": [],
+  "skills": [],
+  "commands": {}
+}

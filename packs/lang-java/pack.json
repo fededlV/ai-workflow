@@ -1,0 +1,16 @@
+{
+  "name": "lang-java",
+  "version": "3.0.0",
+  "kind": "lang",
+  "description": "Java/JVM stack pack (Maven/Gradle, Spotless, ArchUnit, PIT mutation testing, and hardened JVM container templates).",
+  "requires": ["core"],
+  "exports": [],
+  "skills": [],
+  "commands": {
+    "setup": "./gradlew dependencies",
+    "lint": "./gradlew spotlessCheck checkstyleMain",
+    "fmt": "./gradlew spotlessCheck",
+    "test": "./gradlew test",
+    "build": "./gradlew build -x test"
+  }
+}

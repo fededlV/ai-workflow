@@ -1,0 +1,10 @@
+{
+  "name": "ai-app",
+  "version": "3.0.0",
+  "kind": "domain",
+  "description": "AI/LLM application domain pack (prompt injection defenses, golden-set evals, structured outputs, and latency/cost guardrails).",
+  "requires": ["core"],
+  "exports": [],
+  "skills": [],
+  "commands": {}
+}

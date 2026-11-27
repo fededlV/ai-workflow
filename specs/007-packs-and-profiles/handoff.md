@@ -10,8 +10,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved` (by `fede`, `2026-11-27`)
-- **Completed Tasks:** `None`
-- **Pending Tasks:** `T1`, `T2a`, `T2b`, `T3a`, `T3b`
+- **Completed Tasks:** `T1`, `T2a`, `T2b`, `T3a`, `T3b`
+- **Pending Tasks:** `Cross-vendor Adversarial Diff Review (v3.0 Wave 1)`
 
 ---
 

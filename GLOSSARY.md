@@ -21,3 +21,6 @@ Ubiquitous terminology for the **AI-Workflow v2.5** multi-agent software develop
 - **STRIDE Threat Model:** Structured six-category security analysis (`Spoofing`, `Tampering`, `Repudiation`, `Information Disclosure`, `Denial of Service`, `Elevation of Privilege`) required for Tier 3 specifications.
 - **Architecture Fitness Function:** Automated, repeatable test (`import-linter`, `dependency-cruiser`, `ArchUnit`) enforcing structural boundaries in CI.
 - **Prompt Golden Set:** Versioned JSONL fixture suite (`evals/prompts/<role>/<task>.jsonl`) with deterministic `expected_findings` and `must_not_miss` assertions used to catch prompt regressions offline.
+- **Workflow Pack:** Modular, collision-free bundle under `packs/<name>/` (`pack.json`, exported files, and pack-scoped skills) activated per project without adding global context bytes.
+- **Project Manifest (`.ai-workflow.yml`):** Per-repository YAML contract recording `workflow_version`, `entry_mode`, ordered `packs[]`, `task_runner`, and `ci_provider`.
+- **Non-Destructive Upgrade:** SemVer-tracked `ai-workflow upgrade` workflow that adds new files, preserves user-customized files as `[MANUAL-MERGE]` via SHA-256 comparison, and refuses downgrades or symlink escapes.

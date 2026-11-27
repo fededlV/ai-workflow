@@ -1,0 +1,16 @@
+{
+  "name": "lang-go",
+  "version": "3.0.0",
+  "kind": "lang",
+  "description": "Go stack pack (golangci-lint, go test -race, gremlins diff-mutation, and hardened static Go container templates).",
+  "requires": ["core"],
+  "exports": [],
+  "skills": [],
+  "commands": {
+    "setup": "go mod download",
+    "lint": "golangci-lint run ./...",
+    "fmt": "gofmt -l .",
+    "test": "go test -race ./...",
+    "build": "go build ./..."
+  }
+}
