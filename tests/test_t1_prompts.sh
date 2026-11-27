@@ -314,5 +314,25 @@ else
     fail "S1.5.6: UPDATE_BLOCK check failed: '$upd_out'"
 fi
 
+# Scenario 7: Compact persona & engram rules synced to Antigravity rules/ and decoupled CLAUDE.md
+printf '# Compact Persona\nVoice rule.\n' > "$TMP_REPO/rules/persona-compact.md"
+printf '# Compact Engram\nMemory rule.\n' > "$TMP_REPO/rules/engram-compact.md"
+TMP_HOME_CLEAN="$TMP_BASE/home-clean"
+mkdir -p "$TMP_HOME_CLEAN/.gemini/config/rules" "$TMP_HOME_CLEAN/.claude" "$TMP_HOME_CLEAN/.local/bin"
+if HOME="$TMP_HOME_CLEAN" AI_WORKFLOW_ROOT="$TMP_REPO" "$AI_WF" sync-links >/dev/null 2>&1; then
+    idem_clean="$(HOME="$TMP_HOME_CLEAN" AI_WORKFLOW_ROOT="$TMP_REPO" "$AI_WF" sync-links 2>&1 || true)"
+    if [ -L "$TMP_HOME_CLEAN/.gemini/config/rules/ai-workflow-01-persona.md" ] \
+        && [ -L "$TMP_HOME_CLEAN/.gemini/config/rules/ai-workflow-02-engram.md" ] \
+        && grep -Fq "<!-- ai-workflow:persona:start -->" "$TMP_HOME_CLEAN/.claude/CLAUDE.md" \
+        && grep -Fq "<!-- ai-workflow:engram:start -->" "$TMP_HOME_CLEAN/.claude/CLAUDE.md" \
+        && printf '%s\n' "$idem_clean" | grep -Fq "STATUS: OK (0 changes)"; then
+        pass "S1.5.7: compact persona/engram rules link to Antigravity, embed in clean CLAUDE.md, and are idempotent"
+    else
+        fail "S1.5.7: compact rules sync assertions failed: '$idem_clean'"
+    fi
+else
+    fail "S1.5.7: sync-links failed on clean decoupled HOME"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

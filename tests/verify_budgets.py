@@ -13,6 +13,12 @@ HOME = Path(os.environ.get("HOME", str(Path.home())))
 
 MAX_LINES = 200
 MAX_BYTES = 24000
+MAX_TOTAL_GLOBAL_BYTES = 10000
+MAX_CLAUDE_TOTAL_LINES = 150
+MAX_PERSONA_LINES = 35
+MAX_PERSONA_BYTES = 1800
+MAX_ENGRAM_LINES = 55
+MAX_ENGRAM_BYTES = 3000
 
 FORBIDDEN_LEGACY = ("NO Implementation Code", "Docs Only")
 REQUIRED_MARKERS = (
@@ -101,10 +107,54 @@ def main() -> int:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
+    # Compact rule caps (S2.1)
+    persona_src = REPO_ROOT / "rules" / "persona-compact.md"
+    engram_src = REPO_ROOT / "rules" / "engram-compact.md"
+    for label, path, max_l, max_b in (
+        ("rules/persona-compact.md", persona_src, MAX_PERSONA_LINES, MAX_PERSONA_BYTES),
+        ("rules/engram-compact.md", engram_src, MAX_ENGRAM_LINES, MAX_ENGRAM_BYTES),
+    ):
+        if not path.is_file():
+            errors.append(f"Missing {label}")
+        else:
+            txt = path.read_text(encoding="utf-8")
+            lc, bc = len(txt.splitlines()), len(txt.encode("utf-8"))
+            if lc > max_l:
+                errors.append(f"{label}: exceeds {max_l} lines ({lc})")
+            if bc > max_b:
+                errors.append(f"{label}: exceeds {max_b} bytes ({bc})")
+
+    # Combined Antigravity global context budget (S3.1)
+    ag_rules_dir = HOME / ".gemini" / "config" / "rules"
+    ag_total_bytes = len(gemini_md.read_bytes()) if gemini_md.is_file() else 0
+    if ag_rules_dir.is_dir():
+        for rule_file in sorted(ag_rules_dir.glob("*.md")):
+            if rule_file.name.startswith("gentle-ai-"):
+                errors.append(f"Unexpected legacy Gentle-AI rule in Antigravity: {rule_file}")
+            ag_total_bytes += len(rule_file.read_bytes())
+    if ag_total_bytes > MAX_TOTAL_GLOBAL_BYTES:
+        errors.append(f"Antigravity global rules exceed {MAX_TOTAL_GLOBAL_BYTES} bytes ({ag_total_bytes})")
+
+    # Combined Claude Code global context budget (S3.2)
+    if claude_md.is_file():
+        cl_text = claude_md.read_text(encoding="utf-8")
+        cl_lines = len(cl_text.splitlines())
+        cl_bytes = len(cl_text.encode("utf-8"))
+        if cl_lines > MAX_CLAUDE_TOTAL_LINES:
+            errors.append(f"~/.claude/CLAUDE.md exceeds {MAX_CLAUDE_TOTAL_LINES} lines ({cl_lines})")
+        if cl_bytes > MAX_TOTAL_GLOBAL_BYTES:
+            errors.append(f"~/.claude/CLAUDE.md exceeds {MAX_TOTAL_GLOBAL_BYTES} bytes ({cl_bytes})")
+
+    if errors:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        return 1
+
     print(
-        "PASS: verify_budgets.py (GLOBAL_RULES.md, ~/.gemini/GEMINI.md, "
-        "~/.claude/CLAUDE.md [ai-workflow block] within <=200 lines / <=24000 bytes, "
-        "all 5 markers present, zero legacy strings, zero diff vs rules/claude-workflow-block.md)"
+        f"PASS: verify_budgets.py (Antigravity global={ag_total_bytes} B, "
+        f"Claude CLAUDE.md={len(claude_md.read_bytes()) if claude_md.is_file() else 0} B, "
+        "all compact caps <=10000 B, all 5 markers present, zero legacy strings, "
+        "zero diff vs rules/claude-workflow-block.md)"
     )
     return 0
 

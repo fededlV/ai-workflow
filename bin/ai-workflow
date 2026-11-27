@@ -512,6 +512,8 @@ symlink_targets: list[tuple[Path, Path]] = [
     (root / "plugins" / "sdlc-studio", home / ".gemini" / "config" / "plugins" / "sdlc-studio"),
     (root / "plugins" / "sdlc-studio" / "agents" / "adversarial-verifier.md", home / ".claude" / "agents" / "adversarial-verifier.md"),
     (root / "rules" / "GEMINI.md", home / ".gemini" / "GEMINI.md"),
+    (root / "rules" / "persona-compact.md", home / ".gemini" / "config" / "rules" / "ai-workflow-01-persona.md"),
+    (root / "rules" / "engram-compact.md", home / ".gemini" / "config" / "rules" / "ai-workflow-02-engram.md"),
 ]
 
 skills_root = root / "plugins" / "sdlc-studio" / "skills"
@@ -545,6 +547,42 @@ for src, dst in symlink_targets:
 block_src = root / "rules" / "claude-workflow-block.md"
 claude_dst = home / ".claude" / "CLAUDE.md"
 
+COMPACT_SECTIONS: list[tuple[str, Path]] = [
+    ("persona", root / "rules" / "persona-compact.md"),
+    ("engram", root / "rules" / "engram-compact.md"),
+]
+
+
+def wrap_managed(tag: str, body: bytes) -> bytes:
+    if not body.endswith(b"\n"):
+        body += b"\n"
+    return (
+        f"<!-- ai-workflow:{tag}:start -->\n".encode("utf-8")
+        + body
+        + f"<!-- ai-workflow:{tag}:end -->\n".encode("utf-8")
+    )
+
+
+def upsert_managed_section(doc: bytes, tag: str, section: bytes) -> bytes:
+    s_mark = f"<!-- ai-workflow:{tag}:start -->".encode("utf-8")
+    e_mark = f"<!-- ai-workflow:{tag}:end -->".encode("utf-8")
+    si = doc.find(s_mark)
+    ei = doc.find(e_mark)
+    if si != -1 and ei != -1 and si < ei:
+        eol = doc.find(b"\n", ei)
+        after = b"" if eol == -1 else doc[eol + 1 :]
+        return doc[:si] + section + after
+    sep = b"" if (not doc or doc.endswith(b"\n\n")) else (b"\n" if doc.endswith(b"\n") else b"\n\n")
+    return doc + sep + section
+
+
+def apply_compact_sections(doc: bytes) -> bytes:
+    for tag, src_path in COMPACT_SECTIONS:
+        if src_path.is_file():
+            doc = upsert_managed_section(doc, tag, wrap_managed(tag, src_path.read_bytes()))
+    return doc
+
+
 if not block_src.is_file():
     plan.append(("SKIP", f"{claude_dst} (source missing)", {}))
 else:
@@ -553,7 +591,8 @@ else:
         block_bytes += b"\n"
 
     if not claude_dst.exists():
-        plan.append(("UPDATE_BLOCK", str(claude_dst), {"dst": claude_dst, "content": block_bytes}))
+        new_bytes = apply_compact_sections(block_bytes)
+        plan.append(("UPDATE_BLOCK", str(claude_dst), {"dst": claude_dst, "content": new_bytes}))
     else:
         cur_bytes = claude_dst.read_bytes()
         s_idx = cur_bytes.find(START_MARKER)
@@ -565,6 +604,8 @@ else:
             else:
                 after = cur_bytes[end_of_marker_line + 1 :]
             new_bytes = cur_bytes[:s_idx] + block_bytes + after
+            if cur_bytes.find(GENTLE_PREFIX) == -1:
+                new_bytes = apply_compact_sections(new_bytes)
             if new_bytes == cur_bytes:
                 plan.append(("NOOP", str(claude_dst), {}))
             else:
@@ -576,7 +617,7 @@ else:
                 # Preserve every byte from first <!-- gentle-ai: line to EOF identically
                 new_bytes = block_bytes + b"\n" + cur_bytes[g_idx:]
             else:
-                new_bytes = block_bytes
+                new_bytes = apply_compact_sections(block_bytes)
             if force_backup:
                 plan.append(("BACKUP", str(claude_dst), {"dst": claude_dst}))
                 plan.append(("UPDATE_BLOCK", str(claude_dst), {"dst": claude_dst, "content": new_bytes}))
