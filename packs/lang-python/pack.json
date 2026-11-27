@@ -4,7 +4,10 @@
   "kind": "lang",
   "description": "Python stack pack (pytest, ruff, mypy, mutmut diff-mutation, and hardened Python container/devcontainer templates).",
   "requires": ["core"],
-  "exports": [],
+  "exports": [
+    ".devcontainer/python/devcontainer.json",
+    "ruff.toml"
+  ],
   "skills": [],
   "commands": {
     "setup": "python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'",

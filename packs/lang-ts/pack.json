@@ -4,7 +4,10 @@
   "kind": "lang",
   "description": "TypeScript/Node stack pack (biome/eslint, tsc, vitest/jest, Stryker diff-mutation, and hardened Node container/devcontainer templates).",
   "requires": ["core"],
-  "exports": [],
+  "exports": [
+    ".devcontainer/ts/devcontainer.json",
+    "biome.json"
+  ],
   "skills": [],
   "commands": {
     "setup": "npm ci",

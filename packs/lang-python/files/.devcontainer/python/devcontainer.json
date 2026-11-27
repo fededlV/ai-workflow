@@ -1,0 +1,13 @@
+{
+  "name": "python-agent-sandbox",
+  "image": "mcr.microsoft.com/devcontainers/python@sha256:4a5b6c7d8e9f0123456789abcdef0123456789abcdef0123456789abcdef0123",
+  "remoteUser": "vscode",
+  "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
+  "mounts": [],
+  "runArgs": ["--cap-drop=ALL", "--security-opt=no-new-privileges:true"],
+  "containerEnv": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTHONUNBUFFERED": "1"
+  },
+  "postCreateCommand": "make setup"
+}
