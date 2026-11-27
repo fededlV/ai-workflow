@@ -534,6 +534,7 @@ PYEOF
 cmd_sync_links() {
     local dry_run="0"
     local force_backup="0"
+    local with_hooks="0"
     local backup_dir=""
 
     while [ $# -gt 0 ]; do
@@ -544,6 +545,10 @@ cmd_sync_links() {
                 ;;
             --force-backup)
                 force_backup="1"
+                shift
+                ;;
+            --with-hooks)
+                with_hooks="1"
                 shift
                 ;;
             --backup-dir)
@@ -764,6 +769,9 @@ for kind, msg, payload in plan:
             raise
         print(f"UPDATE_BLOCK: {msg}")
 PYEOF
+    if [ "$with_hooks" = "1" ]; then
+        python3 -B "$root/hooks/sync_hooks.py" "$root" "$HOME" "$dry_run" "$backup_dir"
+    fi
 }
 
 cmd_doctor() {

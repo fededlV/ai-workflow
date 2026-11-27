@@ -20,7 +20,8 @@ Touching **any** path or domain below automatically classifies the change as **T
 - `GLOBAL_RULES.md`, `rules/GEMINI.md` (`~/.gemini/GEMINI.md`), `rules/claude-workflow-block.md` (`~/.claude/CLAUDE.md`) (Global agent behavioral contracts and security boundaries)
 - `bin/ai-delegate` (`~/.local/bin/ai-delegate`), `bin/ai-workflow` (`~/.local/bin/ai-workflow`), `bin/project-bootstrap` (`~/.local/bin/project-bootstrap`) (Executable CLI entrypoints and cross-agent delegation bridges)
 - `~/.gentle-ai/state.json` and Gentle-AI RDD runtime registration (`gentle-ai install` / `gentle-ai sync` / `gentle-ai review`)
-- `~/.gemini/config/mcp_config.json`, `~/.claude/settings.json` (MCP server configurations, permissions, and deny lists)
+- `~/.gemini/config/mcp_config.json`, `~/.gemini/config/hooks.json`, `~/.claude/settings.json` (MCP server configurations, lifecycle hooks, permissions, and deny lists)
+- `hooks/**` (Dual-agent mechanical enforcement guards and git/CI hook scripts)
 - `plugins/sdlc-studio/plugin.json` (`~/.gemini/config/plugins/sdlc-studio/plugin.json`) and `plugins/sdlc-studio/agents/*.md` (Plugin manifest and subagent permission boundaries)
 
 ## Structure
