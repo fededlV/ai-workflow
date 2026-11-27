@@ -22,7 +22,7 @@ fi
 TMP_REPO="$(mktemp -d)"
 trap 'rm -rf "$TMP_REPO"' EXIT
 git -C "$TMP_REPO" init -q
-FAKE_VAL="figd_TEST_SYNTHETIC_987654321"
+FAKE_VAL="figd_TEST_SYNTHETIC_987654321" # secret-scan: allow-fixture
 printf '{"FIGMA_API_KEY": "%s"}\n' "$FAKE_VAL" > "$TMP_REPO/leaked.json"
 git -C "$TMP_REPO" add leaked.json
 

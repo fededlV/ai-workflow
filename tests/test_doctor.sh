@@ -61,7 +61,7 @@ fi
 # S2.2: Secret detection & strict value redaction
 SEC_HOME="$TMP_BASE/sec_home"
 make_clean_home "$SEC_HOME"
-FAKE_SECRET="figd_SYNTHETIC_DOCTOR_99887766"
+FAKE_SECRET="figd_SYNTHETIC_DOCTOR_99887766" # secret-scan: allow-fixture
 printf '{"mcpServers": {"figma": {"env": {"FIGMA_API_KEY": "%s"}}}}\n' "$FAKE_SECRET" > "$SEC_HOME/.gemini/config/mcp_config.json"
 set +e
 s_out="$(HOME="$SEC_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$SEC_HOME/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
