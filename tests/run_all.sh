@@ -30,8 +30,10 @@ bash tests/test_t4_skills.sh
 echo "=== Schema & Anti-Duplication ==="
 python3 tests/validate_schemas.py
 
-echo "=== T5: Budgets & Global Rules ==="
+echo "=== T5: Budgets, Secret Hygiene & Doctor ==="
 python3 tests/verify_budgets.py
+bash tests/test_t5_secret_hygiene.sh
+bash tests/test_doctor.sh
 
 echo ""
 echo "ALL SUITES PASSED (T0–T5)"

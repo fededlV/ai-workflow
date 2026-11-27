@@ -40,6 +40,8 @@ COMMANDS:
     init [path] [--force]                 Initialize a project with the Spec-Driven AI Workflow
     new-spec <slug> [--type <kind>]       Create a new change specification (feature|refactor|audit|migration|incident|deprecation)
     status [path]                         Inspect workflow status, agents configuration, and active specs
+    doctor (--global|--project [path]) [--json]
+                                          Read-only health, secret-hygiene, and context-footprint check
     prompts resolve <role/task> [--meta]  Resolve active prompt body or <id>@<version>
     prompts review [<id> --approve|--reject <vN>]
                                           List pending/reverted prompts or promote/reject a version
@@ -764,6 +766,12 @@ for kind, msg, payload in plan:
 PYEOF
 }
 
+cmd_doctor() {
+    local script_dir
+    script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+    python3 -B "$script_dir/lib/doctor.py" "$@"
+}
+
 main() {
     local cmd="${1:-help}"
     shift || true
@@ -777,6 +785,9 @@ main() {
             ;;
         status)
             cmd_status "$@"
+            ;;
+        doctor)
+            cmd_doctor "$@"
             ;;
         prompts)
             cmd_prompts "$@"
