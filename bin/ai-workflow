@@ -46,6 +46,8 @@ COMMANDS:
     prompts resolve <role/task> [--meta]  Resolve active prompt body or <id>@<version>
     prompts review [<id> --approve|--reject <vN>]
                                           List pending/reverted prompts or promote/reject a version
+    prompts eval <role/task> [--dry-run] [--runner-cmd <cmd>] [--record]
+                                          Validate or run golden-set prompt evaluations
     prompts check-boundary <base-ref>     Verify git diff touches only prompts/**
     sync-links [--dry-run] [--force-backup] [--backup-dir <dir>] [--with-hooks]
                                           Idempotently sync repo binaries, skills, rule blocks, and (opt-in) PreToolUse hooks into $HOME
@@ -443,6 +445,13 @@ pfile.write_text(updated, encoding="utf-8")
 print(f"OK: {prompt_id}@{target_ver} -> {target_entry['status']} (current={meta.get('current')}, pinned={meta.get('pinned')})")
 PYEOF
             fi
+            ;;
+
+        eval)
+            local script_dir
+            script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+            AI_WORKFLOW_ROOT="$root" AI_WORKFLOW_PROMPTS_DIR="$prompts_dir" \
+                python3 -B "$script_dir/lib/prompt_eval.py" "$@"
             ;;
 
         check-boundary)
