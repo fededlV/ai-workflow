@@ -66,6 +66,9 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
         home / ".gentle-ai" / "state.json",
         repo_root / "GLOBAL_RULES.md",
     ]
+    rules_dir = repo_root / "rules"
+    if rules_dir.is_dir():
+        allowlisted_configs.extend(sorted(rules_dir.glob("*.md")))
     secret_hits: list[dict[str, object]] = []
     for cfg in allowlisted_configs:
         if cfg.is_file():
@@ -89,18 +92,21 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
         checks.append(err)
     elif claude_settings is not None:
         enabled = claude_settings.get("enabledPlugins", {})
-        bad_routers = [p for p in CONFLICTING_PLUGINS if enabled.get(p) is True]
-        if bad_routers:
-            checks.append(
-                make_check(
-                    "P-02",
-                    "FAIL",
-                    f"Conflicting Claude Code routers enabled: {', '.join(bad_routers)}",
-                    "Disable conflicting plugins in ~/.claude/settings.json.",
-                )
-            )
+        if not isinstance(enabled, dict):
+            checks.append(make_check("P-02", "FAIL", "enabledPlugins in ~/.claude/settings.json is not a JSON object"))
         else:
-            checks.append(make_check("P-02", "PASS", "No conflicting Claude Code routers enabled"))
+            bad_routers = [p for p in CONFLICTING_PLUGINS if enabled.get(p) is True]
+            if bad_routers:
+                checks.append(
+                    make_check(
+                        "P-02",
+                        "FAIL",
+                        f"Conflicting Claude Code routers enabled: {', '.join(bad_routers)}",
+                        "Disable conflicting plugins in ~/.claude/settings.json.",
+                    )
+                )
+            else:
+                checks.append(make_check("P-02", "PASS", "No conflicting Claude Code routers enabled"))
 
     ag_mcp, err = load_json_checked(home / ".gemini" / "config" / "mcp_config.json", "CFG-AG-MCP", optional=True)
     if err:
@@ -108,11 +114,61 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
     else:
         checks.append(make_check("CFG-AG-MCP", "PASS", "Antigravity mcp_config.json is valid JSON"))
 
+    _, err = load_json_checked(home / ".gemini" / "config" / "hooks.json", "CFG-AG-HOOKS", optional=True)
+    if err:
+        checks.append(err)
+    else:
+        checks.append(make_check("CFG-AG-HOOKS", "PASS", "Antigravity hooks.json is valid JSON"))
+
     cl_json, err = load_json_checked(home / ".claude.json", "CFG-CLAUDE-JSON", optional=True)
     if err:
         checks.append(err)
     else:
         checks.append(make_check("CFG-CLAUDE-JSON", "PASS", "Claude ~/.claude.json is valid JSON"))
+
+    _, err = load_json_checked(home / ".gentle-ai" / "state.json", "CFG-GENTLE-STATE", optional=True)
+    if err:
+        checks.append(err)
+    else:
+        checks.append(make_check("CFG-GENTLE-STATE", "PASS", "Gentle-AI state.json is valid JSON"))
+
+    # 2b. True duplicate MCP server detection & MCP count (P-03)
+    ag_servers: dict[str, list[str]] = {}
+    cl_servers: dict[str, list[str]] = {}
+    if isinstance(ag_mcp, dict) and isinstance(ag_mcp.get("mcpServers"), dict):
+        for name in ag_mcp["mcpServers"]:
+            ag_servers.setdefault(str(name), []).append("mcp_config.json")
+    ag_plugins_dir = home / ".gemini" / "config" / "plugins"
+    if ag_plugins_dir.is_dir():
+        for mcp_file in sorted(ag_plugins_dir.glob("*/.mcp.json")):
+            try:
+                pdata = json.loads(mcp_file.read_text(encoding="utf-8"))
+                servers = pdata.get("mcpServers", pdata) if isinstance(pdata, dict) else {}
+                if isinstance(servers, dict):
+                    for name in servers:
+                        ag_servers.setdefault(str(name), []).append(f"plugin:{mcp_file.parent.name}")
+            except (OSError, json.JSONDecodeError):
+                pass
+    if isinstance(cl_json, dict) and isinstance(cl_json.get("mcpServers"), dict):
+        for name in cl_json["mcpServers"]:
+            cl_servers.setdefault(str(name), []).append("~/.claude.json")
+    if isinstance(claude_settings, dict) and isinstance(claude_settings.get("mcpServers"), dict):
+        for name in claude_settings["mcpServers"]:
+            cl_servers.setdefault(str(name), []).append("~/.claude/settings.json")
+    dup_mcps = [f"antigravity:{k}({','.join(v)})" for k, v in sorted(ag_servers.items()) if len(v) > 1]
+    dup_mcps.extend(f"claude:{k}({','.join(v)})" for k, v in sorted(cl_servers.items()) if len(v) > 1)
+    mcp_total = len(ag_servers) + len(cl_servers)
+    if dup_mcps:
+        checks.append(
+            make_check(
+                "P-03",
+                "WARN",
+                f"True duplicate MCP server definition(s): {', '.join(dup_mcps)} (total MCPs={mcp_total})",
+                "Keep a single MCP server definition per agent.",
+            )
+        )
+    else:
+        checks.append(make_check("P-03", "PASS", f"Zero duplicate MCP definitions (total MCPs={mcp_total})"))
 
     # 3. Dead symlinks under ~/.gemini/config and ~/.claude/skills
     dead_links: list[str] = []
@@ -136,23 +192,33 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
     else:
         checks.append(make_check("SYMLINK-HEALTH", "PASS", "Zero dead symlinks under agent config directories"))
 
-    # 4. Skill footprint check (P-06 / E-03)
-    skill_dirs: list[Path] = []
+    # 4. Skill footprint & overlap check (P-06 / E-03)
+    skill_files: list[Path] = []
     for pattern_root in (home / ".gemini" / "config" / "skills", home / ".gemini" / "config" / "plugins"):
         if pattern_root.is_dir():
-            skill_dirs.extend(pattern_root.rglob("SKILL.md"))
-    skill_count = len(skill_dirs)
-    if skill_count > 25:
+            skill_files.extend(pattern_root.rglob("SKILL.md"))
+    skill_count = len(skill_files)
+    seen_names: dict[str, int] = {}
+    for sf in skill_files:
+        sname = sf.parent.name
+        seen_names[sname] = seen_names.get(sname, 0) + 1
+    overlaps = sorted(k for k, cnt in seen_names.items() if cnt > 1)
+    if skill_count > 25 or overlaps:
+        parts = []
+        if skill_count > 25:
+            parts.append(f"count={skill_count} (>25)")
+        if overlaps:
+            parts.append(f"overlaps={','.join(overlaps)}")
         checks.append(
             make_check(
                 "P-06",
                 "WARN",
-                f"Antigravity skill footprint ({skill_count}) exceeds soft threshold (25)",
+                f"Antigravity skill footprint warning ({'; '.join(parts)}; MCPs={mcp_total})",
                 "Disable unused plugins or review overlapping skills in ~/.gemini/config/plugins/.",
             )
         )
     else:
-        checks.append(make_check("P-06", "PASS", f"Antigravity skill footprint within threshold ({skill_count}/25)"))
+        checks.append(make_check("P-06", "PASS", f"Antigravity skill footprint within threshold ({skill_count}/25, 0 overlaps, MCPs={mcp_total})"))
 
     # 5. Global rules budget & drift check
     verify_script = repo_root / "tests" / "verify_budgets.py"
@@ -251,14 +317,48 @@ def run_project_checks(project_dir: Path) -> list[dict[str, str]]:
     gitignore = project_dir / ".gitignore"
     if gitignore.is_file():
         gi_txt = gitignore.read_text(encoding="utf-8", errors="ignore")
-        if ".env" in gi_txt:
-            checks.append(make_check("PROJ-GITIGNORE", "PASS", ".gitignore protects .env files"))
+        missing_gi = [pat for pat in (".env", "*.pem", "*.key") if pat not in gi_txt]
+        if not missing_gi:
+            checks.append(make_check("PROJ-GITIGNORE", "PASS", ".gitignore protects .env, *.pem, and *.key files"))
         else:
             checks.append(
-                make_check("PROJ-GITIGNORE", "WARN", ".gitignore missing .env secret protection", "Add .env* to .gitignore")
+                make_check(
+                    "PROJ-GITIGNORE",
+                    "WARN",
+                    f".gitignore missing secret patterns: {', '.join(missing_gi)}",
+                    "Add .env*, *.pem, *.key to .gitignore",
+                )
             )
     else:
         checks.append(make_check("PROJ-GITIGNORE", "WARN", ".gitignore missing", "Add .gitignore with .env*, *.pem, *.key"))
+
+    specs_dir = project_dir / "specs"
+    if specs_dir.is_dir():
+        invalid_specs: list[str] = []
+        active_specs: list[str] = []
+        for sf in sorted(specs_dir.glob("*/spec.md")):
+            if sf.parent.name == "_template":
+                continue
+            stxt = sf.read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r"\*\*Status:\*\*\s*`?([A-Za-z]+)`?", stxt)
+            if not m:
+                invalid_specs.append(sf.parent.name)
+            else:
+                active_specs.append(f"{sf.parent.name}={m.group(1)}")
+        if invalid_specs:
+            checks.append(
+                make_check(
+                    "PROJ-SPECS",
+                    "WARN",
+                    f"Spec(s) missing Status header: {', '.join(invalid_specs)}",
+                    "Add '- **Status:** `Draft`' or `Approved` to each specs/*/spec.md.",
+                )
+            )
+        else:
+            summary_txt = ", ".join(active_specs) if active_specs else "none"
+            checks.append(make_check("PROJ-SPECS", "PASS", f"specs/ valid (active: {summary_txt})"))
+    else:
+        checks.append(make_check("PROJ-SPECS", "WARN", "specs/ directory missing", "Run 'ai-workflow init' or create specs/."))
 
     return checks
 

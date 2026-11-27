@@ -21,6 +21,7 @@ make_clean_home() {
     cp "$REPO_ROOT/rules/GEMINI.md" "$h/.gemini/GEMINI.md"
     cat "$REPO_ROOT/rules/claude-workflow-block.md" > "$h/.claude/CLAUDE.md"
     printf '{"mcpServers": {"context7": {}}}\n' > "$h/.gemini/config/mcp_config.json"
+    printf '{}\n' > "$h/.gemini/config/hooks.json"
     printf '{"enabledPlugins": {"engram@engram": true}}\n' > "$h/.claude/settings.json"
     printf '{"mcpServers": {"engram": {}}}\n' > "$h/.claude.json"
     printf '{"installed_agents": []}\n' > "$h/.gentle-ai/state.json"
@@ -41,14 +42,22 @@ PROJ_DIR="$TMP_BASE/proj"
 "$REPO_ROOT/bin/project-bootstrap" "$PROJ_DIR" >/dev/null
 printf '.env*\n*.pem\n*.key\n' > "$PROJ_DIR/.gitignore"
 
-before_hash="$(find "$CLEAN_HOME" -type f -exec sha256sum {} + | sort | sha256sum | awk '{print $1}')"
+snapshot_tree() {
+    local dir="$1"
+    (
+        find "$dir" -mindepth 1 \( -type d -o -type l \) -printf '%y %p -> %l\n'
+        find "$dir" -type f -exec sha256sum {} +
+    ) | sort | sha256sum | awk '{print $1}'
+}
+
+before_hash="$(snapshot_tree "$CLEAN_HOME")-$(snapshot_tree "$PROJ_DIR")"
 set +e
 g_out="$(HOME="$CLEAN_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$CLEAN_HOME/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
 g_rc=$?
 p_out="$(HOME="$CLEAN_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$CLEAN_HOME/bin:$PATH" "$AI_WF_LINK" doctor --project "$PROJ_DIR" --json 2>&1)"
 p_rc=$?
 set -e
-after_hash="$(find "$CLEAN_HOME" -type f -exec sha256sum {} + | sort | sha256sum | awk '{print $1}')"
+after_hash="$(snapshot_tree "$CLEAN_HOME")-$(snapshot_tree "$PROJ_DIR")"
 
 if [ "$before_hash" = "$after_hash" ] && [ "$g_rc" -eq 0 ] && [ "$p_rc" -eq 0 ] \
     && printf '%s\n' "$g_out" | jq -e '.summary.fail == 0 and .summary.warn == 0' >/dev/null \
@@ -103,6 +112,26 @@ if [ "$w_rc" -eq 3 ] && printf '%s\n' "$w_out" | jq -e '.summary.fail == 0 and .
     pass "S2.3b: warn-only footprint (>25 skills) returns exit 3 with 0 FAIL"
 else
     fail "S2.3b: warn-only exit code check failed (w_rc=$w_rc)"
+fi
+
+# S2.3d: True duplicate MCP (P-03) and incomplete .gitignore (*.pem/*.key) -> WARN (exit 3)
+DUP_HOME="$TMP_BASE/dup_home"
+make_clean_home "$DUP_HOME"
+printf '{"enabledPlugins": {}, "mcpServers": {"engram": {}}}\n' > "$DUP_HOME/.claude/settings.json"
+PROJ_WARN="$TMP_BASE/proj_warn"
+"$REPO_ROOT/bin/project-bootstrap" "$PROJ_WARN" >/dev/null
+printf '.env*\n' > "$PROJ_WARN/.gitignore"
+set +e
+dup_out="$(HOME="$DUP_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$DUP_HOME/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+dup_rc=$?
+pw_out="$(HOME="$CLEAN_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$CLEAN_HOME/bin:$PATH" "$AI_WF_LINK" doctor --project "$PROJ_WARN" --json 2>&1)"
+pw_rc=$?
+set -e
+if [ "$dup_rc" -eq 3 ] && printf '%s\n' "$dup_out" | jq -e '.checks[] | select(.id=="P-03" and .status=="WARN")' >/dev/null \
+    && [ "$pw_rc" -eq 3 ] && printf '%s\n' "$pw_out" | jq -e '.checks[] | select(.id=="PROJ-GITIGNORE" and .status=="WARN")' >/dev/null; then
+    pass "S2.3d: true duplicate MCP (P-03) and missing *.pem/*.key in .gitignore return exit 3 WARN"
+else
+    fail "S2.3d: duplicate MCP or .gitignore check failed (dup_rc=$dup_rc pw_rc=$pw_rc)"
 fi
 
 # Usage error -> exit 2

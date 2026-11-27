@@ -19,10 +19,11 @@ PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("OPENAI_KEY", re.compile(r"\bsk-[A-Za-z0-9]{20,}\b")),
     ("FIGMA_PAT", re.compile(r"\bfigd_[A-Za-z0-9_-]{12,}\b")),
     ("PRIVATE_KEY_BLOCK", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
+    ("BEARER_TOKEN", re.compile(r"\bBearer\s+[A-Za-z0-9._-]{20,}\b")),
     (
         "LITERAL_SECRET_ASSIGN",
         re.compile(
-            r"""(?:^|[\s,{])["']?(FIGMA_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|AWS_SECRET_ACCESS_KEY|GITHUB_TOKEN|API_KEY|SECRET_KEY|ACCESS_TOKEN)["']?\s*[:=]\s*["']([^"'\s${}<>]{8,})["']"""
+            r"""(?:^|[\s,{])["']?([A-Z0-9_]*(?:_API_KEY|_SECRET_KEY|_ACCESS_TOKEN|_AUTH_TOKEN)|API_KEY|SECRET_KEY|ACCESS_TOKEN|GITHUB_TOKEN|AWS_SECRET_ACCESS_KEY)["']?\s*[:=]\s*["']([^"'\s${}<>]{8,})["']"""
         ),
     ),
 ]
