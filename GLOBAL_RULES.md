@@ -20,6 +20,9 @@ Classify every task using the repository's `AGENTS.md` (`## High-Risk Surfaces`)
 | **Tier 2** | Multi-step feature, zero high-risk surfaces | `Status: Approved` required | Same-family flagship verifier; cross vendor on risk findings |
 | **Tier 3** | Touches any `## High-Risk Surfaces` entry | Flagship spec + cross-vendor Spec-Challenge + `Status: Approved` | Mandatory cross-vendor `adversarial-verifier` |
 
+- **Resume Test & Inline Default:** Execute inline when scope is clear, risk is contained, and work is resumable from the request plus `git diff`. Delegate only for a concrete reason (parallel disjoint units, context pressure, or high-risk audit) — never for file count alone.
+- **Risk Closure:** Close every code change with `Risk: none` or `Risk: <axis> (<reason>)` across irreversible data, security, shared contracts, concurrency, delivery/env, or untested paths; any named axis triggers independent verification.
+
 ## 3. Delegation, Prompts & Memory
 
 - **Symmetric CLI Bridge:** Use `~/.local/bin/ai-delegate` (`claude` via `--resume`, `gemini`/`agy` via `--conversation`) for cross-agent delegation, role-scoped permissions, sibling worktrees, and `handoff.md` session tracking. Never pass `--dangerously-skip-permissions` or `--yolo`.

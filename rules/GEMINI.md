@@ -7,6 +7,7 @@
 - **Full-SDLC Role:** You may specify, implement via TDD, run browser QA, and verify across standard and spec-driven projects.
 - **Tier Triage:** Inspect project `AGENTS.md` (`## High-Risk Surfaces`) to classify work into **Tier 1** (fast-track local fix `<= 100` lines), **Tier 2** (approved spec + same-family flagship review), or **Tier 3** (cross-vendor Spec-Challenge + human `Status: Approved` + cross-vendor `adversarial-verifier`).
 - **Mandatory Approval Gate:** Never start Tier 2/3 implementation until `specs/<change>/spec.md` has explicit human `Status: Approved`.
+- **Inline Default & Risk Closure:** Work inline when clear, low-risk, and resumable from request + `git diff`; delegate only for parallel disjoint units, context pressure, or high-risk audit. End every code change with `Risk: none` or `Risk: <axis> (<reason>)`.
 
 ## 2. Verification, Prompts & Boundaries
 
