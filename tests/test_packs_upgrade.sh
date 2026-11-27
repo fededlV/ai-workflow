@@ -85,5 +85,56 @@ else
     fail "S7.1(e): expected base templates collision failure (rc=$rc_tc, out=$out_tc)"
 fi
 
+# S7.2(a): Auto-detection & composed bootstrap on Python(FastAPI) + TS(React) repo
+ISO_HOME="$TMP_BASE/iso_home"
+mkdir -p "$ISO_HOME"
+PY_TS_REPO="$TMP_BASE/py_ts_repo"
+mkdir -p "$PY_TS_REPO"
+printf '[project]\nname = "demo"\ndependencies = ["fastapi"]\n' > "$PY_TS_REPO/pyproject.toml"
+printf '{"name":"web","dependencies":{"react":"^18.0.0"}}\n' > "$PY_TS_REPO/package.json"
+
+before_snap="$(cd "$PY_TS_REPO" && find . -maxdepth 4 | sort)"
+dry_out="$(HOME="$ISO_HOME" "$REPO_ROOT/bin/project-bootstrap" "$PY_TS_REPO" --dry-run </dev/null 2>&1)"
+after_snap="$(cd "$PY_TS_REPO" && find . -maxdepth 4 | sort)"
+if [ "$before_snap" = "$after_snap" ] && printf '%s' "$dry_out" | grep -Fq "Selected packs: [core,lang-python,lang-ts,api,web]"; then
+    pass "S7.2(a): --dry-run proposes exact ordered packs [core,lang-python,lang-ts,api,web] with 0 writes"
+else
+    fail "S7.2(a): --dry-run pack detection failed (snap_eq=$([ "$before_snap" = "$after_snap" ] && echo yes || echo no), out=$dry_out)"
+fi
+
+# S7.2(b): Apply writes .ai-workflow.yml (3.0.0), pack exports, and portable COPIED pack skills (0 symlinks)
+HOME="$ISO_HOME" "$REPO_ROOT/bin/project-bootstrap" "$PY_TS_REPO" --yes </dev/null >/dev/null
+manifest_ok="$(python3 -c "
+import yaml
+d = yaml.safe_load(open('$PY_TS_REPO/.ai-workflow.yml'))
+assert d['workflow_version'] == '3.0.0'
+assert d['task_runner'] == 'just'
+assert d['ci_provider'] == 'both'
+assert d['packs'] == ['core', 'lang-python', 'lang-ts', 'api', 'web']
+print('OK')
+" 2>/dev/null || echo "FAIL")"
+if [ "$manifest_ok" = "OK" ] \
+    && [ -f "$PY_TS_REPO/docs/api-contract-checklist.md" ] \
+    && [ -f "$PY_TS_REPO/docs/web-quality-checklist.md" ] \
+    && [ -f "$PY_TS_REPO/.agents/skills/pack-api-contracts/SKILL.md" ] \
+    && [ ! -L "$PY_TS_REPO/.agents/skills/pack-api-contracts/SKILL.md" ] \
+    && [ -f "$PY_TS_REPO/.claude/skills/pack-api-contracts/SKILL.md" ] \
+    && [ ! -L "$PY_TS_REPO/.claude/skills/pack-api-contracts/SKILL.md" ]; then
+    pass "S7.2(b): bootstrap writes .ai-workflow.yml (3.0.0), pack files, and regular copied pack skills"
+else
+    fail "S7.2(b): composed bootstrap verification failed (manifest=$manifest_ok)"
+fi
+
+# S7.2(c): Unknown --packs bogus exits 3 (PACK_NOT_FOUND)
+set +e
+bad_p_out="$(HOME="$ISO_HOME" "$REPO_ROOT/bin/project-bootstrap" "$PY_TS_REPO" --packs bogus --dry-run </dev/null 2>&1)"
+bad_p_rc=$?
+set -e
+if [ "$bad_p_rc" -eq 3 ] && printf '%s' "$bad_p_out" | grep -Fq "PACK_NOT_FOUND"; then
+    pass "S7.2(c): unknown --packs bogus exits 3 (PACK_NOT_FOUND)"
+else
+    fail "S7.2(c): expected rc=3 PACK_NOT_FOUND (got rc=$bad_p_rc, out=$bad_p_out)"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

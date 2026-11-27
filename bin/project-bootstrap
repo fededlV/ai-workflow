@@ -9,12 +9,18 @@ REPO_ROOT="${AI_WORKFLOW_ROOT:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}
 TEMPLATE_DIR="$REPO_ROOT/templates"
 MODE_TEMPLATES_BASE="$REPO_ROOT/templates-optional/entry-modes"
 DETECT_SCRIPT="$REPO_ROOT/bin/lib/detect_mode.py"
+DETECT_PACKS_SCRIPT="$REPO_ROOT/bin/lib/detect_packs.py"
+VERSION_FILE="$REPO_ROOT/VERSION"
+INSTALLED_VERSION="$( [ -f "$VERSION_FILE" ] && tr -d '[:space:]' < "$VERSION_FILE" || echo "3.0.0" )"
 
 TARGET_DIR=""
 DRY_RUN=false
 FORCE=false
 ASSUME_YES=false
 EXPLICIT_MODE=""
+EXPLICIT_PACKS=""
+TASK_RUNNER="just"
+CI_PROVIDER="both"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -42,8 +48,44 @@ while [ $# -gt 0 ]; do
       EXPLICIT_MODE="${1#--mode=}"
       shift
       ;;
+    --packs)
+      if [ $# -lt 2 ]; then
+        echo "USAGE_ERROR: --packs requires a comma-separated list" >&2
+        exit 2
+      fi
+      EXPLICIT_PACKS="$2"
+      shift 2
+      ;;
+    --packs=*)
+      EXPLICIT_PACKS="${1#--packs=}"
+      shift
+      ;;
+    --task-runner)
+      if [ $# -lt 2 ]; then
+        echo "USAGE_ERROR: --task-runner requires just|make" >&2
+        exit 2
+      fi
+      TASK_RUNNER="$2"
+      shift 2
+      ;;
+    --task-runner=*)
+      TASK_RUNNER="${1#--task-runner=}"
+      shift
+      ;;
+    --ci-provider)
+      if [ $# -lt 2 ]; then
+        echo "USAGE_ERROR: --ci-provider requires both|github-actions|gitlab-ci" >&2
+        exit 2
+      fi
+      CI_PROVIDER="$2"
+      shift 2
+      ;;
+    --ci-provider=*)
+      CI_PROVIDER="${1#--ci-provider=}"
+      shift
+      ;;
     -*)
-      echo "USAGE_ERROR: unknown option '$1'. Usage: project-bootstrap [target-dir] [--dry-run] [--mode greenfield|in-progress|legacy] [--force] [--yes]" >&2
+      echo "USAGE_ERROR: unknown option '$1'. Usage: project-bootstrap [target-dir] [--dry-run] [--mode greenfield|in-progress|legacy] [--packs <csv>] [--task-runner just|make] [--ci-provider both|github-actions|gitlab-ci] [--force] [--yes]" >&2
       exit 2
       ;;
     *)
@@ -57,6 +99,22 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+
+case "$TASK_RUNNER" in
+  just|make) ;;
+  *)
+    echo "USAGE_ERROR: invalid --task-runner '$TASK_RUNNER' (valid: just|make)" >&2
+    exit 2
+    ;;
+esac
+
+case "$CI_PROVIDER" in
+  both|github-actions|gitlab-ci) ;;
+  *)
+    echo "USAGE_ERROR: invalid --ci-provider '$CI_PROVIDER' (valid: both|github-actions|gitlab-ci)" >&2
+    exit 2
+    ;;
+esac
 
 TARGET_DIR="${TARGET_DIR:-$PWD}"
 if [ "$TARGET_DIR" != "/" ]; then
@@ -122,9 +180,31 @@ collect_dir() {
 collect_dir "$TEMPLATE_DIR"
 collect_dir "$MODE_TEMPLATES_BASE/$MODE"
 
+# Resolve packs (auto-detected or explicit --packs)
+PACKS_CSV="core"
+if [ -f "$DETECT_PACKS_SCRIPT" ] && [ -d "$REPO_ROOT/packs" ]; then
+  if [ -n "$EXPLICIT_PACKS" ]; then
+    PACKS_CSV="$(AI_WORKFLOW_ROOT="$REPO_ROOT" python3 -B "$DETECT_PACKS_SCRIPT" "$TARGET_DIR" --packs "$EXPLICIT_PACKS")"
+  else
+    PACKS_CSV="$(AI_WORKFLOW_ROOT="$REPO_ROOT" python3 -B "$DETECT_PACKS_SCRIPT" "$TARGET_DIR")"
+  fi
+  while IFS=$'\t' read -r p_src p_rel; do
+    [ -z "$p_src" ] && continue
+    if [ -z "${SEEN_RELS[$p_rel]+x}" ]; then
+      SEEN_RELS["$p_rel"]=1
+      SRC_FILES+=("$p_src")
+      REL_PATHS+=("$p_rel")
+    fi
+  done < <(AI_WORKFLOW_ROOT="$REPO_ROOT" python3 -B "$DETECT_PACKS_SCRIPT" "$TARGET_DIR" --packs "$PACKS_CSV" --ci-provider "$CI_PROVIDER" --list-files)
+fi
+
 # Phase 1: Preflight boundary check (zero writes)
 if [ -L "$TARGET_DIR" ]; then
   echo "BOUNDARY_VIOLATION: target directory itself is a symlink: $TARGET_DIR" >&2
+  exit 6
+fi
+if [ -L "$TARGET_DIR/.ai-workflow.yml" ]; then
+  echo "BOUNDARY_VIOLATION: symlink not allowed in destination path: .ai-workflow.yml" >&2
   exit 6
 fi
 
@@ -152,6 +232,7 @@ done
 
 echo "Bootstrapping AI workflow templates in: $RESOLVED_TARGET"
 echo "Detected entry mode: $MODE ($SIGNALS)"
+echo "Selected packs: [$PACKS_CSV]"
 if [ "$DRY_RUN" = true ]; then
   echo "Mode: DRY-RUN (zero filesystem writes)"
 fi
@@ -222,9 +303,43 @@ for idx in "${!REL_PATHS[@]}"; do
 done
 
 echo "------------------------------------------------------------"
+# Write or preview .ai-workflow.yml project manifest
+MANIFEST_PATH="$TARGET_DIR/.ai-workflow.yml"
 if [ "$DRY_RUN" = true ]; then
+  if [ -e "$MANIFEST_PATH" ] && [ "$FORCE" = false ]; then
+    echo "  [SKIP]      .ai-workflow.yml (already exists)"
+  else
+    echo "  [CREATE]    .ai-workflow.yml (workflow_version=$INSTALLED_VERSION, packs=[$PACKS_CSV])"
+  fi
   echo "Dry-run summary: $created_count to create, $overwritten_count to overwrite, $skipped_count to skip (0 files written)."
 else
+  if [ ! -e "$MANIFEST_PATH" ] || [ "$FORCE" = true ]; then
+    python3 -B - "$MANIFEST_PATH" "$INSTALLED_VERSION" "$MODE" "$PACKS_CSV" "$TASK_RUNNER" "$CI_PROVIDER" << 'PYEOF'
+import os, sys, tempfile
+from pathlib import Path
+import yaml
+
+dst = Path(sys.argv[1])
+data = {
+    "workflow_version": sys.argv[2],
+    "entry_mode": sys.argv[3],
+    "packs": [p for p in sys.argv[4].split(",") if p],
+    "task_runner": sys.argv[5],
+    "ci_provider": sys.argv[6],
+}
+content = yaml.safe_dump(data, sort_keys=False)
+fd, tmp_name = tempfile.mkstemp(dir=str(dst.parent), prefix=".ai-wf-manifest-")
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(content)
+    os.replace(tmp_name, dst)
+except Exception:
+    if os.path.exists(tmp_name):
+        os.unlink(tmp_name)
+    raise
+PYEOF
+    echo "  [CREATE]    .ai-workflow.yml"
+  fi
   echo "Done: $created_count file(s) created, $overwritten_count overwritten, $skipped_count existing file(s) preserved."
   echo "Next step: Fill in stack-specific commands under '## Commands' in AGENTS.md."
 fi
