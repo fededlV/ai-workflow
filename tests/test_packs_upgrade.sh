@@ -136,5 +136,68 @@ else
     fail "S7.2(c): expected rc=3 PACK_NOT_FOUND (got rc=$bad_p_rc, out=$bad_p_out)"
 fi
 
+# S7.3(a): Legacy project lacking .ai-workflow.yml with customized AGENTS.md -> upgrade --dry-run (0 writes)
+AI_WF="$REPO_ROOT/bin/ai-workflow"
+LEG_PROJ="$TMP_BASE/legacy_v25"
+mkdir -p "$LEG_PROJ"
+printf '# MY CUSTOM AGENTS\n' > "$LEG_PROJ/AGENTS.md"
+sha_ag_orig="$(sha256sum "$LEG_PROJ/AGENTS.md" | awk '{print $1}')"
+before_up="$(cd "$LEG_PROJ" && find . -maxdepth 4 | sort)"
+
+up_dry_out="$("$AI_WF" upgrade "$LEG_PROJ" --dry-run 2>&1)"
+after_up="$(cd "$LEG_PROJ" && find . -maxdepth 4 | sort)"
+if [ "$before_up" = "$after_up" ] \
+    && printf '%s' "$up_dry_out" | grep -Fq "2.x-legacy -> 3.0.0" \
+    && printf '%s' "$up_dry_out" | grep -Fq "[CREATE]" \
+    && printf '%s' "$up_dry_out" | grep -Fq "[MANUAL-MERGE] AGENTS.md"; then
+    pass "S7.3(a): upgrade --dry-run reports 2.x-legacy -> 3.0.0, [CREATE], [MANUAL-MERGE] with 0 writes"
+else
+    fail "S7.3(a): upgrade --dry-run failed (out=$up_dry_out)"
+fi
+
+# S7.3(b): Apply upgrade creates additive files + .ai-workflow.yml and preserves customized AGENTS.md byte-identically
+"$AI_WF" upgrade "$LEG_PROJ" >/dev/null
+sha_ag_after="$(sha256sum "$LEG_PROJ/AGENTS.md" | awk '{print $1}')"
+if [ "$sha_ag_orig" = "$sha_ag_after" ] && [ -f "$LEG_PROJ/.ai-workflow.yml" ] && [ -f "$LEG_PROJ/justfile" ]; then
+    pass "S7.3(b): upgrade apply creates additive files + .ai-workflow.yml and preserves custom AGENTS.md"
+else
+    fail "S7.3(b): upgrade apply failed (sha_eq=$([ "$sha_ag_orig" = "$sha_ag_after" ] && echo yes || echo no))"
+fi
+
+# S7.4: Second upgrade run is strictly idempotent (STATUS: OK (0 changes))
+up_idem_out="$("$AI_WF" upgrade "$LEG_PROJ" 2>&1)"
+if printf '%s' "$up_idem_out" | grep -Fq "STATUS: OK (0 changes)"; then
+    pass "S7.4: second upgrade run exits 0 with STATUS: OK (0 changes)"
+else
+    fail "S7.4: expected STATUS: OK (0 changes), got: $up_idem_out"
+fi
+
+# S7.3 negative checks: malformed YAML (4), non-SemVer (4), downgrade (9), symlink escape (6)
+BAD_YAML="$TMP_BASE/bad_yaml"
+mkdir -p "$BAD_YAML"
+printf 'workflow_version: [unterminated\n' > "$BAD_YAML/.ai-workflow.yml"
+set +e; out_y="$("$AI_WF" upgrade "$BAD_YAML" --dry-run 2>&1)"; rc_y=$?; set -e
+
+NON_SEM="$TMP_BASE/non_semver"
+mkdir -p "$NON_SEM"
+printf 'workflow_version: "not-a-version"\n' > "$NON_SEM/.ai-workflow.yml"
+set +e; out_ns="$("$AI_WF" upgrade "$NON_SEM" --dry-run 2>&1)"; rc_ns=$?; set -e
+
+FUTURE_VER="$TMP_BASE/future_ver"
+mkdir -p "$FUTURE_VER"
+printf 'workflow_version: "9.9.9"\npacks: [core]\n' > "$FUTURE_VER/.ai-workflow.yml"
+set +e; out_fv="$("$AI_WF" upgrade "$FUTURE_VER" --dry-run 2>&1)"; rc_fv=$?; set -e
+
+SYM_UP="$TMP_BASE/sym_upgrade"
+mkdir -p "$SYM_UP"
+ln -s "$TMP_BASE/outside_up_target" "$SYM_UP/justfile"
+set +e; out_su="$("$AI_WF" upgrade "$SYM_UP" 2>&1)"; rc_su=$?; set -e
+
+if [ "$rc_y" -eq 4 ] && [ "$rc_ns" -eq 4 ] && [ "$rc_fv" -eq 9 ] && [ "$rc_su" -eq 6 ] && [ ! -e "$TMP_BASE/outside_up_target" ]; then
+    pass "S7.3(c): negative guards pass (malformed=4, non-SemVer=4, downgrade=9, symlink=6)"
+else
+    fail "S7.3(c): negative guards failed (yaml=$rc_y, nonsem=$rc_ns, future=$rc_fv, sym=$rc_su)"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

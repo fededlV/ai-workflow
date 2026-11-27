@@ -37,8 +37,10 @@ USAGE:
     ai-workflow <command> [arguments] [options]
 
 COMMANDS:
-    init [path] [--dry-run] [--mode greenfield|in-progress|legacy] [--force] [--yes]
+    init [path] [--dry-run] [--mode greenfield|in-progress|legacy] [--packs <csv>] [--force] [--yes]
                                           Initialize a project with entry-mode-aware Spec-Driven AI Workflow templates
+    upgrade [path] [--dry-run] [--packs <csv>]
+                                          Non-destructively upgrade a project manifest and additive templates to current VERSION
     new-spec <slug> [--type <kind>]       Create a new change specification (feature|refactor|audit|migration|incident|deprecation)
     status [path]                         Inspect workflow status, agents configuration, and active specs
     doctor (--global|--project [path]) [--json]
@@ -761,6 +763,13 @@ cmd_doctor() {
     python3 -B "$script_dir/lib/doctor.py" "$@"
 }
 
+cmd_upgrade() {
+    local script_dir
+    script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+    local root="${AI_WORKFLOW_ROOT:-$(cd "$script_dir/.." && pwd)}"
+    AI_WORKFLOW_ROOT="$root" python3 -B "$script_dir/lib/upgrade.py" "$@"
+}
+
 main() {
     local cmd="${1:-help}"
     shift || true
@@ -768,6 +777,9 @@ main() {
     case "$cmd" in
         init)
             cmd_init "$@"
+            ;;
+        upgrade)
+            cmd_upgrade "$@"
             ;;
         new-spec)
             cmd_new_spec "$@"
