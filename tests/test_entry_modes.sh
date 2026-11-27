@@ -141,5 +141,95 @@ else
     fail "S4.1 non-existent dir (expected rc=3 PATH_NOT_FOUND, got rc=$err_rc: $err_out)"
 fi
 
+BOOTSTRAP="$REPO_ROOT/bin/project-bootstrap"
+ISO_HOME="$TMP_BASE/iso_home"
+mkdir -p "$ISO_HOME"
+
+# S4.2(a): project-bootstrap --dry-run on existing legacy repo -> 0 writes
+R_DRY="$TMP_BASE/repo_dry"
+init_git_repo "$R_DRY"
+printf '# readme\n' > "$R_DRY/README.md"
+printf 'FROM alpine:3.20\n' > "$R_DRY/Dockerfile"
+before_snap="$(cd "$R_DRY" && find . -maxdepth 4 | sort)"
+set +e
+dry_out="$(HOME="$ISO_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$BOOTSTRAP" "$R_DRY" --dry-run </dev/null 2>&1)"
+dry_rc=$?
+set -e
+after_snap="$(cd "$R_DRY" && find . -maxdepth 4 | sort)"
+if [ "$dry_rc" -eq 0 ] && [ "$before_snap" = "$after_snap" ] && printf '%s' "$dry_out" | grep -qi 'legacy' && printf '%s' "$dry_out" | grep -q '\[CREATE\]'; then
+    pass "S4.2(a) project-bootstrap --dry-run on legacy repo (0 writes)"
+else
+    fail "S4.2(a) project-bootstrap --dry-run (rc=$dry_rc, snap_equal=$([ "$before_snap" = "$after_snap" ] && echo yes || echo no), out=$dry_out)"
+fi
+
+# S4.2(b): project-bootstrap --dry-run on non-existent target dir -> 0 dirs/files created
+R_NEW="$TMP_BASE/brand_new_dry"
+set +e
+new_out="$(HOME="$ISO_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$BOOTSTRAP" "$R_NEW" --dry-run </dev/null 2>&1)"
+new_rc=$?
+set -e
+if [ "$new_rc" -eq 0 ] && [ ! -e "$R_NEW" ] && printf '%s' "$new_out" | grep -qi 'greenfield'; then
+    pass "S4.2(b) project-bootstrap --dry-run on non-existent dir (0 dirs created)"
+else
+    fail "S4.2(b) project-bootstrap --dry-run non-existent (rc=$new_rc, exists=$([ -e "$R_NEW" ] && echo yes || echo no))"
+fi
+
+# S4.2(c): --force creates backup in $HOME/.ai-setup-backup/bootstrap-* before overwriting
+R_FORCE="$TMP_BASE/repo_force"
+mkdir -p "$R_FORCE"
+printf 'ORIGINAL AGENTS CONTENT\n' > "$R_FORCE/AGENTS.md"
+set +e
+force_out="$(HOME="$ISO_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$BOOTSTRAP" "$R_FORCE" --mode greenfield --force --yes </dev/null 2>&1)"
+force_rc=$?
+set -e
+backup_found="$(find "$ISO_HOME/.ai-setup-backup" -path '*/bootstrap-*/AGENTS.md' 2>/dev/null | head -n 1 || true)"
+if [ "$force_rc" -eq 0 ] && [ -n "$backup_found" ] && grep -q 'ORIGINAL AGENTS CONTENT' "$backup_found"; then
+    pass "S4.2(c) --force backs up existing AGENTS.md before overwriting"
+else
+    fail "S4.2(c) --force backup (rc=$force_rc, backup='$backup_found', out=$force_out)"
+fi
+
+# Invalid --mode -> exit 2 USAGE_ERROR
+set +e
+inv_out="$(HOME="$ISO_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$BOOTSTRAP" "$R_DRY" --mode invalid-mode --dry-run </dev/null 2>&1)"
+inv_rc=$?
+set -e
+if [ "$inv_rc" -eq 2 ] && printf '%s' "$inv_out" | grep -q 'USAGE_ERROR'; then
+    pass "S4.2 invalid --mode exits 2 (USAGE_ERROR)"
+else
+    fail "S4.2 invalid --mode (expected rc=2 USAGE_ERROR, got rc=$inv_rc: $inv_out)"
+fi
+
+# S4.5(a): Dangling symlink destination -> exit 6 BOUNDARY_VIOLATION, 0 bytes outside
+R_SYM1="$TMP_BASE/repo_sym_dangling"
+OUTSIDE_FILE="$TMP_BASE/outside_dangling_target"
+mkdir -p "$R_SYM1"
+ln -s "$OUTSIDE_FILE" "$R_SYM1/AGENTS.md"
+set +e
+sym1_out="$(HOME="$ISO_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$BOOTSTRAP" "$R_SYM1" --mode legacy --yes </dev/null 2>&1)"
+sym1_rc=$?
+set -e
+if [ "$sym1_rc" -eq 6 ] && printf '%s' "$sym1_out" | grep -q 'BOUNDARY_VIOLATION' && [ ! -e "$OUTSIDE_FILE" ]; then
+    pass "S4.5(a) dangling symlink rejected (exit 6 BOUNDARY_VIOLATION, 0 outside writes)"
+else
+    fail "S4.5(a) dangling symlink (rc=$sym1_rc, outside_exists=$([ -e "$OUTSIDE_FILE" ] && echo yes || echo no), out=$sym1_out)"
+fi
+
+# S4.5(b): Symlinked directory escaping TARGET_DIR -> exit 6 BOUNDARY_VIOLATION, 0 bytes outside
+R_SYM2="$TMP_BASE/repo_sym_dir"
+OUTSIDE_DIR="$TMP_BASE/outside_dir"
+mkdir -p "$R_SYM2" "$OUTSIDE_DIR"
+ln -s "$OUTSIDE_DIR" "$R_SYM2/docs"
+set +e
+sym2_out="$(HOME="$ISO_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$BOOTSTRAP" "$R_SYM2" --mode legacy --yes </dev/null 2>&1)"
+sym2_rc=$?
+set -e
+outside_count="$(find "$OUTSIDE_DIR" -mindepth 1 | wc -l | tr -d ' ')"
+if [ "$sym2_rc" -eq 6 ] && printf '%s' "$sym2_out" | grep -q 'BOUNDARY_VIOLATION' && [ "$outside_count" -eq 0 ]; then
+    pass "S4.5(b) symlinked dir escaping target rejected (exit 6 BOUNDARY_VIOLATION, 0 outside writes)"
+else
+    fail "S4.5(b) symlinked dir (rc=$sym2_rc, outside_count=$outside_count, out=$sym2_out)"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

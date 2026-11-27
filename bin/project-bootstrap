@@ -1,44 +1,223 @@
 #!/usr/bin/env bash
-# project-bootstrap: Non-destructive initializer for the spec-first AI workflow
-# Copies templates from ~/.config/ai-workflow/templates/ into the target directory
-# without ever overwriting existing files.
+# project-bootstrap: Non-destructive, entry-mode-aware initializer for the spec-first AI workflow.
+# Copies base templates and mode-specific optional templates without overwriting existing files
+# unless --force is passed (which creates a backup first). Rejects symlinks and path escapes.
 
 set -euo pipefail
 
-TEMPLATE_DIR="${HOME}/.config/ai-workflow/templates"
-TARGET_DIR="${1:-$PWD}"
+REPO_ROOT="${AI_WORKFLOW_ROOT:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)}"
+TEMPLATE_DIR="$REPO_ROOT/templates"
+MODE_TEMPLATES_BASE="$REPO_ROOT/templates-optional/entry-modes"
+DETECT_SCRIPT="$REPO_ROOT/bin/lib/detect_mode.py"
+
+TARGET_DIR=""
+DRY_RUN=false
+FORCE=false
+ASSUME_YES=false
+EXPLICIT_MODE=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run)
+      DRY_RUN=true
+      shift
+      ;;
+    --force|-f)
+      FORCE=true
+      shift
+      ;;
+    --yes|-y)
+      ASSUME_YES=true
+      shift
+      ;;
+    --mode)
+      if [ $# -lt 2 ]; then
+        echo "USAGE_ERROR: --mode requires a value (greenfield|in-progress|legacy)" >&2
+        exit 2
+      fi
+      EXPLICIT_MODE="$2"
+      shift 2
+      ;;
+    --mode=*)
+      EXPLICIT_MODE="${1#--mode=}"
+      shift
+      ;;
+    -*)
+      echo "USAGE_ERROR: unknown option '$1'. Usage: project-bootstrap [target-dir] [--dry-run] [--mode greenfield|in-progress|legacy] [--force] [--yes]" >&2
+      exit 2
+      ;;
+    *)
+      if [ -z "$TARGET_DIR" ]; then
+        TARGET_DIR="$1"
+      else
+        echo "USAGE_ERROR: unexpected argument '$1'" >&2
+        exit 2
+      fi
+      shift
+      ;;
+  esac
+done
+
+TARGET_DIR="${TARGET_DIR:-$PWD}"
+
+if [ -n "$EXPLICIT_MODE" ]; then
+  case "$EXPLICIT_MODE" in
+    greenfield|in-progress|legacy) ;;
+    *)
+      echo "USAGE_ERROR: invalid --mode '$EXPLICIT_MODE' (valid: greenfield|in-progress|legacy)" >&2
+      exit 2
+      ;;
+  esac
+fi
 
 if [ ! -d "$TEMPLATE_DIR" ]; then
-  echo "Error: Template directory not found at $TEMPLATE_DIR" >&2
+  echo "TEMPLATES_MISSING: Template directory not found at $TEMPLATE_DIR" >&2
   exit 1
 fi
 
-mkdir -p "$TARGET_DIR"
-TARGET_DIR="$(cd "$TARGET_DIR" && pwd)"
+# Determine entry mode (read-only)
+MODE="$EXPLICIT_MODE"
+SIGNALS=""
+if [ -z "$MODE" ]; then
+  if [ -d "$TARGET_DIR" ] && [ -f "$DETECT_SCRIPT" ]; then
+    detect_json="$(python3 -B "$DETECT_SCRIPT" "$TARGET_DIR" --json)"
+    MODE="$(printf '%s' "$detect_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["mode"])')"
+    SIGNALS="$(printf '%s' "$detect_json" | python3 -c 'import json,sys; print(", ".join(json.load(sys.stdin)["signals"]))')"
+  else
+    MODE="greenfield"
+    SIGNALS="target_dir_missing"
+  fi
+else
+  SIGNALS="explicit:--mode"
+fi
 
-echo "Bootstrapping AI workflow templates in: $TARGET_DIR"
+# Resolve target path without creating directories
+if [ -d "$TARGET_DIR" ]; then
+  RESOLVED_TARGET="$(readlink -f "$TARGET_DIR")"
+else
+  RESOLVED_TARGET="$(readlink -m "$TARGET_DIR")"
+fi
+
+# Collect planned template files (base + optional mode-specific)
+declare -a SRC_FILES=()
+declare -a REL_PATHS=()
+declare -A SEEN_RELS=()
+
+collect_dir() {
+  local base_dir="$1"
+  [ -d "$base_dir" ] || return 0
+  while IFS= read -r -d '' src_file; do
+    local rel_path="${src_file#"$base_dir"/}"
+    if [ -z "${SEEN_RELS[$rel_path]+x}" ]; then
+      SEEN_RELS["$rel_path"]=1
+      SRC_FILES+=("$src_file")
+      REL_PATHS+=("$rel_path")
+    fi
+  done < <(find "$base_dir" -type f -print0 | sort -z)
+}
+
+collect_dir "$TEMPLATE_DIR"
+collect_dir "$MODE_TEMPLATES_BASE/$MODE"
+
+# Phase 1: Preflight boundary check (zero writes)
+if [ -L "$TARGET_DIR" ]; then
+  echo "BOUNDARY_VIOLATION: target directory itself is a symlink: $TARGET_DIR" >&2
+  exit 6
+fi
+
+for rel_path in "${REL_PATHS[@]}"; do
+  dest_file="$TARGET_DIR/$rel_path"
+
+  # Check every path prefix inside TARGET_DIR (including dest_file itself) for symlinks
+  cur_path="$TARGET_DIR"
+  IFS='/' read -r -a parts <<< "$rel_path"
+  for part in "${parts[@]}"; do
+    cur_path="$cur_path/$part"
+    if [ -L "$cur_path" ]; then
+      echo "BOUNDARY_VIOLATION: symlink not allowed in destination path: $rel_path" >&2
+      exit 6
+    fi
+  done
+
+  # Verify resolved parent stays inside RESOLVED_TARGET
+  resolved_parent="$(readlink -m "$(dirname "$dest_file")")"
+  if [ "$resolved_parent" != "$RESOLVED_TARGET" ] && [[ "$resolved_parent" != "$RESOLVED_TARGET/"* ]]; then
+    echo "BOUNDARY_VIOLATION: resolved destination escapes target directory: $rel_path" >&2
+    exit 6
+  fi
+done
+
+echo "Bootstrapping AI workflow templates in: $RESOLVED_TARGET"
+echo "Detected entry mode: $MODE ($SIGNALS)"
+if [ "$DRY_RUN" = true ]; then
+  echo "Mode: DRY-RUN (zero filesystem writes)"
+fi
 echo "------------------------------------------------------------"
+
+# Interactive confirmation only on TTY when neither --mode, --yes, nor --dry-run
+if [ "$DRY_RUN" = false ] && [ "$ASSUME_YES" = false ] && [ -z "$EXPLICIT_MODE" ]; then
+  if [ -t 0 ]; then
+    printf "Proceed with '%s' mode? [Y/n] " "$MODE"
+    read -r reply
+    case "$reply" in
+      ""|y|Y|yes|YES) ;;
+      *)
+        echo "ABORTED: bootstrap cancelled by user."
+        exit 0
+        ;;
+    esac
+  else
+    echo "INFO: non-interactive stdin, using detected mode '$MODE'."
+  fi
+fi
 
 created_count=0
 skipped_count=0
+overwritten_count=0
+backup_dir="$HOME/.ai-setup-backup/bootstrap-$(date +%Y%m%d-%H%M%S)"
 
-while IFS= read -r -d '' src_file; do
-  rel_path="${src_file#"$TEMPLATE_DIR"/}"
+if [ "$DRY_RUN" = false ]; then
+  mkdir -p "$TARGET_DIR"
+fi
+
+for idx in "${!REL_PATHS[@]}"; do
+  src_file="${SRC_FILES[$idx]}"
+  rel_path="${REL_PATHS[$idx]}"
   dest_file="$TARGET_DIR/$rel_path"
   dest_dir="$(dirname "$dest_file")"
 
-  mkdir -p "$dest_dir"
-
   if [ -e "$dest_file" ]; then
-    echo "  [SKIP]   $rel_path (already exists)"
-    skipped_count=$((skipped_count + 1))
+    if [ "$FORCE" = true ]; then
+      if [ "$DRY_RUN" = true ]; then
+        echo "  [OVERWRITE] $rel_path (would backup first)"
+      else
+        mkdir -p "$backup_dir/$(dirname "$rel_path")"
+        cp -p "$dest_file" "$backup_dir/$rel_path"
+        mkdir -p "$dest_dir"
+        cp -p "$src_file" "$dest_file"
+        echo "  [OVERWRITE] $rel_path (backup: $backup_dir/$rel_path)"
+      fi
+      overwritten_count=$((overwritten_count + 1))
+    else
+      echo "  [SKIP]      $rel_path (already exists)"
+      skipped_count=$((skipped_count + 1))
+    fi
   else
-    cp -p "$src_file" "$dest_file"
-    echo "  [CREATE] $rel_path"
+    if [ "$DRY_RUN" = true ]; then
+      echo "  [CREATE]    $rel_path"
+    else
+      mkdir -p "$dest_dir"
+      cp -p "$src_file" "$dest_file"
+      echo "  [CREATE]    $rel_path"
+    fi
     created_count=$((created_count + 1))
   fi
-done < <(find "$TEMPLATE_DIR" -type f -print0 | sort -z)
+done
 
 echo "------------------------------------------------------------"
-echo "Done: $created_count file(s) created, $skipped_count existing file(s) preserved."
-echo "Next step: Fill in stack-specific commands under '## Commands' in AGENTS.md."
+if [ "$DRY_RUN" = true ]; then
+  echo "Dry-run summary: $created_count to create, $overwritten_count to overwrite, $skipped_count to skip (0 files written)."
+else
+  echo "Done: $created_count file(s) created, $overwritten_count overwritten, $skipped_count existing file(s) preserved."
+  echo "Next step: Fill in stack-specific commands under '## Commands' in AGENTS.md."
+fi
