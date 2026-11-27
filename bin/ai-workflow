@@ -38,7 +38,7 @@ USAGE:
 
 COMMANDS:
     init [path] [--force]                 Initialize a project with the Spec-Driven AI Workflow
-    new-spec <change-slug>                Create a new change specification from template
+    new-spec <slug> [--type <kind>]       Create a new change specification (feature|refactor|audit|migration|incident|deprecation)
     status [path]                         Inspect workflow status, agents configuration, and active specs
     prompts resolve <role/task> [--meta]  Resolve active prompt body or <id>@<version>
     prompts review [<id> --approve|--reject <vN>]
@@ -87,7 +87,7 @@ cmd_init() {
     printf "\n${color_bold}🚀 Initializing Spec-Driven AI Workflow in:${color_reset} %s\n\n" "$target_dir"
 
     # List of files to copy
-    local files=("AGENTS.md" "CLAUDE.md" "GEMINI.md" "GLOSSARY.md")
+    local files=("AGENTS.md" "CLAUDE.md" "GEMINI.md" "GLOSSARY.md" "justfile" "Makefile")
     for f in "${files[@]}"; do
         local src="$TEMPLATES_DIR/$f"
         local dst="$target_dir/$f"
@@ -122,48 +122,122 @@ cmd_init() {
 }
 
 cmd_new_spec() {
-    if [ $# -lt 1 ]; then
-        log_error "Missing change slug. Usage: ai-workflow new-spec <change-slug>"
-        exit 1
+    local slug=""
+    local spec_type="feature"
+
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --type)
+                if [ $# -lt 2 ]; then
+                    log_error "Missing value for --type. Valid: feature|refactor|audit|migration|incident|deprecation"
+                    exit 2
+                fi
+                spec_type="$2"
+                shift 2
+                ;;
+            --type=*)
+                spec_type="${1#--type=}"
+                shift
+                ;;
+            -*)
+                log_error "Unknown option '$1'. Usage: ai-workflow new-spec <change-slug> [--type feature|refactor|audit|migration|incident|deprecation]"
+                exit 2
+                ;;
+            *)
+                if [ -z "$slug" ]; then
+                    slug="$1"
+                else
+                    log_error "Unexpected argument '$1'. Usage: ai-workflow new-spec <change-slug> [--type <kind>]"
+                    exit 2
+                fi
+                shift
+                ;;
+        esac
+    done
+
+    if [ -z "$slug" ]; then
+        log_error "Missing change slug. Usage: ai-workflow new-spec <change-slug> [--type feature|refactor|audit|migration|incident|deprecation]"
+        exit 2
     fi
 
-    local slug="$1"
-    local spec_dir="specs/$slug"
+    local variant_file=""
+    case "$spec_type" in
+        feature)     variant_file="" ;;
+        refactor)    variant_file="refactor.md" ;;
+        audit)       variant_file="audit.md" ;;
+        migration)   variant_file="migration.md" ;;
+        incident)    variant_file="incident-hotfix.md" ;;
+        deprecation) variant_file="deprecation.md" ;;
+        *)
+            log_error "Invalid --type '$spec_type'. Valid: feature|refactor|audit|migration|incident|deprecation"
+            exit 2
+            ;;
+    esac
 
+    local spec_dir="specs/$slug"
     if [ -d "$spec_dir" ]; then
         log_error "Specification directory '$spec_dir' already exists."
         exit 1
     fi
 
+    local repo_root
+    repo_root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+    local global_templates="${AI_WORKFLOW_ROOT:-$repo_root}/templates"
+    local global_variants="${AI_WORKFLOW_ROOT:-$repo_root}/templates-optional/spec-variants"
+
     local template_source=""
     if [ -d "specs/_template" ]; then
         template_source="specs/_template"
-    elif [ -d "$TEMPLATES_DIR/specs/_template" ]; then
-        template_source="$TEMPLATES_DIR/specs/_template"
+    elif [ -d "$global_templates/specs/_template" ]; then
+        template_source="$global_templates/specs/_template"
     else
-        log_error "No template directory found in specs/_template or $TEMPLATES_DIR/specs/_template"
+        log_error "No template directory found in specs/_template or $global_templates/specs/_template"
         exit 1
+    fi
+
+    local spec_src="$template_source/spec.md"
+    if [ -n "$variant_file" ]; then
+        if [ -f "specs/_variants/$variant_file" ]; then
+            spec_src="specs/_variants/$variant_file"
+        elif [ -f "$global_variants/$variant_file" ]; then
+            spec_src="$global_variants/$variant_file"
+        else
+            log_error "Variant template '$variant_file' not found in specs/_variants or $global_variants"
+            exit 1
+        fi
     fi
 
     mkdir -p "$spec_dir"
     local today
     today="$(date +%Y-%m-%d)"
 
-    for file in spec.md tasks.md handoff.md; do
+    sed -e "s/<change-slug>/$slug/g" \
+        -e "s/<change>/$slug/g" \
+        -e "s/<date>/$today/g" \
+        "$spec_src" > "$spec_dir/spec.md"
+    log_success "Created: $spec_dir/spec.md"
+
+    for file in tasks.md handoff.md; do
+        local src_file=""
         if [ -f "$template_source/$file" ]; then
+            src_file="$template_source/$file"
+        elif [ -f "$global_templates/specs/_template/$file" ]; then
+            src_file="$global_templates/specs/_template/$file"
+        fi
+        if [ -n "$src_file" ]; then
             sed -e "s/<change-slug>/$slug/g" \
                 -e "s/<change>/$slug/g" \
                 -e "s/<date>/$today/g" \
-                "$template_source/$file" > "$spec_dir/$file"
+                "$src_file" > "$spec_dir/$file"
             log_success "Created: $spec_dir/$file"
         fi
     done
 
-    printf "\n${color_green}${color_bold}Feature spec scaffolded at:${color_reset} %s/\n" "$spec_dir"
+    printf "\n${color_green}${color_bold}Spec (%s) scaffolded at:${color_reset} %s/\n" "$spec_type" "$spec_dir"
     printf "Next steps:\n"
-    printf "  1. Launch ${color_bold}Antigravity${color_reset} to interview and detail the behavioral spec.\n"
+    printf "  1. Detail behavioral criteria (S#) and NFRs in $spec_dir/spec.md.\n"
     printf "  2. Review and give sign-off by setting ${color_bold}Status: Approved${color_reset} in $spec_dir/spec.md.\n"
-    printf "  3. Launch ${color_bold}Claude Code${color_reset} to ground, challenge, and build the feature via TDD.\n\n"
+    printf "  3. Execute approved slices via TDD and verify with adversarial-verifier.\n\n"
 }
 
 cmd_status() {
