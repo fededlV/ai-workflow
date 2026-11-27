@@ -344,9 +344,20 @@ PYEOF
         review)
             if [ $# -eq 0 ]; then
                 python3 - "$prompts_dir" << 'PYEOF'
-import sys
+import re, sys
 from pathlib import Path
 import yaml
+
+EVAL_RE = re.compile(r"\beval=(\d+)/(\d+)\b")
+
+def eval_ratio(delta):
+    if not isinstance(delta, str):
+        return None
+    m = EVAL_RE.search(delta)
+    if not m:
+        return None
+    p, t = int(m.group(1)), int(m.group(2))
+    return (p / t) if t > 0 else None
 
 prompts_dir = Path(sys.argv[1])
 if not prompts_dir.is_dir():
@@ -361,10 +372,23 @@ for pfile in sorted(prompts_dir.rglob("*.md")):
     if not lines or lines[0].strip() != "---" or end_idx is None:
         continue
     meta = yaml.safe_load("\n".join(lines[1:end_idx])) or {}
-    for entry in meta.get("versions") or []:
+    versions = meta.get("versions") or []
+    accepted_ratio = None
+    for v in reversed(versions):
+        if isinstance(v, dict) and v.get("status") == "accepted":
+            r = eval_ratio(v.get("metric_delta"))
+            if r is not None:
+                accepted_ratio = r
+                break
+    for entry in versions:
         status = entry.get("status")
         if status in ("pending_review", "reverted"):
-            print(f"{rel_id}@{entry.get('version')} [{status}]")
+            suffix = ""
+            if status == "pending_review" and accepted_ratio is not None:
+                cur_r = eval_ratio(entry.get("metric_delta"))
+                if cur_r is not None and cur_r < accepted_ratio:
+                    suffix = " [REGRESSION_DETECTED — recommend --reject (2-strike)]"
+            print(f"{rel_id}@{entry.get('version')} [{status}]{suffix}")
 PYEOF
             else
                 local prompt_id="${1:-}"
