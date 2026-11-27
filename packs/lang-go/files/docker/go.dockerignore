@@ -1,0 +1,9 @@
+.git
+.env
+.env.*
+*.pem
+*.key
+bin
+tmp
+docs
+specs

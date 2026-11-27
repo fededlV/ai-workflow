@@ -6,7 +6,9 @@
   "requires": ["core"],
   "exports": [
     ".devcontainer/python/devcontainer.json",
-    "ruff.toml"
+    "ruff.toml",
+    "docker/python.Dockerfile",
+    "docker/python.dockerignore"
   ],
   "skills": [],
   "commands": {

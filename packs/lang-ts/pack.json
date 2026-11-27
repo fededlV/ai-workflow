@@ -6,7 +6,9 @@
   "requires": ["core"],
   "exports": [
     ".devcontainer/ts/devcontainer.json",
-    "biome.json"
+    "biome.json",
+    "docker/ts.Dockerfile",
+    "docker/ts.dockerignore"
   ],
   "skills": [],
   "commands": {

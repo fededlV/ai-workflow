@@ -77,5 +77,75 @@ else
     fail "S8.2(b): negative devcontainer fixtures should all fail"
 fi
 
+validate_dockerfile() {
+    local df="$1"
+    local di="$2"
+    python3 -B - "$df" "$di" << 'PYEOF'
+import re, sys
+from pathlib import Path
+
+text = Path(sys.argv[1]).read_text(encoding="utf-8")
+lines = text.splitlines()
+froms = [ln.strip() for ln in lines if re.match(r"^\s*FROM\s+", ln, re.I)]
+assert len(froms) >= 2, f"must be multi-stage (>=2 FROM), got {len(froms)}"
+assert any(re.search(r"\bAS\s+\S+", f, re.I) for f in froms), "missing multi-stage AS"
+for f in froms:
+    assert re.search(r"@sha256:[0-9a-f]{64}\b", f), f"unpinned FROM: {f}"
+
+users = [ln.strip() for ln in lines if re.match(r"^\s*USER\s+", ln, re.I)]
+assert users, "missing USER"
+last_user = users[-1].split(None, 1)[1].strip()
+assert last_user not in ("root", "0", "0:0"), f"final USER must be non-root: {last_user}"
+
+assert re.search(r'HEALTHCHECK\b.*CMD\s+\[', text, re.S), "HEALTHCHECK must use exec-form CMD [...]"
+hc_block = text[text.find("HEALTHCHECK"):]
+assert not re.search(r'\b(curl|wget)\b', hc_block, re.I), "HEALTHCHECK must not rely on curl/wget"
+assert "org.opencontainers.image." in text, "missing OCI labels"
+
+for ln in lines:
+    if re.match(r"^\s*(ENV|ARG)\s+", ln, re.I):
+        assert not re.search(r"\b(PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY)\b", ln, re.I), f"secret in ENV/ARG: {ln}"
+
+di_path = Path(sys.argv[2])
+assert di_path.is_file(), f"missing matching dockerignore: {di_path}"
+di_text = di_path.read_text(encoding="utf-8")
+for req in (".git", ".env", "*.pem", "*.key"):
+    assert req in di_text, f"dockerignore missing {req}"
+PYEOF
+}
+
+# S8.1(a): Positive Dockerfile + .dockerignore checks (>= 4 Dockerfiles)
+df_count=0
+df_ok=1
+while IFS= read -r -d '' df; do
+    df_count=$((df_count + 1))
+    di="${df%.Dockerfile}.dockerignore"
+    if ! validate_dockerfile "$df" "$di"; then
+        fail "S8.1(a): Dockerfile failed hardening checks: $df"
+        df_ok=0
+    fi
+done < <(find "$REPO_ROOT/packs" -name "*.Dockerfile" -type f -print0 | sort -z)
+
+if [ "$df_count" -ge 4 ] && [ "$df_ok" -eq 1 ]; then
+    pass "S8.1(a): all $df_count multi-stage Dockerfiles + .dockerignore pass hardening invariants"
+else
+    fail "S8.1(a): expected >= 4 hardened Dockerfiles (found $df_count)"
+fi
+
+# S8.1(b): Negative Dockerfile fixtures (unpinned :latest, missing USER) must fail
+BAD_DF1="$TMP_BASE/bad_latest.Dockerfile"
+printf 'FROM python:latest AS builder\nFROM python:latest AS runtime\nUSER 10001\nLABEL org.opencontainers.image.title="x"\nHEALTHCHECK CMD ["true"]\n' > "$BAD_DF1"
+BAD_DF2="$TMP_BASE/bad_root.Dockerfile"
+printf 'FROM python:3.12@sha256:%064d AS builder\nFROM python:3.12@sha256:%064d AS runtime\nLABEL org.opencontainers.image.title="x"\nHEALTHCHECK CMD ["true"]\n' 0 0 > "$BAD_DF2"
+BAD_DI="$TMP_BASE/good.dockerignore"
+printf '.git\n.env\n*.pem\n*.key\n' > "$BAD_DI"
+
+if ! validate_dockerfile "$BAD_DF1" "$BAD_DI" 2>/dev/null \
+    && ! validate_dockerfile "$BAD_DF2" "$BAD_DI" 2>/dev/null; then
+    pass "S8.1(b): negative Dockerfile fixtures (unpinned :latest, missing non-root USER) rejected"
+else
+    fail "S8.1(b): negative Dockerfile fixtures should all fail"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

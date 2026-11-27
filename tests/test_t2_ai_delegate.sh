@@ -244,14 +244,16 @@ else
     fail "S2.4d: expected rc=5 HANDOFF_INVALID, got rc=$rc err='$err'"
 fi
 
-# --- S4.3: Brownfield prompts (architect/reverse-spec, reviewer/health-audit) enforce read-only plan mode ---
+# --- S4.3 & S8.4: Brownfield & DevOps review prompts enforce read-only plan mode ---
 rev_out="$("$DELEGATE" claude --prompt-id architect/reverse-spec --dry-run "Analyze repo" 2>&1 || true)"
 aud_out="$("$DELEGATE" claude --prompt-id reviewer/health-audit --dry-run "Audit legacy repo" 2>&1 || true)"
+dev_out="$("$DELEGATE" claude --prompt-id reviewer/devops-container-review --dry-run "Audit containers" 2>&1 || true)"
 if printf '%s' "$rev_out" | grep -Fq -- "--permission-mode plan" \
-    && printf '%s' "$aud_out" | grep -Fq -- "--permission-mode plan"; then
-    pass "S4.3: architect/reverse-spec and reviewer/health-audit enforce --permission-mode plan"
+    && printf '%s' "$aud_out" | grep -Fq -- "--permission-mode plan" \
+    && printf '%s' "$dev_out" | grep -Fq -- "--permission-mode plan"; then
+    pass "S4.3/S8.4: architect/reverse-spec, reviewer/health-audit, and reviewer/devops-container-review enforce --permission-mode plan"
 else
-    fail "S4.3: expected --permission-mode plan for brownfield prompts (rev='$rev_out', aud='$aud_out')"
+    fail "S4.3/S8.4: expected --permission-mode plan (rev='$rev_out', aud='$aud_out', dev='$dev_out')"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

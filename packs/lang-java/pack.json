@@ -4,7 +4,10 @@
   "kind": "lang",
   "description": "Java/JVM stack pack (Maven/Gradle, Spotless, ArchUnit, PIT mutation testing, and hardened JVM container templates).",
   "requires": ["core"],
-  "exports": [],
+  "exports": [
+    "docker/java.Dockerfile",
+    "docker/java.dockerignore"
+  ],
   "skills": [],
   "commands": {
     "setup": "./gradlew dependencies",

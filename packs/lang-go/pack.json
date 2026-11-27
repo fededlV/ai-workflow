@@ -4,7 +4,10 @@
   "kind": "lang",
   "description": "Go stack pack (golangci-lint, go test -race, gremlins diff-mutation, and hardened static Go container templates).",
   "requires": ["core"],
-  "exports": [],
+  "exports": [
+    "docker/go.Dockerfile",
+    "docker/go.dockerignore"
+  ],
   "skills": [],
   "commands": {
     "setup": "go mod download",
