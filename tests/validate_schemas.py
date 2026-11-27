@@ -265,6 +265,7 @@ def extract_prose_lines(text: str) -> set[str]:
 def validate_skills(plugin_dir: Path) -> int:
     errors: list[str] = []
     pjson = plugin_dir / "plugin.json"
+    manifest: dict[str, Any] = {}
     if not pjson.is_file():
         errors.append(f"Missing plugin manifest: {pjson}")
     else:
@@ -312,6 +313,8 @@ def validate_skills(plugin_dir: Path) -> int:
 
     skills_dir = plugin_dir / "skills"
     manifest_skills = manifest.get("skills") if isinstance(manifest, dict) else None
+    if not isinstance(manifest_skills, list):
+        errors.append("plugin.json must declare a 'skills' list")
     for skill in REQUIRED_SKILLS:
         if isinstance(manifest_skills, list) and f"skills/{skill}" not in manifest_skills:
             errors.append(f"plugin.json missing required skill entry: 'skills/{skill}'")

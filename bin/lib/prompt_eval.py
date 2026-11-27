@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -93,9 +94,12 @@ def run_case(cmd_parts: list[str], case_input: str) -> str:
         input=case_input,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=120,
         check=False,
     )
+    if res.returncode != 0:
+        err_msg = (res.stderr or "").strip()[:200]
+        raise RuntimeError(f"runner exited {res.returncode}: {err_msg}")
     return res.stdout or ""
 
 
@@ -139,7 +143,7 @@ def main(argv: list[str] | None = None) -> int:
         print("USAGE_ERROR: prompts eval requires <role/task>", file=sys.stderr)
         return 2
 
-    if not PROMPT_ID_RE.match(prompt_id):
+    if not PROMPT_ID_RE.fullmatch(prompt_id):
         print(f"PROMPT_NOT_FOUND: invalid prompt id '{prompt_id}'", file=sys.stderr)
         return 3
 
@@ -177,9 +181,16 @@ def main(argv: list[str] | None = None) -> int:
 
     # Validate --record preconditions before invoking runner
     current_ver = meta.get("current")
+    pinned_ver = meta.get("pinned")
     versions = meta.get("versions") or []
     current_entry = next((v for v in versions if isinstance(v, dict) and v.get("version") == current_ver), None)
     if record:
+        if pinned_ver is not None and pinned_ver != current_ver:
+            print(
+                f"VERSION_STATE_INVALID: --record refused while pinned='{pinned_ver}' differs from current='{current_ver}'",
+                file=sys.stderr,
+            )
+            return 9
         if current_entry is None or current_entry.get("status") != "pending_review":
             cur_status = current_entry.get("status") if isinstance(current_entry, dict) else "missing"
             print(
@@ -209,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     for case in cases:
         try:
             stdout = run_case(cmd_parts, case["input"])
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, subprocess.TimeoutExpired, RuntimeError) as exc:
             print(f"RUNNER_UNAVAILABLE: runner failed on case '{case['id']}': {exc}", file=sys.stderr)
             return 5
         lower_out = stdout.lower()
@@ -221,13 +232,22 @@ def main(argv: list[str] | None = None) -> int:
             passed_count += 1
 
     total = len(cases)
-    score_token = f"eval={passed_count}/{total}"
+    score_token = f"eval={passed_count}/{total}" + (";mnm_fail" if must_not_miss_failed else "")
     ratio = passed_count / total
 
     if record and current_entry is not None:
         current_entry["metric_delta"] = score_token
-        dumped = yaml.safe_dump(meta, sort_keys=False).rstrip("\n")
-        pfile.write_text(f"---\n{dumped}\n---\n{body}\n", encoding="utf-8")
+        dumped = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).rstrip("\n")
+        content = f"---\n{dumped}\n---\n{body}\n"
+        fd, tmp_name = tempfile.mkstemp(dir=str(pfile.parent), prefix=".prompt-eval-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            os.replace(tmp_name, pfile)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
 
     baseline_ver, baseline_ratio = latest_accepted_ratio(meta)
     regressed = must_not_miss_failed or (baseline_ratio is not None and ratio < baseline_ratio)

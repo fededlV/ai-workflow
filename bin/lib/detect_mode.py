@@ -8,12 +8,13 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
 
 RELEASE_TAG_RE = re.compile(r"^v?[0-9]+\.[0-9]+")
-CI_DEPLOY_RE = re.compile(r"(?im)^\s*(deploy\s*:|stage\s*:\s*deploy\b|environment\s*:|deployment\b)")
+CI_DEPLOY_RE = re.compile(r"(?im)^\s*(deploy\s*:|stage\s*:\s*deploy\b|deployment\b)")
 
 DEPLOY_FILES = (
     "Dockerfile",
@@ -31,12 +32,18 @@ SOURCE_EXTS = {".py", ".ts", ".tsx", ".js", ".jsx", ".go", ".rs", ".java"}
 
 
 def _run_git(target: Path, args: list[str]) -> tuple[int, str]:
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR")
+    }
     try:
         res = subprocess.run(
             ["git", "-C", str(target), *args],
             capture_output=True,
             text=True,
             timeout=2,
+            env=clean_env,
             check=False,
         )
         return res.returncode, res.stdout.strip()
@@ -104,7 +111,13 @@ def _detect_deploy_manifests(target: Path) -> list[str]:
 
     for ci_file in ci_candidates:
         try:
-            text = ci_file.read_text(encoding="utf-8", errors="ignore")[:65536]
+            if ci_file.is_symlink():
+                continue
+            st = os.lstat(ci_file)
+            if not stat.S_ISREG(st.st_mode):
+                continue
+            with open(ci_file, "rb") as fh:
+                text = fh.read(65536).decode("utf-8", errors="ignore")
         except OSError:
             continue
         if CI_DEPLOY_RE.search(text):

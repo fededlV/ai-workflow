@@ -84,11 +84,13 @@ else
     fail "S4.3: prose duplication check failed"
 fi
 
-# S5.4 negative test: 41-line sdlc-testing-strategy/SKILL.md must fail validate_schemas.py --skills
+# S5.4 negative test: exact 41-line sdlc-testing-strategy/SKILL.md must fail validate_schemas.py --skills
 TMP_PLUGIN="$(mktemp -d)"
 trap 'rm -rf "$TMP_PLUGIN"' EXIT
 cp -a "$PLUGIN_SRC/." "$TMP_PLUGIN/"
-for _ in $(seq 1 25); do
+cur_lines="$(wc -l < "$TMP_PLUGIN/skills/sdlc-testing-strategy/SKILL.md" | tr -d ' ')"
+pad_needed=$(( 41 - cur_lines ))
+for _ in $(seq 1 "$pad_needed"); do
     printf '# extra line\n' >> "$TMP_PLUGIN/skills/sdlc-testing-strategy/SKILL.md"
 done
 set +e

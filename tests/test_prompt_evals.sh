@@ -5,6 +5,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AI_WF="$REPO_ROOT/bin/ai-workflow"
+export AI_WORKFLOW_ROOT="$REPO_ROOT"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -157,17 +158,50 @@ else
     fail "S5.3(b): 5/5 mock eval failed (rc=$pass_rc, out='$pass_out')"
 fi
 
-# S5.3(c): --record when current version is accepted exits 9 (VERSION_STATE_INVALID) with 0 writes
-sha_before="$(sha256sum "$REPO_ROOT/prompts/reviewer/adversarial-diff-review.md" | awk '{print $1}')"
+# S5.3(c): --record when current version is accepted exits 9 (VERSION_STATE_INVALID) with 0 writes (isolated temp copy)
+TMP_ACC="$TMP_BASE/prompts_accepted"
+mkdir -p "$TMP_ACC/reviewer"
+cp "$REPO_ROOT/prompts/reviewer/adversarial-diff-review.md" "$TMP_ACC/reviewer/adversarial-diff-review.md"
+sha_before="$(sha256sum "$TMP_ACC/reviewer/adversarial-diff-review.md" | awk '{print $1}')"
 set +e
-st_out="$("$AI_WF" prompts eval reviewer/adversarial-diff-review --runner-cmd "python3 $MOCK_5_OF_5" --record 2>&1)"
+st_out="$(AI_WORKFLOW_PROMPTS_DIR="$TMP_ACC" "$AI_WF" prompts eval reviewer/adversarial-diff-review --runner-cmd "python3 $MOCK_5_OF_5" --record 2>&1)"
 st_rc=$?
 set -e
-sha_after="$(sha256sum "$REPO_ROOT/prompts/reviewer/adversarial-diff-review.md" | awk '{print $1}')"
+sha_after="$(sha256sum "$TMP_ACC/reviewer/adversarial-diff-review.md" | awk '{print $1}')"
 if [ "$st_rc" -eq 9 ] && printf '%s' "$st_out" | grep -Fq "VERSION_STATE_INVALID" && [ "$sha_before" = "$sha_after" ]; then
     pass "S5.3(c): --record on accepted current version exits 9 (VERSION_STATE_INVALID) with 0 writes"
 else
     fail "S5.3(c): expected rc=9 VERSION_STATE_INVALID (got rc=$st_rc, out='$st_out')"
+fi
+
+# I1 regression: non-zero runner exit returns 5 (RUNNER_UNAVAILABLE) and writes nothing
+sha_reg_before="$(sha256sum "$TMP_PROMPTS/reviewer/adversarial-diff-review.md" | awk '{print $1}')"
+set +e
+fail_run_out="$(AI_WORKFLOW_PROMPTS_DIR="$TMP_PROMPTS" "$AI_WF" prompts eval reviewer/adversarial-diff-review --runner-cmd "false" --record 2>&1)"
+fail_run_rc=$?
+set -e
+sha_reg_after="$(sha256sum "$TMP_PROMPTS/reviewer/adversarial-diff-review.md" | awk '{print $1}')"
+if [ "$fail_run_rc" -eq 5 ] && printf '%s' "$fail_run_out" | grep -Fq "RUNNER_UNAVAILABLE" && [ "$sha_reg_before" = "$sha_reg_after" ]; then
+    pass "I1: failing runner exits 5 (RUNNER_UNAVAILABLE) with 0 writes"
+else
+    fail "I1: expected rc=5 RUNNER_UNAVAILABLE (got rc=$fail_run_rc, out='$fail_run_out')"
+fi
+
+# I3 regression: equal ratio (3/5 vs 3/5) with mnm_fail is still flagged by prompts review
+TMP_MNM="$TMP_BASE/prompts_mnm"
+mkdir -p "$TMP_MNM/reviewer"
+sed 's/eval=5\/5/eval=3\/5/' "$TMP_PROMPTS/reviewer/adversarial-diff-review.md" > "$TMP_MNM/reviewer/adversarial-diff-review.md"
+set +e
+mnm_eval_out="$(AI_WORKFLOW_PROMPTS_DIR="$TMP_MNM" "$AI_WF" prompts eval reviewer/adversarial-diff-review --runner-cmd "python3 $MOCK_3_OF_5" --record 2>&1)"
+mnm_eval_rc=$?
+set -e
+mnm_rev_out="$(AI_WORKFLOW_PROMPTS_DIR="$TMP_MNM" "$AI_WF" prompts review 2>&1)"
+if [ "$mnm_eval_rc" -eq 8 ] \
+    && grep -Fq "eval=3/5;mnm_fail" "$TMP_MNM/reviewer/adversarial-diff-review.md" \
+    && printf '%s' "$mnm_rev_out" | grep -Fq "[REGRESSION_DETECTED — recommend --reject (2-strike)]"; then
+    pass "I3: mnm_fail recorded and flagged in prompts review even when ratio ties baseline"
+else
+    fail "I3: mnm_fail review flag failed (rc=$mnm_eval_rc, rev='$mnm_rev_out')"
 fi
 
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"

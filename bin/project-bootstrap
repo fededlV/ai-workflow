@@ -59,6 +59,9 @@ while [ $# -gt 0 ]; do
 done
 
 TARGET_DIR="${TARGET_DIR:-$PWD}"
+if [ "$TARGET_DIR" != "/" ]; then
+  TARGET_DIR="${TARGET_DIR%/}"
+fi
 
 if [ -n "$EXPLICIT_MODE" ]; then
   case "$EXPLICIT_MODE" in
@@ -174,7 +177,7 @@ fi
 created_count=0
 skipped_count=0
 overwritten_count=0
-backup_dir="$HOME/.ai-setup-backup/bootstrap-$(date +%Y%m%d-%H%M%S)"
+backup_dir=""
 
 if [ "$DRY_RUN" = false ]; then
   mkdir -p "$TARGET_DIR"
@@ -191,6 +194,10 @@ for idx in "${!REL_PATHS[@]}"; do
       if [ "$DRY_RUN" = true ]; then
         echo "  [OVERWRITE] $rel_path (would backup first)"
       else
+        if [ -z "$backup_dir" ]; then
+          mkdir -p "${HOME}/.ai-setup-backup"
+          backup_dir="$(mktemp -d "${HOME}/.ai-setup-backup/bootstrap-$(date +%Y%m%d-%H%M%S)-XXXXXX")"
+        fi
         mkdir -p "$backup_dir/$(dirname "$rel_path")"
         cp -p "$dest_file" "$backup_dir/$rel_path"
         mkdir -p "$dest_dir"

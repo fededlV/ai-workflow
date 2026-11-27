@@ -1,6 +1,6 @@
 # Estado de Progreso — Planificación Integral `ai-workflow` v2.5 → v3.x
 
-> **Estado actual:** **RELEASE `v2.6` AUDITADA CROSS-VENDOR, CORREGIDA (80/80 tests PASS, `+0` B en reglas globales), HOOKS ACTIVADOS EN VIVO (`sync-links --with-hooks` con backup, Orca preservado byte-idénticamente) Y DOCS DE PLANIFICACIÓN COMMITEADOS. Siguiente paso: Release `v2.7` (`specs/004-brownfield-entry-modes`, `specs/005-testing-threat-modeling-and-evals`).**
+> **Estado actual:** **RELEASE `v2.7` IMPLEMENTADA, AUDITADA CROSS-VENDOR (0 blockers, I1–I6 endurecidos, 110/110 tests PASS, `+0` B en reglas globales) Y `sdlc-testing-strategy` SINCRONIZADO EN VIVO (`sync-links`). Siguiente paso: Release `v3.0` (`specs/007-packs-and-profiles`, `specs/008-devops-ci-containers-and-dev-env`, `specs/006` Etapas 2–3, `specs/009-expanded-sdlc-roles`).**
 > **Prompt fuente (copia intacta):** [SOURCE-PROMPT.md](./SOURCE-PROMPT.md) (copiado desde `~/Downloads/PROMPT-plan-mejoras-ai-workflow.md` sin modificar el original).
 > **Regla crítica:** Modo **planificación, solo lectura**. Cero archivos existentes modificados; todos los artefactos en `Status: Draft` / `Proposed`.
 
@@ -69,6 +69,16 @@ Cuando el usuario apruebe y responda las decisiones en [open-questions.md](./ope
   - Docs de planificación (`docs/adr/0002..0006`, `docs/roadmap/`, `specs/001..013`) verificados con `secret_scan.py` (0 hallazgos) y commiteados.
 - **Siguiente paso:**
   1. Iniciar **Release `v2.7`** (`specs/004-brownfield-entry-modes` y `specs/005-testing-threat-modeling-and-evals`): Spec-Challenge cross-vendor → `Status: Approved` → TDD.
+
+### Sesión 6 — `2026-11-27`
+- **Release `v2.7` completada y auditada cross-vendor (Claude Opus):**
+  - **Spec-Challenge (Rondas 1 y 2):** Elevadas `004` y `005` a `Tier 3` con `Surfaces:`, `handoff.md`, contrato de `--runner-cmd`/`--record`, symlink/path-traversal guards (`S4.5`), unificación `ai-workflow init → project-bootstrap`, y `AI_WORKFLOW_PLUGIN_DIR`. Aprobadas explícitamente por humano (`Status: Approved`).
+  - **Implementación TDD (10 slices atómicos `ef04b9f..d099505`, todos `<= 341` líneas):**
+    - `specs/004`: `bin/lib/detect_mode.py`, `bin/project-bootstrap` (`--dry-run` cero escrituras, `--mode`, `--yes`, `--force` backup, symlink/realpath exit `6`), `prompts/architect/reverse-spec.md`, `prompts/reviewer/health-audit.md`, `templates-optional/entry-modes/**`, `GLOSSARY.md`, `ai-workflow init` unificado, `tests/test_entry_modes.sh`.
+    - `specs/005`: `prompts/architect/threat-model-stride.md`, `templates-optional/architect/{threat-model-stride,architecture-c4}.md`, `plugins/sdlc-studio/skills/sdlc-testing-strategy/SKILL.md` (`<= 40` L) + `plugin.json` `v2.7.0` + `sync-links`, 15 golden cases en `evals/prompts/`, `bin/lib/prompt_eval.py`, `ai-workflow prompts eval` y 2-strike en `prompts review`, `tests/test_prompt_evals.sh`.
+  - **Adversarial Diff Review cross-vendor (`7952e70..HEAD`):** **0 Blocking**, todos los criterios `S4.1`–`S4.5` y `S5.1`–`S5.4` **PASS**. Endurecidos los 6 hallazgos Important (`I1`–`I6`) + menores (`M2`, `M4`, `M5`, `M6`, `M7`, `M8`): runner exit code fail-closed (`exit 5`), guard `pinned != current` en `--record`, marcador `mnm_fail` en `prompts review`, tests aislados con `AI_WORKFLOW_ROOT`, lectura acotada anti-symlink/FIFO en `detect_mode.py`, y `mktemp -d` para backups `--force`.
+- **Siguiente paso:**
+  1. Iniciar **Release `v3.0`** (`specs/007-packs-and-profiles`, `specs/008-devops-ci-containers-and-dev-env`, `specs/006` Etapas 2–3, `specs/009-expanded-sdlc-roles`): Spec-Challenge cross-vendor → `Status: Approved` → TDD.
 
 ---
 

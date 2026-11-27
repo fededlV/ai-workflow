@@ -384,9 +384,11 @@ for pfile in sorted(prompts_dir.rglob("*.md")):
         status = entry.get("status")
         if status in ("pending_review", "reverted"):
             suffix = ""
-            if status == "pending_review" and accepted_ratio is not None:
-                cur_r = eval_ratio(entry.get("metric_delta"))
-                if cur_r is not None and cur_r < accepted_ratio:
+            if status == "pending_review":
+                delta = entry.get("metric_delta")
+                mnm_fail = isinstance(delta, str) and "mnm_fail" in delta
+                cur_r = eval_ratio(delta)
+                if mnm_fail or (accepted_ratio is not None and cur_r is not None and cur_r < accepted_ratio):
                     suffix = " [REGRESSION_DETECTED — recommend --reject (2-strike)]"
             print(f"{rel_id}@{entry.get('version')} [{status}]{suffix}")
 PYEOF
