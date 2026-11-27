@@ -24,3 +24,6 @@ Ubiquitous terminology for the **AI-Workflow v2.5** multi-agent software develop
 - **Workflow Pack:** Modular, collision-free bundle under `packs/<name>/` (`pack.json`, exported files, and pack-scoped skills) activated per project without adding global context bytes.
 - **Project Manifest (`.ai-workflow.yml`):** Per-repository YAML contract recording `workflow_version`, `entry_mode`, ordered `packs[]`, `task_runner`, and `ci_provider`.
 - **Non-Destructive Upgrade:** SemVer-tracked `ai-workflow upgrade` workflow that adds new files, preserves user-customized files as `[MANUAL-MERGE]` via SHA-256 comparison, and refuses downgrades or symlink escapes.
+- **Agent Execution Sandbox:** Non-root, digest-pinned `.devcontainer` environment with strict workspace-only mounts and zero host credential or Docker socket exposure.
+- **Immutable Artifact Promotion:** CI/CD pattern (*build once, deploy many*) where a single signed container digest is promoted from preview through E2E to a manually gated production environment.
+- **OCI Hardened Image:** Multi-stage, digest-pinned container image running as non-root with exec-form `HEALTHCHECK`, OCI metadata labels, and zero build-layer secrets.

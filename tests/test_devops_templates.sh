@@ -223,5 +223,27 @@ else
     fail "S8.3(c): GitLab CI validation failed"
 fi
 
+# S8.3(d): release-please JSON configs + ci_provider filtering check
+RP_CFG="$REPO_ROOT/packs/core/files/release-please-config.json"
+RP_MAN="$REPO_ROOT/packs/core/files/.release-please-manifest.json"
+if jq -e '.packages["."]["changelog-path"] == "CHANGELOG.md"' "$RP_CFG" >/dev/null 2>&1 \
+    && jq -e '."." | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")' "$RP_MAN" >/dev/null 2>&1; then
+    pass "S8.3(d): release-please-config.json and .release-please-manifest.json valid"
+else
+    fail "S8.3(d): release-please JSON validation failed"
+fi
+
+# Verify ci_provider filtering in detect_packs.py
+gha_only="$(python3 -B "$REPO_ROOT/bin/lib/detect_packs.py" "$TMP_BASE" --packs core --ci-provider github-actions --list-files)"
+gl_only="$(python3 -B "$REPO_ROOT/bin/lib/detect_packs.py" "$TMP_BASE" --packs core --ci-provider gitlab-ci --list-files)"
+if printf '%s' "$gha_only" | grep -Fq ".github/workflows/ci.yml" \
+    && ! printf '%s' "$gha_only" | grep -Fq ".gitlab-ci.yml" \
+    && printf '%s' "$gl_only" | grep -Fq ".gitlab-ci.yml" \
+    && ! printf '%s' "$gl_only" | grep -Fq ".github/workflows/ci.yml"; then
+    pass "S8.3(e): ci_provider filtering cleanly isolates GitHub Actions vs GitLab CI templates"
+else
+    fail "S8.3(e): ci_provider filtering failed"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

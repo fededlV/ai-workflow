@@ -7,9 +7,11 @@
   "exports": [
     ".editorconfig",
     ".github/workflows/ci.yml",
-    ".gitlab-ci.yml"
+    ".gitlab-ci.yml",
+    "release-please-config.json",
+    ".release-please-manifest.json"
   ],
-  "skills": [],
+  "skills": ["sdlc-devops-and-ci"],
   "commands": {
     "setup": "just setup || make setup",
     "lint": "just lint || make lint",
