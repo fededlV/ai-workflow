@@ -1,0 +1,12 @@
+{
+  "name": "api",
+  "version": "3.0.0",
+  "kind": "domain",
+  "description": "HTTP/RPC API domain pack (OpenAPI contract governance, idempotency, rate limiting, and Schemathesis/Pact contract tests).",
+  "requires": ["core"],
+  "exports": ["docs/api-contract-checklist.md"],
+  "skills": ["pack-api-contracts"],
+  "commands": {
+    "e2e": "schemathesis run openapi.yaml --checks all"
+  }
+}

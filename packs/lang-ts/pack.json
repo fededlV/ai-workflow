@@ -1,0 +1,17 @@
+{
+  "name": "lang-ts",
+  "version": "3.0.0",
+  "kind": "lang",
+  "description": "TypeScript/Node stack pack (biome/eslint, tsc, vitest/jest, Stryker diff-mutation, and hardened Node container/devcontainer templates).",
+  "requires": ["core"],
+  "exports": [],
+  "skills": [],
+  "commands": {
+    "setup": "npm ci",
+    "lint": "npx biome check . && npx tsc --noEmit",
+    "fmt": "npx biome format --check .",
+    "test": "npm test",
+    "test-diff": "npm test -- --coverage",
+    "build": "npm run build"
+  }
+}

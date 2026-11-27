@@ -1,0 +1,12 @@
+{
+  "name": "web",
+  "version": "3.0.0",
+  "kind": "domain",
+  "description": "Web frontend domain pack (WCAG AA accessibility, Core Web Vitals budgets, CSP headers, and Playwright E2E guidance).",
+  "requires": ["core"],
+  "exports": ["docs/web-quality-checklist.md"],
+  "skills": [],
+  "commands": {
+    "e2e": "npx playwright test"
+  }
+}
