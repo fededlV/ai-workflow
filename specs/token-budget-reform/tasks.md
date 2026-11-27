@@ -3,7 +3,7 @@
 - **Change ID:** `token-budget-reform`
 - **Tier:** `Tier 3 (Critical)`
 - **Spec:** `specs/token-budget-reform/spec.md`
-- **Status:** `In Progress`
+- **Status:** `Completed`
 
 ---
 

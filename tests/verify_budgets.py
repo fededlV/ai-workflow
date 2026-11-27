@@ -131,6 +131,9 @@ def main() -> int:
         for rule_file in sorted(ag_rules_dir.glob("*.md")):
             if rule_file.name.startswith("gentle-ai-"):
                 errors.append(f"Unexpected legacy Gentle-AI rule in Antigravity: {rule_file}")
+            if not rule_file.exists():
+                errors.append(f"Broken symlink in Antigravity rules: {rule_file}")
+                continue
             ag_total_bytes += len(rule_file.read_bytes())
     if ag_total_bytes > MAX_TOTAL_GLOBAL_BYTES:
         errors.append(f"Antigravity global rules exceed {MAX_TOTAL_GLOBAL_BYTES} bytes ({ag_total_bytes})")
@@ -140,6 +143,8 @@ def main() -> int:
         cl_text = claude_md.read_text(encoding="utf-8")
         cl_lines = len(cl_text.splitlines())
         cl_bytes = len(cl_text.encode("utf-8"))
+        if "<!-- gentle-ai:" in cl_text:
+            errors.append("Unexpected legacy <!-- gentle-ai: block in ~/.claude/CLAUDE.md")
         if cl_lines > MAX_CLAUDE_TOTAL_LINES:
             errors.append(f"~/.claude/CLAUDE.md exceeds {MAX_CLAUDE_TOTAL_LINES} lines ({cl_lines})")
         if cl_bytes > MAX_TOTAL_GLOBAL_BYTES:
