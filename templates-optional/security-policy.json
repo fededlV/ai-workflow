@@ -1,0 +1,16 @@
+{
+  "version": "1.0",
+  "block_severities": ["Critical", "High"],
+  "ticket_severities": ["Medium"],
+  "advisory_severities": ["Low"],
+  "exceptions_file": ".security-exceptions.json",
+  "allowed_spdx_licenses": [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "MPL-2.0",
+    "Python-2.0"
+  ]
+}

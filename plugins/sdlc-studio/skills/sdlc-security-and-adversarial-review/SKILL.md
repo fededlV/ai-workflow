@@ -19,6 +19,7 @@ Reviewers MUST NEVER modify repository files or run mutating shell commands:
 2. The Parent hands the verifier: (a) full `specs/<change>/spec.md` (`S#`), (b) baseline commit and `git diff`, and (c) exact observed command outputs.
 3. The verifier returns a `PASS`/`FAIL` verdict per `S#` plus blocking defects vs non-blocking observations.
 
-## 3. Security Audit Focus (`reviewer/security-audit`)
+## 3. Security & DevSecOps Audit Focus
 
-Check input validation, command/SQL/path-traversal injection, permission boundaries, secret hygiene, symlink/temp-file race conditions, and untrusted external data isolation.
+- **AppSec (`reviewer/security-audit`):** Check input validation, command/SQL/path-traversal injection, permission boundaries, secret hygiene, symlink/temp-file race conditions, and untrusted external data isolation.
+- **DevSecOps & Supply Chain (`reviewer/devsecops-audit`):** Run `scripts/run-devsecops-scan.sh` + `scripts/check_severity_gate.py` (`Critical`/`High` block) and `scripts/check_dep_typosquat.py` as Parent before handing scanner evidence to the read-only auditor.
