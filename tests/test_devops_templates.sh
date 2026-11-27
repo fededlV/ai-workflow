@@ -147,5 +147,59 @@ else
     fail "S8.1(b): negative Dockerfile fixtures should all fail"
 fi
 
+validate_gha_ci() {
+    local wf="$1"
+    python3 -B - "$wf" << 'PYEOF'
+import re, sys
+from pathlib import Path
+import yaml
+
+data = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert isinstance(data, dict), "GHA must be YAML mapping"
+on_block = data.get("on") if "on" in data else data.get(True)
+assert isinstance(on_block, dict), "missing on: trigger mapping"
+assert "pull_request_target" not in on_block, "pull_request_target forbidden"
+assert data.get("permissions") == {"contents": "read"}, "top-level permissions must be contents: read"
+
+jobs = data.get("jobs") or {}
+ordered = ["lint", "test", "scan", "build", "sbom", "sign", "deploy-preview", "e2e", "promote"]
+for idx, jname in enumerate(ordered):
+    assert jname in jobs, f"missing job: {jname}"
+    if idx > 0:
+        needs = jobs[jname].get("needs")
+        if isinstance(needs, str):
+            needs = [needs]
+        assert needs == [ordered[idx - 1]], f"job {jname} needs {needs} != [{ordered[idx - 1]}]"
+
+assert jobs["sbom"].get("permissions", {}).get("attestations") == "write"
+assert jobs["sbom"].get("permissions", {}).get("packages") == "write"
+assert jobs["sign"].get("permissions", {}).get("id-token") == "write"
+assert jobs["promote"].get("environment") == "production"
+
+for jname, jdef in jobs.items():
+    for step in jdef.get("steps") or []:
+        uses = step.get("uses")
+        if uses:
+            assert re.search(r"@[0-9a-f]{40}$", str(uses)), f"action not 40-hex SHA pinned in {jname}: {uses}"
+PYEOF
+}
+
+GHA_CI="$REPO_ROOT/packs/core/files/.github/workflows/ci.yml"
+if validate_gha_ci "$GHA_CI"; then
+    pass "S8.3(a): GitHub Actions 9-stage DAG, SHA-pinned actions, least-privilege perms, and prod gate valid"
+else
+    fail "S8.3(a): GitHub Actions CI validation failed"
+fi
+
+BAD_GHA1="$TMP_BASE/bad_gha_tag.yml"
+sed 's/@11bd71901bbe5b1630ceea73d27597364c9b6831/@v4/g' "$GHA_CI" > "$BAD_GHA1"
+BAD_GHA2="$TMP_BASE/bad_gha_prt.yml"
+sed 's/pull_request:/pull_request_target:/g' "$GHA_CI" > "$BAD_GHA2"
+if ! validate_gha_ci "$BAD_GHA1" 2>/dev/null && ! validate_gha_ci "$BAD_GHA2" 2>/dev/null; then
+    pass "S8.3(b): negative GitHub Actions fixtures (@v4 tag, pull_request_target) rejected"
+else
+    fail "S8.3(b): negative GitHub Actions fixtures should fail"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

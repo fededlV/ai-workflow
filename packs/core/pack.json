@@ -4,7 +4,10 @@
   "kind": "core",
   "description": "Core multi-agent SDLC workflow pack providing shared editor defaults, CI pipelines, release automation, and pack-scoped DevOps guidance.",
   "requires": [],
-  "exports": [".editorconfig"],
+  "exports": [
+    ".editorconfig",
+    ".github/workflows/ci.yml"
+  ],
   "skills": [],
   "commands": {
     "setup": "just setup || make setup",
