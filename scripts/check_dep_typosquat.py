@@ -62,8 +62,9 @@ def main(argv: list[str]) -> int:
             continue
         for popular in sorted(known):
             dist = levenshtein(pkg, popular)
-            if 1 <= dist <= 2:
-                suspects.append(f"TYPOSQUAT_SUSPECT: '{pkg}' is edit-distance {dist} from popular {ecosystem} package '{popular}'")
+            max_dist = 1 if min(len(pkg), len(popular)) <= 4 else 2
+            if 1 <= dist <= max_dist:
+                suspects.append(f"TYPOSQUAT_SUSPECT: '{pkg}' is close to '{popular}' (edit-distance {dist}, {ecosystem})")
                 break
 
     if suspects:

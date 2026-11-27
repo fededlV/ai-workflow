@@ -59,34 +59,76 @@ else
     fail "S6.2: devsecops-audit prompt or schema validation failed"
 fi
 
-# S6.3: Stage 1 scan runner (--no-docker local SKIP vs --ci fail-closed + digest pinning)
+# S6.3: Stage 1 scan runner (--no-docker local SKIP vs --ci fail-closed, no fake digests, SARIF gate wiring)
 EMPTY_BIN="$TMP_DIR/empty_bin"
 mkdir -p "$EMPTY_BIN"
+cat > "$EMPTY_BIN/docker" << 'EOF'
+#!/usr/bin/env bash
+echo "DOCKER_MUST_NOT_BE_CALLED" >&2
+exit 99
+EOF
+chmod +x "$EMPTY_BIN/docker"
 set +e
 loc_out="$(PATH="$EMPTY_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 1 --no-docker --target "$TMP_DIR" 2>&1)"
 loc_rc=$?
 ci_out="$(PATH="$EMPTY_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 1 --no-docker --ci --target "$TMP_DIR" 2>&1)"
 ci_rc=$?
+# Missing flag value exits 2
+bash "$SCANNER" --stage >/dev/null 2>&1; rc_missing_val=$?
+# --use-docker without real digest fails closed with DOCKER_DIGEST_REQUIRED (exit 2)
+dock_out="$(PATH="$EMPTY_BIN:/usr/bin:/bin" GITLEAKS_IMAGE="ghcr.io/gitleaks/gitleaks@sha256:0000000000000000000000000000000000000000000000000000000000000001" bash "$SCANNER" --stage 1 --use-docker --target "$TMP_DIR" 2>&1)"
+dock_rc=$?
 set -e
+
+# Stubbed scanners: semgrep emits warning (Medium) with exit 1 -> must NOT abort osv-scanner and must exit 0 (OQ-8)
+STUB_BIN="$TMP_DIR/stub_bin"
+mkdir -p "$STUB_BIN"
+cat > "$STUB_BIN/gitleaks" << 'EOF'
+#!/usr/bin/env bash
+out=""; while [ $# -gt 0 ]; do [ "$1" = "--report-path" ] && out="$2"; shift; done
+printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"gitleaks"}},"results":[]}]}' > "$out"
+EOF
+cat > "$STUB_BIN/semgrep" << 'EOF'
+#!/usr/bin/env bash
+out=""; while [ $# -gt 0 ]; do [ "$1" = "--output" ] && out="$2"; shift; done
+printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"semgrep"}},"results":[{"ruleId":"py.warn","level":"warning"}]}]}' > "$out"
+exit 1
+EOF
+cat > "$STUB_BIN/osv-scanner" << 'EOF'
+#!/usr/bin/env bash
+out=""; while [ $# -gt 0 ]; do [ "$1" = "--output" ] && out="$2"; shift; done
+printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"osv-scanner"}},"results":[]}]}' > "$out"
+EOF
+chmod +x "$STUB_BIN/gitleaks" "$STUB_BIN/semgrep" "$STUB_BIN/osv-scanner"
+stub_out="$(PATH="$STUB_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 1 --no-docker --target "$TMP_DIR" 2>&1)"
+stub_rc=$?
+
 if [ "$loc_rc" -eq 0 ] && printf '%s\n' "$loc_out" | grep -Fq "SKIP (gitleaks)" \
+    && ! printf '%s\n' "$loc_out" | grep -Fq "DOCKER_MUST_NOT_BE_CALLED" \
     && [ "$ci_rc" -eq 1 ] && printf '%s\n' "$ci_out" | grep -Fq "TOOL_MISSING" \
-    && grep -Fq "@sha256:" "$SCANNER"; then
-    pass "S6.3: Stage 1 scan skips gracefully with --no-docker, fails closed with --ci, and pins Docker images by digest"
+    && [ "$rc_missing_val" -eq 2 ] && [ "$dock_rc" -eq 2 ] \
+    && printf '%s\n' "$dock_out" | grep -Fq "DOCKER_DIGEST_REQUIRED" \
+    && ! grep -Fq "0000000000000000" "$SCANNER" \
+    && [ "$stub_rc" -eq 0 ] && printf '%s\n' "$stub_out" | grep -Fq "ran=3 skipped=0 sarif=3"; then
+    pass "S6.3: Stage 1 scan skips with --no-docker (never invokes docker), fails closed in --ci, rejects fake digests, and wires all 3 tools to SARIF gate"
 else
-    fail "S6.3: scan runner check failed (loc_rc=$loc_rc ci_rc=$ci_rc)"
+    fail "S6.3: scan runner check failed (loc=$loc_rc ci=$ci_rc miss=$rc_missing_val dock=$dock_rc stub=$stub_rc)"
 fi
 
-# S6.4: Opt-in templates validation
-if jq -e '.packageRules[] | select(.matchUpdateTypes==["patch"] and .automerge==true)' "$REPO_ROOT/templates-optional/renovate.json" >/dev/null \
+# S6.4: Opt-in templates validation (Renovate must NOT set requiredStatusChecks: null)
+if jq -e '.packageRules[] | select(.matchUpdateTypes==["patch"] and .automerge==true and (has("requiredStatusChecks") | not))' "$REPO_ROOT/templates-optional/renovate.json" >/dev/null \
     && jq -e '.block_severities == ["Critical", "High"]' "$REPO_ROOT/templates-optional/security-policy.json" >/dev/null; then
-    pass "S6.4: opt-in renovate.json (patch-only automerge) and security-policy.json (Critical+High) valid"
+    pass "S6.4: opt-in renovate.json (patch-only automerge waiting for status checks) and security-policy.json (Critical+High) valid"
 else
     fail "S6.4: opt-in template JSON validation failed"
 fi
 
-# S6.5: SARIF Critical+High severity gate with --exceptions and --today
+# S6.5: SARIF Critical+High severity gate (including rule defaultConfiguration.level, case-insensitive JSON, and SEVERITY_BLOCK on expired waivers)
 cat > "$TMP_DIR/sarif_high.json" << 'EOF'
 {"version":"2.1.0","runs":[{"tool":{"driver":{"name":"semgrep","rules":[{"id":"py.sql","properties":{"security-severity":"8.0"}}]}},"results":[{"ruleId":"py.sql","level":"error"}]}]}
+EOF
+cat > "$TMP_DIR/sarif_rule_level.json" << 'EOF'
+{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"codeql","rules":[{"id":"py.sqli","defaultConfiguration":{"level":"error"}}]}},"results":[{"ruleId":"py.sqli"}]}]}
 EOF
 cat > "$TMP_DIR/sarif_crit.json" << 'EOF'
 {"version":"2.1.0","runs":[{"tool":{"driver":{"name":"semgrep","rules":[{"id":"py.rce","properties":{"security-severity":"9.8"}}]}},"results":[{"ruleId":"py.rce","level":"error"}]}]}
@@ -94,24 +136,36 @@ EOF
 cat > "$TMP_DIR/sarif_med.json" << 'EOF'
 {"version":"2.1.0","runs":[{"tool":{"driver":{"name":"semgrep"}},"results":[{"ruleId":"py.warn","level":"warning"},{"ruleId":"py.note","level":"note"}]}]}
 EOF
+cat > "$TMP_DIR/norm_upper.json" << 'EOF'
+{"findings":[{"tool":"semgrep","rule":"py.sql","severity":"HIGH"}]}
+EOF
 
 s65_ok=1
 python3 -B "$SEV_GATE" --today 2026-11-27 "$TMP_DIR/sarif_high.json" >/dev/null 2>&1 && s65_ok=0 || true
+python3 -B "$SEV_GATE" --today 2026-11-27 "$TMP_DIR/sarif_rule_level.json" >/dev/null 2>&1 && s65_ok=0 || true
 python3 -B "$SEV_GATE" --today 2026-11-27 "$TMP_DIR/sarif_crit.json" >/dev/null 2>&1 && s65_ok=0 || true
+python3 -B "$SEV_GATE" --today 2026-11-27 "$TMP_DIR/norm_upper.json" >/dev/null 2>&1 && s65_ok=0 || true
 python3 -B "$SEV_GATE" --today 2026-11-27 "$TMP_DIR/sarif_med.json" >/dev/null || s65_ok=0
 python3 -B "$SEV_GATE" --today 2026-11-27 --exceptions "$TMP_DIR/exc_valid.json" "$TMP_DIR/sarif_high.json" >/dev/null || s65_ok=0
-python3 -B "$SEV_GATE" --today 2026-11-27 --exceptions "$TMP_DIR/exc_today.json" "$TMP_DIR/sarif_high.json" >/dev/null 2>&1 && s65_ok=0 || true
-[ "$s65_ok" -eq 1 ] && pass "S6.5: SARIF severity gate blocks Critical+High, passes Medium/Low, and honors non-expired waivers only" || fail "S6.5: severity gate failed"
+set +e
+exp_out="$(python3 -B "$SEV_GATE" --today 2026-11-27 --exceptions "$TMP_DIR/exc_today.json" "$TMP_DIR/sarif_high.json" 2>&1)"
+exp_rc=$?
+set -e
+if [ "$exp_rc" -ne 1 ] || ! printf '%s\n' "$exp_out" | grep -Fq "SEVERITY_BLOCK"; then
+    s65_ok=0
+fi
+[ "$s65_ok" -eq 1 ] && pass "S6.5: SARIF severity gate blocks Critical+High (incl. rule defaultConfiguration.level & case-insensitive JSON), passes Medium/Low, and emits SEVERITY_BLOCK on expired waivers" || fail "S6.5: severity gate failed"
 
-# S6.6: Deterministic offline anti-slopsquatting check
+# S6.6: Deterministic offline anti-slopsquatting check (including short-name false-positive guard for 'vue')
 set +e
 python3 -B "$TYPO" --ecosystem pypi reqeusts >/dev/null 2>&1; rc_typo=$?
 python3 -B "$TYPO" --ecosystem pypi requests >/dev/null 2>&1; rc_real=$?
+python3 -B "$TYPO" --ecosystem npm vue >/dev/null 2>&1; rc_vue=$?
 set -e
-if [ "$rc_typo" -eq 1 ] && [ "$rc_real" -eq 0 ]; then
-    pass "S6.6: anti-slopsquatting flags 'reqeusts' (exit 1) and passes 'requests' (exit 0)"
+if [ "$rc_typo" -eq 1 ] && [ "$rc_real" -eq 0 ] && [ "$rc_vue" -eq 0 ]; then
+    pass "S6.6: anti-slopsquatting flags 'reqeusts' (exit 1) and passes 'requests' and short npm name 'vue' (exit 0)"
 else
-    fail "S6.6: anti-slopsquatting failed (typo=$rc_typo real=$rc_real)"
+    fail "S6.6: anti-slopsquatting failed (typo=$rc_typo real=$rc_real vue=$rc_vue)"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

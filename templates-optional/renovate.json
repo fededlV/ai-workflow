@@ -8,8 +8,7 @@
     {
       "matchUpdateTypes": ["patch"],
       "automerge": true,
-      "automergeType": "pr",
-      "requiredStatusChecks": null
+      "automergeType": "pr"
     },
     {
       "matchUpdateTypes": ["minor", "major"],

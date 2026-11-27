@@ -12,7 +12,13 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import validate_security_exceptions as vse  # noqa: E402
 
-BLOCK_SEVERITIES = {"Critical", "High"}
+BLOCK_SEVERITIES = {"critical", "high"}
+
+
+def normalize_severity(raw: str) -> str:
+    low = (raw or "low").strip().lower()
+    mapping = {"critical": "Critical", "high": "High", "medium": "Medium", "low": "Low"}
+    return mapping.get(low, raw.strip() or "Low")
 
 
 def map_sarif_severity(level: str, sec_score: float | None) -> str:
@@ -32,24 +38,31 @@ def extract_findings(data: dict) -> list[dict[str, str]]:
     if "runs" in data and isinstance(data["runs"], list):
         for run in data["runs"]:
             tool_name = str(run.get("tool", {}).get("driver", {}).get("name", "unknown"))
-            rules_meta: dict[str, float | None] = {}
+            rules_score: dict[str, float | None] = {}
+            rules_level: dict[str, str] = {}
             for r in run.get("tool", {}).get("driver", {}).get("rules", []) or []:
                 rid = str(r.get("id", ""))
                 score_raw = (r.get("properties") or {}).get("security-severity")
                 try:
-                    rules_meta[rid] = float(score_raw) if score_raw is not None else None
+                    rules_score[rid] = float(score_raw) if score_raw is not None else None
                 except (TypeError, ValueError):
-                    rules_meta[rid] = None
+                    rules_score[rid] = None
+                default_lvl = (r.get("defaultConfiguration") or {}).get("level")
+                if isinstance(default_lvl, str) and default_lvl.strip():
+                    rules_level[rid] = default_lvl.strip()
             for res in run.get("results", []) or []:
                 rid = str(res.get("ruleId", "unknown"))
                 score_raw = (res.get("properties") or {}).get("security-severity")
-                score = rules_meta.get(rid)
+                score = rules_score.get(rid)
                 if score_raw is not None:
                     try:
                         score = float(score_raw)
                     except (TypeError, ValueError):
                         pass
-                sev = map_sarif_severity(str(res.get("level", "warning")), score)
+                res_level = res.get("level")
+                if not isinstance(res_level, str) or not res_level.strip():
+                    res_level = rules_level.get(rid, "warning")
+                sev = map_sarif_severity(res_level, score)
                 findings.append({"tool": tool_name, "rule": rid, "severity": sev})
         return findings
 
@@ -59,7 +72,7 @@ def extract_findings(data: dict) -> list[dict[str, str]]:
             {
                 "tool": str(item.get("tool", "unknown")),
                 "rule": str(item.get("rule", "unknown")),
-                "severity": str(item.get("severity", "Low")),
+                "severity": normalize_severity(str(item.get("severity", "Low"))),
             }
         )
     return findings
@@ -94,12 +107,11 @@ def main(argv: list[str]) -> int:
         return 2
 
     waived_rules: set[tuple[str, str]] = set()
+    exc_errors: list[str] = []
     if exceptions_path is not None:
         valid_exc, exc_errors = vse.validate_exceptions_file(exceptions_path, today)
-        if exc_errors:
-            for e in exc_errors:
-                print(e, file=sys.stderr)
-            return 1
+        for e in exc_errors:
+            print(e, file=sys.stderr)
         for e in valid_exc:
             waived_rules.add((str(e["tool"]).lower(), str(e["rule"])))
 
@@ -107,7 +119,7 @@ def main(argv: list[str]) -> int:
     findings = extract_findings(data)
     blocking: list[dict[str, str]] = []
     for f in findings:
-        if f["severity"] in BLOCK_SEVERITIES:
+        if f["severity"].lower() in BLOCK_SEVERITIES:
             key = (f["tool"].lower(), f["rule"])
             if key not in waived_rules:
                 blocking.append(f)
@@ -115,6 +127,9 @@ def main(argv: list[str]) -> int:
     if blocking:
         summary = ", ".join(f"{b['tool']}:{b['rule']}({b['severity']})" for b in blocking)
         print(f"SEVERITY_BLOCK: {len(blocking)} unwaived Critical/High finding(s): {summary}", file=sys.stderr)
+        return 1
+
+    if exc_errors:
         return 1
 
     print(f"PASS: 0 blocking findings (total={len(findings)}, waived={len(waived_rules)})")
