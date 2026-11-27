@@ -1,0 +1,72 @@
+stages:
+  - lint
+  - test
+  - scan
+  - build
+  - sbom
+  - sign
+  - deploy-preview
+  - e2e
+  - promote
+
+lint:
+  stage: lint
+  script:
+    - make lint
+
+test:
+  stage: test
+  needs: [lint]
+  script:
+    - make test
+
+scan:
+  stage: scan
+  needs: [test]
+  script:
+    - make scan
+
+build:
+  stage: build
+  needs: [scan]
+  script:
+    - make build
+
+sbom:
+  stage: sbom
+  needs: [build]
+  script:
+    - echo "Run syft dir:. -o cyclonedx-json=sbom.cdx.json"
+
+sign:
+  stage: sign
+  needs: [sbom]
+  script:
+    - echo "Run cosign sign --yes <image-digest>"
+
+deploy-preview:
+  stage: deploy-preview
+  needs: [sign]
+  environment:
+    name: preview/$CI_COMMIT_REF_SLUG
+  script:
+    - echo "Deploy immutable preview artifact for MR/branch"
+
+e2e:
+  stage: e2e
+  needs: [deploy-preview]
+  script:
+    - make e2e
+
+promote:
+  stage: promote
+  needs: [e2e]
+  # Configure 'production' as a GitLab Protected Environment with required approvers.
+  environment:
+    name: production
+  when: manual
+  allow_failure: false
+  rules:
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  script:
+    - make release

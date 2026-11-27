@@ -201,5 +201,27 @@ else
     fail "S8.3(b): negative GitHub Actions fixtures should fail"
 fi
 
+GL_CI="$REPO_ROOT/packs/core/files/.gitlab-ci.yml"
+if python3 -B - "$GL_CI" << 'PYEOF'
+import sys
+from pathlib import Path
+import yaml
+
+data = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
+expected = ["lint", "test", "scan", "build", "sbom", "sign", "deploy-preview", "e2e", "promote"]
+assert data.get("stages") == expected, f"stages mismatch: {data.get('stages')}"
+for st in expected:
+    assert st in data and data[st].get("stage") == st, f"missing/mismatched job {st}"
+prom = data["promote"]
+assert prom.get("when") == "manual", "promote must be when: manual"
+assert prom.get("allow_failure") is False, "promote must set allow_failure: false"
+assert prom.get("environment", {}).get("name") == "production"
+PYEOF
+then
+    pass "S8.3(c): GitLab CI 9 ordered stages and manual allow_failure:false production gate valid"
+else
+    fail "S8.3(c): GitLab CI validation failed"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

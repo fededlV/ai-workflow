@@ -6,7 +6,8 @@
   "requires": [],
   "exports": [
     ".editorconfig",
-    ".github/workflows/ci.yml"
+    ".github/workflows/ci.yml",
+    ".gitlab-ci.yml"
   ],
   "skills": [],
   "commands": {
