@@ -1,11 +1,12 @@
 # syntax=docker/dockerfile:1.7
-FROM eclipse-temurin:21-jdk-alpine@sha256:af2c7b8e50613c4d5678901234efabcd5678901234efabcd5678901234efabcd AS builder
+FROM eclipse-temurin:21-jdk-alpine@sha256:c07bb82e004a166b5d3d63b84ad70e2e822f228505e2e0c0b8dfdc2890d22f13 AS builder
 WORKDIR /build
-COPY pom.xml ./
+COPY pom.xml mvnw ./
+COPY .mvn ./.mvn
 COPY src ./src
 RUN ./mvnw -B -DskipTests package
 
-FROM eclipse-temurin:21-jre-alpine@sha256:bf3d8c9f61724d5e6789012345fabcde6789012345fabcde6789012345fabcde AS runtime
+FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70 AS runtime
 LABEL org.opencontainers.image.title="java-service" \
       org.opencontainers.image.description="Hardened non-root JVM runtime" \
       org.opencontainers.image.source="https://example.invalid/repo" \

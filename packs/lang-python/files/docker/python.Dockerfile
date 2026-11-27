@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1.7
-FROM python:3.12-slim@sha256:6b8f3e4a1c2d9e0f1234567890abcdef1234567890abcdef1234567890abcdef AS builder
+FROM python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b AS builder
 WORKDIR /build
 COPY pyproject.toml ./
 RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir --upgrade pip
 
-FROM python:3.12-slim@sha256:6b8f3e4a1c2d9e0f1234567890abcdef1234567890abcdef1234567890abcdef AS runtime
+FROM python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b AS runtime
 LABEL org.opencontainers.image.title="python-service" \
       org.opencontainers.image.description="Hardened non-root Python runtime" \
       org.opencontainers.image.source="https://example.invalid/repo" \

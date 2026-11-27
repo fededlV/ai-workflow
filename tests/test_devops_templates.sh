@@ -28,19 +28,28 @@ assert user and user not in ("root", "0"), f"remoteUser must be non-root (got {u
 img = str(data.get("image", ""))
 assert re.search(r"@sha256:[0-9a-f]{64}$", img), f"image must be digest-pinned: {img}"
 assert "initializeCommand" not in data, "initializeCommand forbidden"
+assert data.get("privileged") is not True, "top-level privileged forbidden"
+assert not data.get("capAdd"), "capAdd forbidden"
+assert not data.get("securityOpt"), "securityOpt forbidden"
 
 raw = json.dumps(data)
 for forbidden in ("$HOME", ".ssh", ".aws", ".config/gh", "/var/run/docker.sock", "docker-outside-of-docker", "${localEnv:HOME}"):
     assert forbidden not in raw, f"forbidden host exposure: {forbidden}"
 assert not re.search(r"\$\{localEnv:[A-Z0-9_]*TOKEN\}", raw), "forbidden localEnv token"
 
+for m in data.get("mounts", []):
+    ms = str(m)
+    assert "/home/" not in ms and "/root" not in ms and ".." not in ms, f"unsafe mount: {ms}"
+
 wm = str(data.get("workspaceMount", ""))
 if wm:
     assert ".." not in wm and "/root" not in wm and "/home/" not in wm, f"unsafe workspaceMount: {wm}"
 
-for arg in data.get("runArgs", []):
-    s = str(arg).strip()
-    assert not re.match(r"^(-v|--volume|--mount|--privileged|--network=host)\b", s), f"forbidden runArg: {s}"
+run_args = [str(a).strip() for a in data.get("runArgs", [])]
+for idx, s in enumerate(run_args):
+    assert not re.match(r"^(-v|--volume|--mount|--privileged|--network=host|--net=host|--pid=host)\b", s), f"forbidden runArg: {s}"
+    if s in ("--network", "--net", "--pid") and idx + 1 < len(run_args) and run_args[idx + 1] == "host":
+        raise AssertionError(f"forbidden host namespace arg: {s} host")
 PYEOF
 }
 
@@ -68,11 +77,14 @@ BAD_DC2="$TMP_BASE/bad_priv.json"
 printf '{"image":"img@sha256:%064d","remoteUser":"vscode","runArgs":["--privileged"]}\n' 0 > "$BAD_DC2"
 BAD_DC3="$TMP_BASE/bad_env.json"
 printf '{"image":"img@sha256:%064d","remoteUser":"vscode","containerEnv":{"H":"${localEnv:HOME}"}}\n' 0 > "$BAD_DC3"
+BAD_DC4="$TMP_BASE/bad_top_priv.json"
+printf '{"image":"img@sha256:%064d","remoteUser":"vscode","privileged":true}\n' 0 > "$BAD_DC4"
 
 if ! validate_devcontainer "$BAD_DC1" 2>/dev/null \
     && ! validate_devcontainer "$BAD_DC2" 2>/dev/null \
-    && ! validate_devcontainer "$BAD_DC3" 2>/dev/null; then
-    pass "S8.2(b): negative devcontainer fixtures (docker.sock, --privileged, localEnv:HOME) rejected"
+    && ! validate_devcontainer "$BAD_DC3" 2>/dev/null \
+    && ! validate_devcontainer "$BAD_DC4" 2>/dev/null; then
+    pass "S8.2(b): negative devcontainer fixtures (docker.sock, --privileged, localEnv:HOME, top-level privileged) rejected"
 else
     fail "S8.2(b): negative devcontainer fixtures should all fail"
 fi
@@ -92,19 +104,38 @@ assert any(re.search(r"\bAS\s+\S+", f, re.I) for f in froms), "missing multi-sta
 for f in froms:
     assert re.search(r"@sha256:[0-9a-f]{64}\b", f), f"unpinned FROM: {f}"
 
-users = [ln.strip() for ln in lines if re.match(r"^\s*USER\s+", ln, re.I)]
-assert users, "missing USER"
+# Collapse line continuations for logical instruction parsing
+logical_lines = []
+buf = ""
+for ln in lines:
+    stripped = ln.strip()
+    if not stripped or stripped.startswith("#"):
+        continue
+    if stripped.endswith("\\"):
+        buf += stripped[:-1] + " "
+    else:
+        logical_lines.append((buf + stripped).strip())
+        buf = ""
+if buf:
+    logical_lines.append(buf.strip())
+
+# Check final runtime stage has non-root USER
+last_from_idx = max(i for i, ln in enumerate(logical_lines) if re.match(r"^FROM\s+", ln, re.I))
+runtime_lines = logical_lines[last_from_idx:]
+users = [ln for ln in runtime_lines if re.match(r"^USER\s+", ln, re.I)]
+assert users, "missing USER in final runtime stage"
 last_user = users[-1].split(None, 1)[1].strip()
 assert last_user not in ("root", "0", "0:0"), f"final USER must be non-root: {last_user}"
 
-assert re.search(r'HEALTHCHECK\b.*CMD\s+\[', text, re.S), "HEALTHCHECK must use exec-form CMD [...]"
-hc_block = text[text.find("HEALTHCHECK"):]
-assert not re.search(r'\b(curl|wget)\b', hc_block, re.I), "HEALTHCHECK must not rely on curl/wget"
+hc_lines = [ln for ln in runtime_lines if re.match(r"^HEALTHCHECK\b", ln, re.I)]
+assert hc_lines, "missing HEALTHCHECK in runtime stage"
+assert re.search(r'\bCMD\s+\[', hc_lines[-1]), f"HEALTHCHECK must use exec-form CMD [...]: {hc_lines[-1]}"
+assert not re.search(r'\b(curl|wget)\b', hc_lines[-1], re.I), "HEALTHCHECK must not rely on curl/wget"
 assert "org.opencontainers.image." in text, "missing OCI labels"
 
-for ln in lines:
-    if re.match(r"^\s*(ENV|ARG)\s+", ln, re.I):
-        assert not re.search(r"\b(PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY)\b", ln, re.I), f"secret in ENV/ARG: {ln}"
+for ln in logical_lines:
+    if re.match(r"^(ENV|ARG)\s+", ln, re.I):
+        assert not re.search(r"(?<![A-Za-z])(PASSWORD|SECRET|TOKEN|API_KEY|PRIVATE_KEY)\b", ln, re.I), f"secret in ENV/ARG: {ln}"
 
 di_path = Path(sys.argv[2])
 assert di_path.is_file(), f"missing matching dockerignore: {di_path}"
@@ -137,12 +168,15 @@ BAD_DF1="$TMP_BASE/bad_latest.Dockerfile"
 printf 'FROM python:latest AS builder\nFROM python:latest AS runtime\nUSER 10001\nLABEL org.opencontainers.image.title="x"\nHEALTHCHECK CMD ["true"]\n' > "$BAD_DF1"
 BAD_DF2="$TMP_BASE/bad_root.Dockerfile"
 printf 'FROM python:3.12@sha256:%064d AS builder\nFROM python:3.12@sha256:%064d AS runtime\nLABEL org.opencontainers.image.title="x"\nHEALTHCHECK CMD ["true"]\n' 0 0 > "$BAD_DF2"
+BAD_DF3="$TMP_BASE/bad_secret.Dockerfile"
+printf 'FROM python:3.12@sha256:%064d AS builder\nARG NPM_TOKEN=abc\nFROM python:3.12@sha256:%064d AS runtime\nUSER 10001\nLABEL org.opencontainers.image.title="x"\nHEALTHCHECK CMD ["true"]\n' 0 0 > "$BAD_DF3"
 BAD_DI="$TMP_BASE/good.dockerignore"
 printf '.git\n.env\n*.pem\n*.key\n' > "$BAD_DI"
 
 if ! validate_dockerfile "$BAD_DF1" "$BAD_DI" 2>/dev/null \
-    && ! validate_dockerfile "$BAD_DF2" "$BAD_DI" 2>/dev/null; then
-    pass "S8.1(b): negative Dockerfile fixtures (unpinned :latest, missing non-root USER) rejected"
+    && ! validate_dockerfile "$BAD_DF2" "$BAD_DI" 2>/dev/null \
+    && ! validate_dockerfile "$BAD_DF3" "$BAD_DI" 2>/dev/null; then
+    pass "S8.1(b): negative Dockerfile fixtures (unpinned :latest, missing non-root USER, ARG NPM_TOKEN) rejected"
 else
     fail "S8.1(b): negative Dockerfile fixtures should all fail"
 fi
@@ -213,8 +247,10 @@ assert data.get("stages") == expected, f"stages mismatch: {data.get('stages')}"
 for st in expected:
     assert st in data and data[st].get("stage") == st, f"missing/mismatched job {st}"
 prom = data["promote"]
-assert prom.get("when") == "manual", "promote must be when: manual"
-assert prom.get("allow_failure") is False, "promote must set allow_failure: false"
+assert "when" not in prom, "promote must place when: manual inside rules[], not alongside rules[]"
+rules = prom.get("rules") or []
+assert rules and rules[0].get("when") == "manual", "promote rules[0] must be when: manual"
+assert rules[0].get("allow_failure") is False, "promote rules[0] must set allow_failure: false"
 assert prom.get("environment", {}).get("name") == "production"
 PYEOF
 then

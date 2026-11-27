@@ -1,6 +1,6 @@
 {
   "name": "python-agent-sandbox",
-  "image": "mcr.microsoft.com/devcontainers/python@sha256:4a5b6c7d8e9f0123456789abcdef0123456789abcdef0123456789abcdef0123",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12@sha256:4c12f5b63120240d923320ddc16fb8a386d4a5e35236f3d0b6e5c2c170355041",
   "remoteUser": "vscode",
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "mounts": [],

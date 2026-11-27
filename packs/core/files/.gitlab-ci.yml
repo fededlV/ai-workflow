@@ -64,9 +64,9 @@ promote:
   # Configure 'production' as a GitLab Protected Environment with required approvers.
   environment:
     name: production
-  when: manual
-  allow_failure: false
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+      when: manual
+      allow_failure: false
   script:
     - make release

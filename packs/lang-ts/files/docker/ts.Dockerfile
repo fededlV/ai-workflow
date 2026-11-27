@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM node:22-alpine@sha256:7c9f4e5b2d3e0f1a2345678901bcdefa2345678901bcdefa2345678901bcdefa AS builder
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS builder
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
@@ -7,7 +7,7 @@ COPY tsconfig.json ./
 COPY src ./src
 RUN npm run build && npm prune --omit=dev
 
-FROM node:22-alpine@sha256:7c9f4e5b2d3e0f1a2345678901bcdefa2345678901bcdefa2345678901bcdefa AS runtime
+FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS runtime
 LABEL org.opencontainers.image.title="ts-service" \
       org.opencontainers.image.description="Hardened non-root Node/TypeScript runtime" \
       org.opencontainers.image.source="https://example.invalid/repo" \
