@@ -436,17 +436,163 @@ def validate_evals(evals_dir: Path) -> int:
     return 0
 
 
+REQUIRED_PACK_KEYS = {
+    "name",
+    "version",
+    "kind",
+    "description",
+    "requires",
+    "exports",
+    "skills",
+    "commands",
+}
+ALLOWED_PACK_KINDS = {"core", "lang", "domain"}
+
+
+def validate_packs(packs_dir: Path, templates_dir: Path, global_rules: Path) -> int:
+    errors: list[str] = []
+    if not packs_dir.is_dir():
+        print(f"FAIL: packs directory not found: {packs_dir}", file=sys.stderr)
+        return 1
+
+    global_prose = extract_prose_lines(global_rules.read_text(encoding="utf-8")) if global_rules.is_file() else set()
+    base_template_paths: set[str] = set()
+    if templates_dir.is_dir():
+        for tf in templates_dir.rglob("*"):
+            if tf.is_file():
+                base_template_paths.add(tf.relative_to(templates_dir).as_posix())
+
+    manifests: dict[str, dict[str, Any]] = {}
+    exported_owners: dict[str, str] = {}
+
+    for pdir in sorted(packs_dir.iterdir()):
+        if not pdir.is_dir() or pdir.name.startswith("_"):
+            continue
+        mfile = pdir / "pack.json"
+        if not mfile.is_file():
+            errors.append(f"packs/{pdir.name}: missing pack.json")
+            continue
+        try:
+            data = json.loads(mfile.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append(f"packs/{pdir.name}/pack.json: invalid JSON ({exc})")
+            continue
+        if not isinstance(data, dict):
+            errors.append(f"packs/{pdir.name}/pack.json: must be a JSON object")
+            continue
+        missing = REQUIRED_PACK_KEYS - set(data.keys())
+        if missing:
+            errors.append(f"packs/{pdir.name}/pack.json: missing required keys {sorted(missing)}")
+            continue
+        pname = data["name"]
+        if pname != pdir.name:
+            errors.append(f"packs/{pdir.name}/pack.json: name '{pname}' != directory '{pdir.name}'")
+        if not isinstance(data["version"], str) or not SEMVER_RE.match(data["version"]):
+            errors.append(f"packs/{pname}/pack.json: invalid SemVer '{data['version']}'")
+        if data["kind"] not in ALLOWED_PACK_KINDS:
+            errors.append(f"packs/{pname}/pack.json: invalid kind '{data['kind']}'")
+        if not isinstance(data["description"], str) or not data["description"].strip():
+            errors.append(f"packs/{pname}/pack.json: description must be non-empty")
+        if not isinstance(data["requires"], list) or not all(isinstance(r, str) for r in data["requires"]):
+            errors.append(f"packs/{pname}/pack.json: requires must be a list of strings")
+        if not isinstance(data["exports"], list) or not all(isinstance(e, str) for e in data["exports"]):
+            errors.append(f"packs/{pname}/pack.json: exports must be a list of strings")
+        if not isinstance(data["skills"], list) or not all(isinstance(s, str) for s in data["skills"]):
+            errors.append(f"packs/{pname}/pack.json: skills must be a list of strings")
+        if not isinstance(data["commands"], dict):
+            errors.append(f"packs/{pname}/pack.json: commands must be a JSON object")
+
+        manifests[pname] = data
+
+        # Validate exports exist and do not collide with other packs or base templates/
+        files_root = pdir / "files"
+        for exp in data.get("exports", []):
+            norm_exp = exp.lstrip("/")
+            if ".." in Path(norm_exp).parts:
+                errors.append(f"packs/{pname}: export path contains '..': {exp}")
+                continue
+            src = files_root / norm_exp
+            if not src.is_file():
+                errors.append(f"packs/{pname}: declared export missing on disk: files/{norm_exp}")
+            if norm_exp in base_template_paths:
+                errors.append(f"packs/{pname}: export '{norm_exp}' collides with base templates/")
+            elif norm_exp in exported_owners:
+                errors.append(
+                    f"packs/{pname}: export '{norm_exp}' collides with pack '{exported_owners[norm_exp]}'"
+                )
+            else:
+                exported_owners[norm_exp] = pname
+            if src.is_file() and src.suffix.lower() == ".md":
+                dups = sorted(global_prose & extract_prose_lines(src.read_text(encoding="utf-8")))
+                for d in dups:
+                    errors.append(f"packs/{pname}/files/{norm_exp}: duplicate prose vs GLOBAL_RULES.md: {d!r}")
+
+        # Validate pack-scoped skills (<= 40 lines, valid frontmatter, zero duplication)
+        for sname in data.get("skills", []):
+            sfile = pdir / "skills" / sname / "SKILL.md"
+            if not sfile.is_file():
+                errors.append(f"packs/{pname}: declared skill missing: skills/{sname}/SKILL.md")
+                continue
+            raw_s = sfile.read_text(encoding="utf-8")
+            if len(raw_s.splitlines()) > 40:
+                errors.append(f"packs/{pname}/skills/{sname}/SKILL.md exceeds 40 lines ({len(raw_s.splitlines())})")
+            try:
+                smeta, _ = split_frontmatter(raw_s)
+                if smeta.get("name") != sname:
+                    errors.append(f"packs/{pname}/skills/{sname}/SKILL.md: name '{smeta.get('name')}' != '{sname}'")
+            except Exception as exc:
+                errors.append(f"packs/{pname}/skills/{sname}/SKILL.md: {exc}")
+            dups = sorted(global_prose & extract_prose_lines(raw_s))
+            for d in dups:
+                errors.append(f"packs/{pname}/skills/{sname}/SKILL.md: duplicate prose vs GLOBAL_RULES.md: {d!r}")
+
+    if "core" not in manifests:
+        errors.append("packs/core/pack.json is required")
+
+    # Verify requires references exist & graph is acyclic (DFS 3-color)
+    for pname, data in manifests.items():
+        for req in data.get("requires", []):
+            if req not in manifests:
+                errors.append(f"packs/{pname}: requires unknown pack '{req}'")
+
+    color: dict[str, int] = {}
+
+    def dfs(node: str) -> None:
+        color[node] = 1
+        for nxt in manifests.get(node, {}).get("requires", []):
+            if nxt not in manifests:
+                continue
+            if color.get(nxt) == 1:
+                errors.append(f"requires cycle detected involving '{node}' -> '{nxt}'")
+            elif color.get(nxt, 0) == 0:
+                dfs(nxt)
+        color[node] = 2
+
+    for pname in sorted(manifests):
+        if color.get(pname, 0) == 0:
+            dfs(pname)
+
+    if errors:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        return 1
+
+    print(f"PASS: packs schema validation ({len(manifests)} pack(s), 0 cycles, 0 collisions)")
+    return 0
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate AI-Workflow v2.7 schemas.")
+    parser = argparse.ArgumentParser(description="Validate AI-Workflow v3.0 schemas.")
     parser.add_argument("--prompts", action="store_true", help="Validate prompts/ files")
     parser.add_argument("--prompts-dir", type=Path, default=None, help="Override prompts directory")
     parser.add_argument("--plugin-dir", type=Path, default=None, help="Override sdlc-studio plugin directory")
     parser.add_argument("--evals", action="store_true", help="Validate evals/prompts/ JSONL golden sets")
+    parser.add_argument("--packs", action="store_true", help="Validate packs/*/pack.json manifests")
     parser.add_argument("--skills", action="store_true", help="Validate sdlc-studio plugin & skills (T4)")
     parser.add_argument("--no-duplication", action="store_true", help="Check zero prose duplication (T4)")
     args = parser.parse_args()
 
-    run_all = not args.prompts and not args.skills and not args.no_duplication and not args.evals
+    run_all = not args.prompts and not args.skills and not args.no_duplication and not args.evals and not args.packs
     plugin_dir = args.plugin_dir or Path(
         os.environ.get("AI_WORKFLOW_PLUGIN_DIR", str(REPO_ROOT / "plugins" / "sdlc-studio"))
     )
@@ -463,6 +609,9 @@ def main() -> int:
     if run_all or args.evals:
         evals_dir = Path(os.environ.get("AI_WORKFLOW_EVALS_DIR", str(REPO_ROOT / "evals" / "prompts")))
         rc = max(rc, validate_evals(evals_dir))
+    if run_all or args.packs:
+        packs_dir = Path(os.environ.get("AI_WORKFLOW_PACKS_DIR", str(REPO_ROOT / "packs")))
+        rc = max(rc, validate_packs(packs_dir, REPO_ROOT / "templates", REPO_ROOT / "GLOBAL_RULES.md"))
     return rc
 
 

@@ -1,0 +1,21 @@
+{
+  "name": "core",
+  "version": "3.0.0",
+  "kind": "core",
+  "description": "Core multi-agent SDLC workflow pack providing shared editor defaults, CI pipelines, release automation, and pack-scoped DevOps guidance.",
+  "requires": [],
+  "exports": [],
+  "skills": [],
+  "commands": {
+    "setup": "just setup || make setup",
+    "lint": "just lint || make lint",
+    "fmt": "just fmt || make fmt",
+    "test": "just test || make test",
+    "test-diff": "just test-diff || make test-diff",
+    "build": "just build || make build",
+    "scan": "just scan || make scan",
+    "e2e": "just e2e || make e2e",
+    "release": "just release || make release",
+    "doctor": "ai-workflow doctor --project ."
+  }
+}
