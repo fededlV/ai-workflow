@@ -164,5 +164,33 @@ else
     fail "S1.4: project-bootstrap overwrote existing files"
 fi
 
+# 9. Spec 005 S5.1: STRIDE & C4 optional templates (positive + negative verification)
+validate_stride_template() {
+    local f="$1"
+    [ -f "$f" ] || return 1
+    for heading in "### Spoofing" "### Tampering" "### Repudiation" "### Information Disclosure" "### Denial of Service" "### Elevation of Privilege"; do
+        grep -Fq "$heading" "$f" || return 1
+    done
+    grep -Fq "Mitigation Status" "$f" || return 1
+    return 0
+}
+
+STRIDE_TPL="$REPO_ROOT/templates-optional/architect/threat-model-stride.md"
+C4_TPL="$REPO_ROOT/templates-optional/architect/architecture-c4.md"
+BAD_STRIDE="$TMP_DIR/bad-stride.md"
+grep -v "Denial of Service" "$STRIDE_TPL" > "$BAD_STRIDE" 2>/dev/null || true
+
+if validate_stride_template "$STRIDE_TPL" \
+    && ! validate_stride_template "$BAD_STRIDE" \
+    && [ -f "$C4_TPL" ] \
+    && grep -Fq '```mermaid' "$C4_TPL" \
+    && grep -Fq "import-linter" "$C4_TPL" \
+    && grep -Fq "dependency-cruiser" "$C4_TPL" \
+    && grep -Fq "ArchUnit" "$C4_TPL"; then
+    pass "S5.1: STRIDE (positive + negative) and C4-as-code + fitness-function templates valid"
+else
+    fail "S5.1: STRIDE or C4 template validation failed"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

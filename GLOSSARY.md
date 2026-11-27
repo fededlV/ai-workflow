@@ -17,3 +17,7 @@ Ubiquitous terminology for the **AI-Workflow v2.5** multi-agent software develop
 - **Reverse-Spec:** Read-only reconstruction of `AGENTS.md`, `GLOSSARY.md`, retroactive ADRs, and Doc-vs-Code Discrepancies for an in-progress repository (`architect/reverse-spec`).
 - **Onboarding Health Audit:** Single-pass 8-axis read-only audit of a legacy/production repository producing an Impact × Effort × Risk backlog, characterization plan, and migration roadmap (`reviewer/health-audit`).
 - **Strangler Fig Plan:** Incremental migration strategy that wraps legacy modules behind tested seams and replaces them slice-by-slice without big-bang rewrites.
+- **Diff Mutation Score:** Percentage of mutants killed exclusively on lines modified in the current diff (`>= 70%` advisory in `v2.7`, blocking in `v3.0`).
+- **STRIDE Threat Model:** Structured six-category security analysis (`Spoofing`, `Tampering`, `Repudiation`, `Information Disclosure`, `Denial of Service`, `Elevation of Privilege`) required for Tier 3 specifications.
+- **Architecture Fitness Function:** Automated, repeatable test (`import-linter`, `dependency-cruiser`, `ArchUnit`) enforcing structural boundaries in CI.
+- **Prompt Golden Set:** Versioned JSONL fixture suite (`evals/prompts/<role>/<task>.jsonl`) with deterministic `expected_findings` and `must_not_miss` assertions used to catch prompt regressions offline.
