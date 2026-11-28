@@ -30,3 +30,6 @@ Ubiquitous terminology for the **AI-Workflow v2.5** multi-agent software develop
 - **MCP Allowlist (`policies/mcp-allowlist.json`):** Per-agent approved MCP server inventory and launcher pinning policy verified read-only by `ai-workflow doctor --global`.
 - **Prompt-Injection Isolation (`<untrusted_data>`):** Mechanical wrapping of external untrusted text via `ai-delegate --untrusted-file` with closing-delimiter injection rejection and explicit skill-level data-vs-instruction rules.
 - **Role-Permission Matrix (`policies/role-permissions.json`):** Schema-validated 11-role permission contract enforced fail-closed by `bin/ai-delegate` with an immutable `plan` floor for `reviewer` and `architect`.
+- **Plan-Only IaC Boundary:** Mechanical `PreToolUse` and CI guardrail permitting agents to run `fmt`/`validate`/`plan` while strictly blocking `apply`, `destroy`, state mutations, and wrapped IaC executions.
+- **Policy-as-Code Gate:** Automated static verification of IaC plans and manifests (`Checkov`, `OPA/Conftest`) blocking public storage, wildcard IAM (`*:*`), and unencrypted volumes before merge.
+- **FinOps Cost Diff:** Pull-request infrastructure spend delta estimation (`Infracost`) paired with budget alerts to prevent unexpected cloud cost regressions.

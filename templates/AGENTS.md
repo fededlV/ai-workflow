@@ -32,6 +32,7 @@ Dockerfile*
 infra/**
 terraform/**
 k8s/**
+helm/**
 ```
 
 - Authentication, authorization, permissions, credentials, and secrets handling

@@ -10,9 +10,10 @@
     "infra/backend.tf.example",
     "infra/docker-compose.local.yml",
     "infra/.checkov.yaml",
-    "infra/policy/iac_security.rego"
+    "infra/policy/iac_security.rego",
+    "docs/cloud-readiness-checklist.md"
   ],
-  "skills": [],
+  "skills": ["sdlc-cloud-iac"],
   "commands": {
     "plan": "tofu -chdir=infra plan -input=false",
     "validate": "tofu -chdir=infra validate && checkov -d infra --config-file infra/.checkov.yaml"

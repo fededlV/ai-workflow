@@ -37,3 +37,7 @@ When a newly promoted or `pending_review` version `v(n)` is used across two cons
 - `ai-workflow prompts review [<role/task> --approve <vN> | --reject <vN>]`
 - `ai-workflow prompts eval <role/task> [--dry-run] [--runner-cmd <cmd>] [--record]`
 - `ai-workflow prompts check-boundary <base-ref>` (enforces writes stay strictly inside `prompts/**`)
+
+## Domain & Role Audit Prompts
+
+- `reviewer/cloud-iac-audit`: read-only OpenTofu/Kubernetes/Helm security, OIDC, IAM, HA/DR, and FinOps audit (`plan` mode).
