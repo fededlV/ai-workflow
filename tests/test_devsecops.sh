@@ -180,5 +180,31 @@ else
     fail "S6.6: anti-slopsquatting failed (typo=$rc_typo real=$rc_real vue=$rc_vue)"
 fi
 
+# S6.9: Offline CycloneDX SBOM validator (valid + 3 negative fixtures asserting exit 1 + SBOM_INVALID)
+SBOM_VAL="$REPO_ROOT/scripts/validate_sbom.py"
+cat > "$TMP_DIR/sbom_ok.json" << 'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.5","components":[{"type":"library","name":"requests","version":"2.32.3"}]}
+EOF
+cat > "$TMP_DIR/sbom_bad_fmt.json" << 'EOF'
+{"bomFormat":"SPDX","specVersion":"2.3","components":[{"name":"a","version":"1.0"}]}
+EOF
+cat > "$TMP_DIR/sbom_empty_comp.json" << 'EOF'
+{"bomFormat":"CycloneDX","specVersion":"1.5","components":[]}
+EOF
+printf '{bad json\n' > "$TMP_DIR/sbom_malformed.json"
+
+s69_ok=1
+python3 -B "$SBOM_VAL" "$TMP_DIR/sbom_ok.json" >/dev/null || s69_ok=0
+for bad_f in sbom_bad_fmt.json sbom_empty_comp.json sbom_malformed.json; do
+    set +e
+    bo="$(python3 -B "$SBOM_VAL" "$TMP_DIR/$bad_f" 2>&1)"
+    brc=$?
+    set -e
+    if [ "$brc" -ne 1 ] || ! printf '%s' "$bo" | grep -Fq "SBOM_INVALID"; then
+        s69_ok=0
+    fi
+done
+[ "$s69_ok" -eq 1 ] && pass "S6.9: CycloneDX SBOM validator passes valid fixture and emits SBOM_INVALID (exit 1) on invalid fixtures" || fail "S6.9: SBOM validator failed"
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
