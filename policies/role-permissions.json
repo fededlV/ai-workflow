@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "roles": {
+    "product": {
+      "mode": "plan",
+      "fs_write": false,
+      "shell_mutate": false,
+      "network": "none",
+      "sandbox_recommended": false
+    },
+    "architect": {
+      "mode": "plan",
+      "fs_write": false,
+      "shell_mutate": false,
+      "network": "none",
+      "sandbox_recommended": false
+    },
+    "ux": {
+      "mode": "plan",
+      "fs_write": false,
+      "shell_mutate": false,
+      "network": "none",
+      "sandbox_recommended": false
+    },
+    "builder": {
+      "mode": "edit",
+      "fs_write": true,
+      "shell_mutate": true,
+      "network": "allowlist",
+      "sandbox_recommended": true
+    },
+    "reviewer": {
+      "mode": "plan",
+      "fs_write": false,
+      "shell_mutate": false,
+      "network": "none",
+      "sandbox_recommended": false
+    },
+    "qa": {
+      "mode": "edit",
+      "fs_write": true,
+      "shell_mutate": false,
+      "network": "allowlist",
+      "sandbox_recommended": true
+    },
+    "devops": {
+      "mode": "plan",
+      "fs_write": false,
+      "shell_mutate": false,
+      "network": "none",
+      "sandbox_recommended": true
+    },
+    "sre": {
+      "mode": "plan",
+      "fs_write": false,
+      "shell_mutate": false,
+      "network": "none",
+      "sandbox_recommended": false
+    },
+    "dba": {
+      "mode": "plan",
+      "fs_write": false,
+      "shell_mutate": false,
+      "network": "none",
+      "sandbox_recommended": false
+    },
+    "tech-writer": {
+      "mode": "plan",
+      "fs_write": false,
+      "shell_mutate": false,
+      "network": "none",
+      "sandbox_recommended": false
+    },
+    "release-manager": {
+      "mode": "plan",
+      "fs_write": false,
+      "shell_mutate": false,
+      "network": "none",
+      "sandbox_recommended": false
+    }
+  }
+}

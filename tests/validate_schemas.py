@@ -590,6 +590,88 @@ def validate_packs(packs_dir: Path, templates_dir: Path, global_rules: Path) -> 
     return 0
 
 
+REQUIRED_ROLES = {
+    "product",
+    "architect",
+    "ux",
+    "builder",
+    "reviewer",
+    "qa",
+    "devops",
+    "sre",
+    "dba",
+    "tech-writer",
+    "release-manager",
+}
+STRICT_PLAN_ROLES = {"reviewer", "architect", "ux", "product"}
+ALLOWED_ROLE_MODES = {"plan", "edit"}
+ALLOWED_ROLE_NETWORKS = {"none", "allowlist", "full"}
+
+
+def validate_policies(policies_dir: Path) -> int:
+    errors: list[str] = []
+    if not policies_dir.is_dir():
+        print(f"FAIL: policies directory not found: {policies_dir}", file=sys.stderr)
+        return 1
+
+    rp_file = policies_dir / "role-permissions.json"
+    if not rp_file.is_file():
+        errors.append(f"Missing policy file: {rp_file}")
+    else:
+        try:
+            data = json.loads(rp_file.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append(f"role-permissions.json: invalid JSON ({exc})")
+            data = None
+        if isinstance(data, dict):
+            if data.get("schema_version") != 1:
+                errors.append(f"role-permissions.json: schema_version must be 1 (got {data.get('schema_version')!r})")
+            roles = data.get("roles")
+            if not isinstance(roles, dict):
+                errors.append("role-permissions.json: 'roles' must be a JSON object")
+            else:
+                missing_r = REQUIRED_ROLES - set(roles.keys())
+                extra_r = set(roles.keys()) - REQUIRED_ROLES
+                if missing_r:
+                    errors.append(f"role-permissions.json: missing roles {sorted(missing_r)}")
+                if extra_r:
+                    errors.append(f"role-permissions.json: unknown roles {sorted(extra_r)}")
+                for rname, cfg in sorted(roles.items()):
+                    if not isinstance(cfg, dict):
+                        errors.append(f"role-permissions.json: role '{rname}' must be an object")
+                        continue
+                    mode = cfg.get("mode")
+                    if mode not in ALLOWED_ROLE_MODES:
+                        errors.append(f"role-permissions.json: role '{rname}' invalid mode {mode!r}")
+                    if rname in STRICT_PLAN_ROLES and mode != "plan":
+                        errors.append(f"role-permissions.json: role '{rname}' must have mode 'plan' (got {mode!r})")
+                    for bkey in ("fs_write", "shell_mutate", "sandbox_recommended"):
+                        if not isinstance(cfg.get(bkey), bool):
+                            errors.append(f"role-permissions.json: role '{rname}'.{bkey} must be boolean")
+                    if cfg.get("network") not in ALLOWED_ROLE_NETWORKS:
+                        errors.append(f"role-permissions.json: role '{rname}'.network invalid: {cfg.get('network')!r}")
+
+    mcp_file = policies_dir / "mcp-allowlist.json"
+    if mcp_file.is_file():
+        try:
+            mdata = json.loads(mcp_file.read_text(encoding="utf-8"))
+            if not isinstance(mdata, dict) or mdata.get("schema_version") != 1:
+                errors.append("mcp-allowlist.json: schema_version must be 1")
+            agents = mdata.get("agents") if isinstance(mdata, dict) else None
+            if not isinstance(agents, dict) or not {"antigravity", "claude"}.issubset(set(agents.keys())):
+                errors.append("mcp-allowlist.json: must define agents.antigravity and agents.claude")
+        except Exception as exc:
+            errors.append(f"mcp-allowlist.json: invalid JSON ({exc})")
+
+    if errors:
+        for err in errors:
+            print(f"FAIL: {err}", file=sys.stderr)
+        return 1
+
+    print("PASS: policies schema validation (role-permissions.json" + (" + mcp-allowlist.json" if mcp_file.is_file() else "") + ")")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Validate AI-Workflow v3.0 schemas.")
     parser.add_argument("--prompts", action="store_true", help="Validate prompts/ files")
@@ -597,11 +679,12 @@ def main() -> int:
     parser.add_argument("--plugin-dir", type=Path, default=None, help="Override sdlc-studio plugin directory")
     parser.add_argument("--evals", action="store_true", help="Validate evals/prompts/ JSONL golden sets")
     parser.add_argument("--packs", action="store_true", help="Validate packs/*/pack.json manifests")
+    parser.add_argument("--policies", action="store_true", help="Validate policies/*.json files")
     parser.add_argument("--skills", action="store_true", help="Validate sdlc-studio plugin & skills (T4)")
     parser.add_argument("--no-duplication", action="store_true", help="Check zero prose duplication (T4)")
     args = parser.parse_args()
 
-    run_all = not args.prompts and not args.skills and not args.no_duplication and not args.evals and not args.packs
+    run_all = not args.prompts and not args.skills and not args.no_duplication and not args.evals and not args.packs and not args.policies
     plugin_dir = args.plugin_dir or Path(
         os.environ.get("AI_WORKFLOW_PLUGIN_DIR", str(REPO_ROOT / "plugins" / "sdlc-studio"))
     )
@@ -621,6 +704,9 @@ def main() -> int:
     if run_all or args.packs:
         packs_dir = Path(os.environ.get("AI_WORKFLOW_PACKS_DIR", str(REPO_ROOT / "packs")))
         rc = max(rc, validate_packs(packs_dir, REPO_ROOT / "templates", REPO_ROOT / "GLOBAL_RULES.md"))
+    if run_all or args.policies:
+        policies_dir = Path(os.environ.get("AI_WORKFLOW_POLICIES_DIR", str(REPO_ROOT / "policies")))
+        rc = max(rc, validate_policies(policies_dir))
     return rc
 
 

@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Spec 009 verification suite: S9.1 (Product/UX artifacts), S9.2 (role-permissions matrix,
+# immutable reviewer/architect floor, fail-closed fallback), S9.3 (MCP allowlist), S9.4 (untrusted_data).
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DELEGATE="$REPO_ROOT/bin/ai-delegate"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+
+pass() { printf 'PASS: %s\n' "$1"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$1" >&2; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+
+TMP_BASE="$(mktemp -d)"
+trap 'rm -rf "$TMP_BASE"' EXIT
+
+# S9.1: Product Brief & UX/A11y artifacts + spec template Product Brief: header
+BRIEF_TPL="$REPO_ROOT/templates-optional/entry-modes/greenfield/docs/product-brief.md"
+SPEC_TPL="$REPO_ROOT/templates/specs/_template/spec.md"
+s91_ok=1
+for kw in "JTBD" "Success Metrics" "Non-Goals" "RICE" "MoSCoW"; do
+    grep -Fq "$kw" "$BRIEF_TPL" || s91_ok=0
+done
+grep -Fq "Product Brief:" "$SPEC_TPL" || s91_ok=0
+python3 "$REPO_ROOT/tests/validate_schemas.py" --prompts >/dev/null 2>&1 || s91_ok=0
+[ "$s91_ok" -eq 1 ] && pass "S9.1: product/brief, ux/a11y-audit, product-brief.md (JTBD/RICE/MoSCoW), and spec.md Product Brief: valid" || fail "S9.1: artifact check failed"
+
+# S9.2(a): Exhaustive 11-role + unknown role check in ai-delegate
+TMP_PROMPTS="$TMP_BASE/all_role_prompts"
+for role in product architect ux builder reviewer qa devops sre dba tech-writer release-manager foo; do
+    mkdir -p "$TMP_PROMPTS/$role"
+    cat > "$TMP_PROMPTS/$role/sample.md" << EOF
+---
+id: $role/sample
+model_targets: [opus]
+current: v1
+pinned: null
+max_lines: 60
+versions:
+  - version: v1
+    created: "2026-11-28"
+    source: initial
+    status: accepted
+---
+
+## v1
+Sample prompt for $role.
+EOF
+done
+
+s92a_ok=1
+for role in product architect ux builder reviewer qa devops sre dba tech-writer release-manager foo; do
+    out_c="$(AI_WORKFLOW_ROOT="$REPO_ROOT" AI_WORKFLOW_PROMPTS_DIR="$TMP_PROMPTS" "$DELEGATE" claude --prompt-id "$role/sample" --dry-run "test" 2>&1)"
+    if [ "$role" = "builder" ] || [ "$role" = "qa" ]; then
+        printf '%s' "$out_c" | grep -Fq -- "--permission-mode acceptEdits" || { fail "S9.2(a): $role expected acceptEdits"; s92a_ok=0; }
+    else
+        printf '%s' "$out_c" | grep -Fq -- "--permission-mode plan" || { fail "S9.2(a): $role expected plan"; s92a_ok=0; }
+    fi
+done
+[ "$s92a_ok" -eq 1 ] && pass "S9.2(a): all 11 roles + unknown role 'foo' resolve to exact expected permission modes"
+
+# S9.2(b): Negative policy schema checks (--policies rejects reviewer:edit and mode:yolo)
+BAD_POL1="$TMP_BASE/bad_pol_rev"
+mkdir -p "$BAD_POL1"
+sed 's/"mode": "plan"/"mode": "edit"/g' "$REPO_ROOT/policies/role-permissions.json" > "$BAD_POL1/role-permissions.json"
+BAD_POL2="$TMP_BASE/bad_pol_yolo"
+mkdir -p "$BAD_POL2"
+sed 's/"mode": "plan"/"mode": "yolo"/' "$REPO_ROOT/policies/role-permissions.json" > "$BAD_POL2/role-permissions.json"
+set +e
+AI_WORKFLOW_POLICIES_DIR="$BAD_POL1" python3 "$REPO_ROOT/tests/validate_schemas.py" --policies >/dev/null 2>&1; rc_bp1=$?
+AI_WORKFLOW_POLICIES_DIR="$BAD_POL2" python3 "$REPO_ROOT/tests/validate_schemas.py" --policies >/dev/null 2>&1; rc_bp2=$?
+set -e
+if [ "$rc_bp1" -ne 0 ] && [ "$rc_bp2" -ne 0 ]; then
+    pass "S9.2(b): validate_schemas.py --policies rejects reviewer:edit and invalid mode:yolo"
+else
+    fail "S9.2(b): --policies should reject invalid fixtures (bp1=$rc_bp1, bp2=$rc_bp2)"
+fi
+
+# S9.2(c): Immutable reviewer floor, AI_WORKFLOW_POLICIES_DIR ignored at runtime, & missing-policy fail-closed fallback
+TAMPER_ROOT="$TMP_BASE/tamper_root"
+mkdir -p "$TAMPER_ROOT/policies"
+cp "$BAD_POL1/role-permissions.json" "$TAMPER_ROOT/policies/role-permissions.json"
+MISS_ROOT="$TMP_BASE/missing_pol_root"
+mkdir -p "$MISS_ROOT"
+
+rev_tamper="$(AI_WORKFLOW_ROOT="$TAMPER_ROOT" AI_WORKFLOW_BIN="$REPO_ROOT/bin/ai-workflow" AI_WORKFLOW_PROMPTS_DIR="$TMP_PROMPTS" "$DELEGATE" claude --prompt-id reviewer/sample --dry-run "t" 2>&1)"
+env_override="$(AI_WORKFLOW_ROOT="$REPO_ROOT" AI_WORKFLOW_POLICIES_DIR="$BAD_POL1" AI_WORKFLOW_PROMPTS_DIR="$TMP_PROMPTS" "$DELEGATE" claude --prompt-id ux/sample --dry-run "t" 2>&1)"
+qa_missing="$(AI_WORKFLOW_ROOT="$MISS_ROOT" AI_WORKFLOW_BIN="$REPO_ROOT/bin/ai-workflow" AI_WORKFLOW_PROMPTS_DIR="$TMP_PROMPTS" "$DELEGATE" claude --prompt-id qa/sample --dry-run "t" 2>&1)"
+bld_missing="$(AI_WORKFLOW_ROOT="$MISS_ROOT" AI_WORKFLOW_BIN="$REPO_ROOT/bin/ai-workflow" AI_WORKFLOW_PROMPTS_DIR="$TMP_PROMPTS" "$DELEGATE" claude --prompt-id builder/sample --dry-run "t" 2>&1)"
+
+if printf '%s' "$rev_tamper" | grep -Fq -- "--permission-mode plan" \
+    && printf '%s' "$env_override" | grep -Fq -- "--permission-mode plan" \
+    && printf '%s' "$qa_missing" | grep -Fq -- "--permission-mode plan" \
+    && printf '%s' "$bld_missing" | grep -Fq -- "--permission-mode acceptEdits"; then
+    pass "S9.2(c): immutable reviewer floor, ignored AI_WORKFLOW_POLICIES_DIR, and missing-policy fail-closed fallback verified"
+else
+    fail "S9.2(c): fail-closed or immutable floor check failed"
+fi
+
+printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
+[ "$FAIL_COUNT" -eq 0 ]

@@ -206,16 +206,69 @@ SYS_PROMPT_TMP="$(mktemp)"
 trap 'rm -f "$SYS_PROMPT_TMP"' EXIT
 "$AI_WF_BIN" prompts resolve "$PROMPT_ID" > "$SYS_PROMPT_TMP"
 
-# Role-scoped permission modes (never --dangerously-skip-permissions or --yolo)
+# Role-scoped permission modes driven by policies/role-permissions.json
+# Hard floor: reviewer & architect are ALWAYS plan; missing/invalid policy fails closed (only builder -> edit).
+# Intentionally ignores AI_WORKFLOW_POLICIES_DIR at runtime to prevent env-override privilege escalation.
 PROMPT_ROLE="${PROMPT_ID%%/*}"
-CLAUDE_PERM_MODE="acceptEdits"
-AGY_MODE="accept-edits"
-case "$PROMPT_ROLE" in
-    reviewer|architect)
-        CLAUDE_PERM_MODE="plan"
-        AGY_MODE="plan"
-        ;;
-esac
+RESOLVED_ROLE_MODE="$(python3 -B - "$AI_WF_ROOT/policies/role-permissions.json" "$PROMPT_ROLE" << 'PYEOF'
+import json, sys
+from pathlib import Path
+
+pfile = Path(sys.argv[1])
+role = sys.argv[2]
+
+# Immutable security floor (AGENTS.md Never rule)
+if role in ("reviewer", "architect"):
+    print("plan")
+    raise SystemExit(0)
+
+fallback = "edit" if role == "builder" else "plan"
+if not pfile.is_file():
+    print(fallback)
+    raise SystemExit(0)
+
+try:
+    data = json.loads(pfile.read_text(encoding="utf-8"))
+except Exception:
+    print(fallback)
+    raise SystemExit(0)
+
+if not isinstance(data, dict) or data.get("schema_version") != 1:
+    print(fallback)
+    raise SystemExit(0)
+
+roles = data.get("roles")
+if not isinstance(roles, dict):
+    print(fallback)
+    raise SystemExit(0)
+
+entry = roles.get(role)
+if not isinstance(entry, dict):
+    print("plan")
+    raise SystemExit(0)
+
+req_bools = ("fs_write", "shell_mutate", "sandbox_recommended")
+mode = entry.get("mode")
+net = entry.get("network")
+if (
+    mode not in ("plan", "edit")
+    or net not in ("none", "allowlist", "full")
+    or any(not isinstance(entry.get(k), bool) for k in req_bools)
+):
+    print(fallback)
+    raise SystemExit(0)
+
+print(mode)
+PYEOF
+)"
+
+if [ "$RESOLVED_ROLE_MODE" = "edit" ]; then
+    CLAUDE_PERM_MODE="acceptEdits"
+    AGY_MODE="accept-edits"
+else
+    CLAUDE_PERM_MODE="plan"
+    AGY_MODE="plan"
+fi
 
 # Worktree setup / validation
 EXEC_CWD="$PWD"
@@ -310,17 +363,17 @@ update_handoff() {
     [ -n "$HANDOFF_FILE" ] || return 0
     local today
     today="$(date +%Y-%m-%d)"
-    python3 - "$HANDOFF_FILE" "$TASK_ID" "$AGENT" "${MODEL:--}" "${sess_id:--}" "$WT_LABEL" "$today" "$PROMPT_META" "$PROMPT_ROLE" << 'PYEOF'
+    python3 - "$HANDOFF_FILE" "$TASK_ID" "$AGENT" "${MODEL:--}" "${sess_id:--}" "$WT_LABEL" "$today" "$PROMPT_META" "$RESOLVED_ROLE_MODE" << 'PYEOF'
 import os, sys, tempfile
 from pathlib import Path
 
 handoff_path = Path(sys.argv[1])
-task_id, agent, model, sess_id, wt_label, today, prompt_meta, role = sys.argv[2:10]
+task_id, agent, model, sess_id, wt_label, today, prompt_meta, role_mode = sys.argv[2:10]
 
 lines = handoff_path.read_text(encoding="utf-8").splitlines()
 new_session_row = f"| {task_id} | {agent} | {model} | {sess_id} | {wt_label} | {today} |"
-builder_m = model if role in ("builder", "qa") else "-"
-verifier_m = model if role in ("reviewer", "architect") else "-"
+builder_m = model if role_mode == "edit" else "-"
+verifier_m = model if role_mode == "plan" else "-"
 new_prompt_row = f"| {task_id} | {prompt_meta} | {builder_m} | {verifier_m} | - | - |"
 
 def is_placeholder(row: str) -> bool:
