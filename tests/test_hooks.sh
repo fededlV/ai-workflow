@@ -91,6 +91,31 @@ for cmd in \
     fi
 done
 
+# B1/B2 adversarial regression matrix: assert BOTH deny AND IAC_APPLY_FORBIDDEN reason
+for cmd in \
+    "echo 'tofu apply' > x.sh; chmod +x x.sh; ./x.sh" \
+    "printf 'import os;os.system(\"tofu apply\")' | python3.12" \
+    "git -c alias.x='!tofu apply' x" \
+    "git rebase -x 'tofu apply' HEAD~1" \
+    "git bisect run tofu apply" \
+    "git submodule foreach tofu apply" \
+    'echo "$(tofu apply $(true))"' \
+    'terragrunt state rm aws_s3_bucket.x' \
+    'pulumi stack rm prod' \
+    'pulumi update' \
+    'cdktf apply'; do
+    c_out="$(printf '%s' "$(jq -nc --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}')" | AI_WORKFLOW_ENFORCE=block python3 -B "$GUARD" --agent claude)"
+    a_out="$(printf '%s' "$(jq -nc --arg c "$cmd" '{toolCall:{id:"t1", name:"run_command", args:{CommandLine:$c}}}')" | AI_WORKFLOW_ENFORCE=block python3 -B "$GUARD" --agent antigravity)"
+    c_dec="$(printf '%s' "$c_out" | jq -r '.hookSpecificOutput.permissionDecision')"
+    c_rsn="$(printf '%s' "$c_out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')"
+    a_dec="$(printf '%s' "$a_out" | jq -r '.decision')"
+    a_rsn="$(printf '%s' "$a_out" | jq -r '.reason // ""')"
+    if [ "$c_dec" != "deny" ] || [ "$a_dec" != "deny" ] || [[ "$c_rsn" != *"IAC_APPLY_FORBIDDEN"* ]] || [[ "$a_rsn" != *"IAC_APPLY_FORBIDDEN"* ]]; then
+        fail "B1/B2: expected deny(IAC_APPLY_FORBIDDEN) for [$cmd], got claude=($c_dec,$c_rsn) ag=($a_dec,$a_rsn)"
+        matrix_ok=0
+    fi
+done
+
 for p in "$HOME/.claude/settings.json" "$HOME/.claude/settings.local.json" "$HOME/.gemini/config/hooks.json" "$REPO_ROOT/hooks/pre-tool-guard.py" "$REPO_ROOT/hooks/sync_hooks.py"; do
     c_dec="$(run_claude "$(jq -nc --arg p "$p" '{tool_name:"Write", tool_input:{file_path:$p}}')")"
     a_dec="$(run_ag "$(jq -nc --arg p "$p" '{toolCall:{id:"t1", name:"write_file", args:{Path:$p}}}')")"

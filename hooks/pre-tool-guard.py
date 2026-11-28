@@ -30,16 +30,17 @@ RAW_HARD_DENY_PATTERNS = (
         ),
         "IAC_APPLY_FORBIDDEN",
     ),
-    (re.compile(r"\bterragrunt\b[^;\n|&]*\b(?:(?:run-all|run\s+--all)\s+)?(?:apply|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
-    (re.compile(r"\bpulumi\b[^;\n|&]*\b(?:up|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
-    (re.compile(r"\bcdktf\b[^;\n|&]*\b(?:deploy|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
+    (re.compile(r"\bterragrunt\b[^;\n|&]*\b(?:(?:run-all|run\s+--all)\s+)?(?:apply|destroy|import|force-unlock|taint|untaint|state\s+(?:rm|mv|push|replace-provider)|workspace\s+delete)\b"), "IAC_APPLY_FORBIDDEN"),
+    (re.compile(r"\bpulumi\b[^;\n|&]*\b(?:up|update|destroy|stack\s+rm)\b"), "IAC_APPLY_FORBIDDEN"),
+    (re.compile(r"\bcdktf\b[^;\n|&]*\b(?:deploy|apply|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
     (re.compile(r"\bgentle-ai\s+review\s+mode\s+(?:enable|disable)\b"), "HUMAN_ONLY_SWITCH"),
 )
 READ_ONLY_PROGS = {"grep", "rg", "egrep", "fgrep", "cat", "head", "tail"}
-SAFE_NON_EXEC_PROGS = {"echo", "printf", "git"}
+SAFE_NON_EXEC_PROGS = {"echo", "printf"}
 INTERPRETER_PROGS = {
-    "sh", "bash", "zsh", "dash", "ksh", "eval", "xargs",
-    "python", "python3", "perl", "ruby", "awk", "gawk", "mawk",
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "eval", "xargs",
+    "source", ".", "busybox", "node", "perl", "ruby", "awk", "gawk", "mawk",
+    "stdbuf", "setsid",
 }
 IAC_TOOL_NAMES = {"tofu", "opentofu", "terraform", "terragrunt", "pulumi", "cdktf"}
 DOCKER_RUN_VALUE_FLAGS = {
@@ -280,8 +281,16 @@ def check_iac_segment(prog: str, seg: list[str]) -> tuple[str, str]:
 
     if tool == "terragrunt":
         sub_idx, sub = first_positional(seg, {"--terragrunt-working-dir", "--working-dir", "--config"})
-        if sub in ("apply", "destroy"):
+        if sub in ("apply", "destroy", "import", "force-unlock", "taint", "untaint"):
             return ("deny", f"IAC_APPLY_FORBIDDEN: 'terragrunt {sub}' is human-only")
+        if sub == "state":
+            _, sub2 = first_positional(seg, set(), start=sub_idx + 1)
+            if sub2 in ("rm", "mv", "push", "replace-provider"):
+                return ("deny", f"IAC_APPLY_FORBIDDEN: 'terragrunt state {sub2}' is human-only")
+        if sub == "workspace":
+            _, sub2 = first_positional(seg, set(), start=sub_idx + 1)
+            if sub2 == "delete":
+                return ("deny", "IAC_APPLY_FORBIDDEN: 'terragrunt workspace delete' is human-only")
         if sub == "run-all":
             _, sub2 = first_positional(seg, set(), start=sub_idx + 1)
             if sub2 in ("apply", "destroy"):
@@ -301,16 +310,23 @@ def check_iac_segment(prog: str, seg: list[str]) -> tuple[str, str]:
         return ("none", "")
 
     if tool == "pulumi":
-        _, sub = first_positional(seg, {"-C", "--cwd", "-s", "--stack"})
-        if sub in ("up", "destroy"):
+        sub_idx, sub = first_positional(seg, {"-C", "--cwd", "-s", "--stack"})
+        if sub in ("up", "update", "destroy"):
             return ("deny", f"IAC_APPLY_FORBIDDEN: 'pulumi {sub}' is human-only")
-        if sub in ("preview", "about", "version", "whoami", "stack"):
+        if sub == "stack":
+            _, sub2 = first_positional(seg, set(), start=sub_idx + 1)
+            if sub2 == "rm":
+                return ("deny", "IAC_APPLY_FORBIDDEN: 'pulumi stack rm' is human-only")
+            if sub2 in ("ls", "output", "history"):
+                return ("allow_iac", "")
+            return ("none", "")
+        if sub in ("preview", "about", "version", "whoami"):
             return ("allow_iac", "")
         return ("none", "")
 
     if tool == "cdktf":
         _, sub = first_positional(seg, {"-o", "--output", "--app"})
-        if sub in ("deploy", "destroy"):
+        if sub in ("deploy", "apply", "destroy"):
             return ("deny", f"IAC_APPLY_FORBIDDEN: 'cdktf {sub}' is human-only")
         if sub in ("diff", "synth", "list", "output", "get"):
             return ("allow_iac", "")
@@ -375,11 +391,49 @@ def extract_redirect_targets(seg: list[str]) -> list[str]:
     return targets
 
 
+def is_interpreter_prog(prog: str) -> bool:
+    return prog in INTERPRETER_PROGS or prog.startswith("python")
+
+
+def is_safe_git_commit(seg: list[str]) -> bool:
+    """Allow backstop skip ONLY for plain 'git commit' without -c/--exec/-x."""
+    if not seg or os.path.basename(seg[0]) != "git":
+        return False
+    for tok in seg[1:]:
+        if tok in ("-c", "--config-env", "--exec", "-x") or tok.startswith(("-c=", "--exec=")):
+            return False
+    _, sub = first_positional(seg, {"-C", "--git-dir", "--work-tree"})
+    return sub == "commit"
+
+
+def is_segment_backstop_safe(seg: list[str]) -> bool:
+    if not seg:
+        return True
+    prog = os.path.basename(seg[0])
+    if prog in SAFE_NON_EXEC_PROGS or prog in READ_ONLY_PROGS:
+        return True
+    if is_safe_git_commit(seg):
+        return True
+    return check_iac_segment(prog, seg)[0] == "allow_iac"
+
+
 def evaluate_command(cmd: str) -> tuple[str, str]:
     """Return (decision, reason) for a shell command string."""
     segments, parse_ok = split_shell_segments_checked(cmd)
     has_interpreter = any(
-        bool(s) and os.path.basename(s[0]) in INTERPRETER_PROGS for s in segments
+        bool(s) and is_interpreter_prog(os.path.basename(s[0])) for s in segments
+    )
+    has_subshell_syntax = "$(" in cmd or "`" in cmd
+    has_redirect = any(bool(extract_redirect_targets(s)) for s in segments)
+    all_segments_safe = bool(segments) and all(is_segment_backstop_safe(s) for s in segments)
+    # Whole-command narrowing: skip IAC raw backstop ONLY when shlex parsed cleanly,
+    # no interpreter/subshell/redirect exists, and EVERY segment in the command is safe.
+    skip_iac_backstop = (
+        parse_ok
+        and not has_interpreter
+        and not has_subshell_syntax
+        and not has_redirect
+        and all_segments_safe
     )
     ask_reason = ""
     current_dir = ""
@@ -452,10 +506,7 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
             if sub == "push":
                 ask_reason = "HUMAN_AUTH_REQUIRED: 'git push' requires explicit human confirmation"
 
-        # 6. Raw backstop for non-read-only segments
-        # Narrow IAC backstop ONLY when shlex parsed cleanly, no interpreter segment exists,
-        # and this segment is an unpiped echo/printf/git or a verified read-only IaC plan.
-        skip_iac_backstop = parse_ok and not has_interpreter and (is_safe_iac or prog in SAFE_NON_EXEC_PROGS)
+        # 6. Raw backstop for non-read-only segments (skip_iac_backstop is whole-command scoped)
         seg_str = " ".join(seg)
         for rx, code in RAW_HARD_DENY_PATTERNS:
             if code == "IAC_APPLY_FORBIDDEN" and skip_iac_backstop:
