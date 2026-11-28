@@ -1,0 +1,12 @@
+# Checkov Policy-as-Code configuration for OpenTofu/Terraform & Docker/K8s manifests.
+framework:
+  - terraform
+  - dockerfile
+  - kubernetes
+compact: true
+quiet: false
+soft-fail: false
+download-external-modules: false
+skip-path:
+  - .terraform
+  - .tofu

@@ -1,0 +1,31 @@
+# Copy to backend.tf and configure OIDC-authenticated remote state when targeting a cloud.
+# Never commit static cloud credentials; authenticate via OIDC / Workload Identity.
+
+terraform {
+  encryption {
+    key_provider "pbkdf2" "state_passphrase" {
+      # Supply TF_VAR_state_passphrase via CI secret / KMS at runtime; never hardcode.
+      passphrase = var.state_passphrase
+    }
+
+    method "aes_gcm" "state_cipher" {
+      keys = key_provider.pbkdf2.state_passphrase
+    }
+
+    state {
+      method   = method.aes_gcm.state_cipher
+      enforced = true
+    }
+
+    plan {
+      method   = method.aes_gcm.state_cipher
+      enforced = true
+    }
+  }
+
+  # Example remote backend (uncomment and parameterize via -backend-config):
+  # backend "s3" {
+  #   encrypt        = true
+  #   use_lockfile   = true
+  # }
+}

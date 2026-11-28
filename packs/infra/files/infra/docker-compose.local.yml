@@ -1,0 +1,17 @@
+# Local-first infrastructure validation stack (OQ-2).
+# Keeps development and IaC policy testing 100% offline with zero cloud billing risk.
+services:
+  local-db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: app_local
+      POSTGRES_USER: app_local
+      POSTGRES_PASSWORD: "${LOCAL_DB_PASSWORD:?set LOCAL_DB_PASSWORD in .env.local}"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_local -d app_local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true

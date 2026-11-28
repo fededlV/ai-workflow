@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Spec 010 verification suite: infra pack, plan-only boundary, Policy-as-Code, checklist, and dual-CI drift templates.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PACK_DIR="$REPO_ROOT/packs/infra"
+GUARD="$REPO_ROOT/hooks/pre-tool-guard.py"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+
+pass() { printf 'PASS: %s\n' "$1"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$1" >&2; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+skip() { printf 'SKIP: %s\n' "$1"; }
+
+# S10.1: Spot-check hardened plan-only hook behavior
+s10_1_ok=1
+for cmd in 'tofu plan -destroy' 'tofu plan -out=apply.tfplan' "echo 'never run tofu apply'" 'docker run --rm ghcr.io/opentofu/opentofu:latest plan'; do
+    dec="$(printf '%s' "$(jq -nc --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}')" | AI_WORKFLOW_ENFORCE=block python3 -B "$GUARD" --agent claude | jq -r '.hookSpecificOutput.permissionDecision')"
+    [ "$dec" = "allow" ] || { fail "S10.1 expected allow for [$cmd], got $dec"; s10_1_ok=0; }
+done
+for cmd in 'tofu state rm aws_s3_bucket.x' 'terragrunt run --all destroy' 'cdktf deploy' 'podman run hashicorp/terraform:1.9 destroy' "echo 'tofu apply' | sh"; do
+    out="$(printf '%s' "$(jq -nc --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}')" | AI_WORKFLOW_ENFORCE=block python3 -B "$GUARD" --agent claude)"
+    dec="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecision')"
+    rsn="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')"
+    if [ "$dec" != "deny" ] || [[ "$rsn" != *"IAC_APPLY_FORBIDDEN"* ]]; then
+        fail "S10.1 expected deny(IAC_APPLY_FORBIDDEN) for [$cmd], got dec=$dec reason=$rsn"
+        s10_1_ok=0
+    fi
+done
+[ "$s10_1_ok" -eq 1 ] && pass "S10.1: plan-only IaC boundary allows read-only plans and denies mutations/wrappers/pipes"
+
+# S10.2: Pack manifest & schema validation
+if jq -e '.name == "infra" and .kind == "domain" and (.requires | index("core") != null)' "$PACK_DIR/pack.json" >/dev/null \
+    && python3 "$REPO_ROOT/tests/validate_schemas.py" --packs >/dev/null; then
+    pass "S10.2: packs/infra/pack.json valid and passes validate_schemas.py --packs"
+else
+    fail "S10.2: packs/infra/pack.json schema validation failed"
+fi
+
+# S10.3a: OpenTofu skeleton, local docker-compose, Checkov YAML, and OPA Rego offline checks
+python3 - "$PACK_DIR" << 'PYEOF'
+import sys
+from pathlib import Path
+import yaml
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    pass
+
+def _construct_mapping(loader, node, deep=False):
+    mapping = {}
+    for k_node, v_node in node.value:
+        key = loader.construct_object(k_node, deep=deep)
+        if key in mapping:
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping", node.start_mark,
+                f"duplicate key: {key!r}", k_node.start_mark,
+            )
+        mapping[key] = loader.construct_object(v_node, deep=deep)
+    return mapping
+
+UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
+
+pack = Path(sys.argv[1])
+files = pack / "files"
+
+for yrel in ("infra/docker-compose.local.yml", "infra/.checkov.yaml"):
+    ypath = files / yrel
+    assert ypath.is_file(), f"Missing YAML: {yrel}"
+    data = yaml.load(ypath.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
+    assert isinstance(data, dict) and data, f"Empty YAML: {yrel}"
+
+main_tf = (files / "infra/main.tf").read_text(encoding="utf-8")
+assert "required_version" in main_tf, "main.tf missing required_version"
+backend_tf = (files / "infra/backend.tf.example").read_text(encoding="utf-8")
+assert "encryption" in backend_tf and "enforced = true" in backend_tf, "backend.tf.example missing state encryption"
+rego = (files / "infra/policy/iac_security.rego").read_text(encoding="utf-8")
+for needle in ("deny[msg]", "public-read", r'\"Action\":\"*\"', r'\"Resource\":\"*\"', "encrypted != true"):
+    assert needle in rego, f"iac_security.rego missing rule token: {needle}"
+PYEOF
+pass "S10.3a: OpenTofu skeleton, Checkov/Compose YAML (UniqueKeyLoader), and OPA Rego rules verified offline"
+
+# Optional external CLIs: deterministic SKIP when absent
+for tool in tofu checkov conftest infracost; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        skip "$tool not installed (offline static checks passed)"
+    fi
+done
+
+printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
+[ "$FAIL_COUNT" -eq 0 ]

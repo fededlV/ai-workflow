@@ -1,0 +1,20 @@
+{
+  "name": "infra",
+  "version": "3.0.0",
+  "kind": "domain",
+  "description": "Opt-in Infrastructure-as-Code & FinOps pack (local-first OpenTofu skeleton, Checkov/OPA policy-as-code, OIDC drift checks, and plan-only agent boundary).",
+  "requires": ["core"],
+  "exports": [
+    "infra/main.tf",
+    "infra/variables.tf",
+    "infra/backend.tf.example",
+    "infra/docker-compose.local.yml",
+    "infra/.checkov.yaml",
+    "infra/policy/iac_security.rego"
+  ],
+  "skills": [],
+  "commands": {
+    "plan": "tofu -chdir=infra plan -input=false",
+    "validate": "tofu -chdir=infra validate && checkov -d infra --config-file infra/.checkov.yaml"
+  }
+}
