@@ -79,19 +79,24 @@ for yrel in yaml_files:
     data = yaml.load(ypath.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
     assert isinstance(data, dict) and data, f"Empty YAML: {yrel}"
 
-# Drift CI assertions: OIDC, schedule, -detailed-exitcode, zero apply/destroy, zero static keys
+# Drift CI assertions: OIDC, schedule, setup-opentofu, remote init, -detailed-exitcode, zero apply/destroy, zero static keys
 static_key_rx = re.compile(r"\b(?:AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|ARM_CLIENT_SECRET|GOOGLE_CREDENTIALS)\b")
-mutating_rx = re.compile(r"\btofu\s+(?:apply|destroy)\b")
+mutating_rx = re.compile(r"\b(?:tofu|terraform|terragrunt)\b[^\n]*\b(?:apply|destroy)\b")
 
 gha_drift = (files / ".github/workflows/drift-check.yml").read_text(encoding="utf-8")
 assert "schedule:" in gha_drift, "drift-check.yml missing schedule:"
 assert "id-token: write" in gha_drift, "drift-check.yml missing OIDC id-token: write"
+assert "opentofu/setup-opentofu@" in gha_drift, "drift-check.yml missing SHA-pinned setup-opentofu"
+assert "tofu init -input=false" in gha_drift and "-backend=false" not in gha_drift, "drift-check.yml must init real backend"
 assert "plan -detailed-exitcode" in gha_drift, "drift-check.yml missing plan -detailed-exitcode"
+assert "exit 1" in gha_drift, "drift-check.yml must fail (exit 1) if tofu is missing"
 assert not mutating_rx.search(gha_drift), "drift-check.yml must not run apply/destroy"
 assert not static_key_rx.search(gha_drift), "drift-check.yml must not reference static cloud keys"
 
 gl_drift = (files / "ci/gitlab-infra-drift.yml").read_text(encoding="utf-8")
 assert "id_tokens:" in gl_drift, "gitlab-infra-drift.yml missing id_tokens:"
+assert 'entrypoint: [""]' in gl_drift, "gitlab-infra-drift.yml missing image entrypoint: [\"\"]"
+assert "tofu init -input=false" in gl_drift and "-backend=false" not in gl_drift, "gitlab-infra-drift.yml must init real backend"
 assert "plan -detailed-exitcode" in gl_drift, "gitlab-infra-drift.yml missing plan -detailed-exitcode"
 assert not mutating_rx.search(gl_drift), "gitlab-infra-drift.yml must not run apply/destroy"
 assert not static_key_rx.search(gl_drift), "gitlab-infra-drift.yml must not reference static cloud keys"
@@ -105,11 +110,13 @@ assert "helm/**" in agents_tpl, "templates/AGENTS.md missing helm/** glob"
 
 main_tf = (files / "infra/main.tf").read_text(encoding="utf-8")
 assert "required_version" in main_tf, "main.tf missing required_version"
+vars_tf = (files / "infra/variables.tf").read_text(encoding="utf-8")
+assert 'variable "state_passphrase"' in vars_tf, "variables.tf missing state_passphrase for backend.tf.example"
 backend_tf = (files / "infra/backend.tf.example").read_text(encoding="utf-8")
 assert "encryption" in backend_tf and "enforced = true" in backend_tf, "backend.tf.example missing state encryption"
 rego = (files / "infra/policy/iac_security.rego").read_text(encoding="utf-8")
-for needle in ("deny[msg]", "public-read", r'\"Action\":\"*\"', r'\"Resource\":\"*\"', "encrypted != true"):
-    assert needle in rego, f"iac_security.rego missing rule token: {needle}"
+for needle in ("import rego.v1", "deny contains msg if", "public-read", "json.unmarshal", "encrypted != true"):
+    assert needle in rego, f"iac_security.rego missing OPA v1 rule token: {needle}"
 PYEOF
 pass "S10.3: OpenTofu skeleton, dual-CI OIDC drift/Infracost YAML, OPA Rego, checklist, and helm/** verified offline"
 

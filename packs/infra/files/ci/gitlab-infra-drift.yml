@@ -3,7 +3,9 @@
 
 infra-drift-check:
   stage: test
-  image: ghcr.io/opentofu/opentofu:1.8
+  image:
+    name: ghcr.io/opentofu/opentofu:1.8
+    entrypoint: [""]
   id_tokens:
     CLOUD_OIDC_TOKEN:
       aud: https://gitlab.com
@@ -14,7 +16,7 @@ infra-drift-check:
       allow_failure: true
   script:
     - cd infra
-    - tofu init -backend=false -input=false
+    - tofu init -input=false
     - |
       set +e
       tofu plan -detailed-exitcode -input=false -no-color

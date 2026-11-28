@@ -19,3 +19,10 @@ variable "environment" {
     error_message = "environment must be one of: local, dev, staging, prod."
   }
 }
+
+variable "state_passphrase" {
+  description = "Passphrase supplied via TF_VAR_state_passphrase when backend.tf.example encryption is enabled."
+  type        = string
+  sensitive   = true
+  default     = ""
+}

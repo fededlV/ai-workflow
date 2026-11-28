@@ -18,4 +18,4 @@ Load this skill only when working on `infra/**`, `terraform/**`, `k8s/**`, or `h
 1. Run `checkov -d infra --config-file infra/.checkov.yaml` and `conftest test` against `infra/policy/iac_security.rego`.
 2. Verify zero public buckets, zero wildcard IAM (`*:*`), encrypted state/volumes, and zero static cloud keys.
 3. Attach `Infracost` PR cost diff when cloud resources change, and review `docs/cloud-readiness-checklist.md` (`RPO`/`RTO`, WAF/egress, drift detection).
-4. Invoke `ai-delegate claude --prompt-id reviewer/cloud-iac-audit` before any Tier 3 IaC merge.
+4. Invoke `ai-delegate <other-vendor> --prompt-id reviewer/cloud-iac-audit` (`claude` from Antigravity, `gemini` from Claude Code) before any Tier 3 IaC merge.

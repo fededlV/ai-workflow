@@ -26,16 +26,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Authenticate via OIDC (configure provider action here)
-        run: echo "Configure read-only OIDC role assumption (AWS/GCP/Azure) with zero static keys."
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@9d84900f3238fab8cd84ce47d658d25dd008be2f # v1.0.8
+        with:
+          tofu_version: "1.8.8"
+          tofu_wrapper: false
+
+      - name: Authenticate via OIDC (replace with provider action, e.g. aws-actions/configure-aws-credentials or google-github-actions/auth)
+        run: |
+          if [ -z "${OIDC_ROLE_ARN:-${GCP_WORKLOAD_IDENTITY_PROVIDER:-}}" ]; then
+            echo "INFO: Configure read-only OIDC role assumption via repository variables before enabling remote-state drift checks."
+          fi
 
       - name: Run read-only plan with detailed exitcode
         run: |
           if ! command -v tofu >/dev/null 2>&1; then
-            echo "SKIP: tofu not installed on runner"
-            exit 0
+            echo "::error::tofu CLI missing on runner"
+            exit 1
           fi
-          tofu init -backend=false -input=false
+          tofu init -input=false
           set +e
           tofu plan -detailed-exitcode -input=false -no-color
           rc=$?
