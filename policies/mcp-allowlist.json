@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "agents": {
+    "antigravity": [
+      "codebase-memory",
+      "context7",
+      "engram"
+    ],
+    "claude": [
+      "codegraph",
+      "context7",
+      "engram"
+    ]
+  },
+  "known_local_clis": [
+    "codegraph",
+    "engram",
+    "codebase-memory-mcp"
+  ]
+}

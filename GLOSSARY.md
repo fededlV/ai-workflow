@@ -27,3 +27,6 @@ Ubiquitous terminology for the **AI-Workflow v2.5** multi-agent software develop
 - **Agent Execution Sandbox:** Non-root, digest-pinned `.devcontainer` environment with strict workspace-only mounts and zero host credential or Docker socket exposure.
 - **Immutable Artifact Promotion:** CI/CD pattern (*build once, deploy many*) where a single signed container digest is promoted from preview through E2E to a manually gated production environment.
 - **OCI Hardened Image:** Multi-stage, digest-pinned container image running as non-root with exec-form `HEALTHCHECK`, OCI metadata labels, and zero build-layer secrets.
+- **MCP Allowlist (`policies/mcp-allowlist.json`):** Per-agent approved MCP server inventory and launcher pinning policy verified read-only by `ai-workflow doctor --global`.
+- **Prompt-Injection Isolation (`<untrusted_data>`):** Mechanical wrapping of external untrusted text via `ai-delegate --untrusted-file` with closing-delimiter injection rejection and explicit skill-level data-vs-instruction rules.
+- **Role-Permission Matrix (`policies/role-permissions.json`):** Schema-validated 11-role permission contract enforced fail-closed by `bin/ai-delegate` with an immutable `plan` floor for `reviewer` and `architect`.

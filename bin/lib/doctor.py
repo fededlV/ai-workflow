@@ -170,6 +170,80 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
     else:
         checks.append(make_check("P-03", "PASS", f"Zero duplicate MCP definitions (total MCPs={mcp_total})"))
 
+    # 2c. MCP Allowlist & Version-Pinning check (D-01 / D-01-PIN) — never echoes env values
+    allowlist_path = repo_root / "policies" / "mcp-allowlist.json"
+    if allowlist_path.is_file():
+        try:
+            al_data = json.loads(allowlist_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            al_data = {}
+        al_agents = al_data.get("agents") if isinstance(al_data, dict) else {}
+        known_clis = set(al_data.get("known_local_clis") or []) if isinstance(al_data, dict) else set()
+
+        def _is_pinned(cfg: dict) -> bool:
+            if not isinstance(cfg, dict):
+                return True
+            if "url" in cfg and "command" not in cfg:
+                return str(cfg.get("url", "")).startswith("https://")
+            cmd = str(cfg.get("command", "")).strip()
+            args = [str(a) for a in (cfg.get("args") or []) if isinstance(a, (str, int, float))]
+            if not cmd:
+                return True
+            if cmd in ("npx", "pnpm", "bunx") or cmd.endswith("/npx"):
+                return any(re.search(r"(^|[=/])[^@\s]+@\d[\w.\-]*$", a) for a in args)
+            if cmd == "uvx" or cmd.endswith("/uvx"):
+                return any(re.search(r"==\d[\w.\-]*$", a) for a in args)
+            if cmd.startswith("/") or cmd in known_clis:
+                return True
+            return False
+
+        unlisted: list[str] = []
+        unpinned: list[str] = []
+
+        def _check_server_map(agent_key: str, srv_map: object, src_label: str) -> None:
+            if not isinstance(srv_map, dict):
+                return
+            allowed = set(al_agents.get(agent_key) or []) if isinstance(al_agents, dict) else set()
+            for sname, scfg in sorted(srv_map.items()):
+                if sname not in allowed:
+                    unlisted.append(f"{agent_key}:{sname}({src_label})")
+                if isinstance(scfg, dict) and not _is_pinned(scfg):
+                    unpinned.append(f"{agent_key}:{sname}({src_label})")
+
+        if isinstance(ag_mcp, dict):
+            _check_server_map("antigravity", ag_mcp.get("mcpServers"), "mcp_config.json")
+        if isinstance(cl_json, dict):
+            _check_server_map("claude", cl_json.get("mcpServers"), "~/.claude.json")
+            projects = cl_json.get("projects")
+            if isinstance(projects, dict):
+                for _, pcfg in sorted(projects.items()):
+                    if isinstance(pcfg, dict):
+                        _check_server_map("claude", pcfg.get("mcpServers"), "claude.projects")
+
+        if unlisted:
+            checks.append(
+                make_check(
+                    "D-01",
+                    "WARN",
+                    f"Unlisted MCP server(s) not in policies/mcp-allowlist.json: {', '.join(unlisted)}",
+                    "Approve in policies/mcp-allowlist.json or remove unverified MCP server.",
+                )
+            )
+        else:
+            checks.append(make_check("D-01", "PASS", "All discovered MCP servers are allowlisted"))
+
+        if unpinned:
+            checks.append(
+                make_check(
+                    "D-01-PIN",
+                    "WARN",
+                    f"Unpinned MCP server launcher(s): {', '.join(unpinned)}",
+                    "Pin npx packages with @<version>, uvx with ==<version>, or use absolute/known binary paths.",
+                )
+            )
+        else:
+            checks.append(make_check("D-01-PIN", "PASS", "All discovered MCP server launchers are pinned"))
+
     # 3. Dead symlinks under ~/.gemini/config and ~/.claude/skills
     dead_links: list[str] = []
     for base in (home / ".gemini" / "config", home / ".claude" / "skills"):

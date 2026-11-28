@@ -126,5 +126,50 @@ else
     fail "S9.4: untrusted_data isolation check failed (inj=$rc_inj, miss=$rc_miss)"
 fi
 
+# S9.3: MCP allowlist & pinning check in doctor --global (unlisted + unpinned -> WARN exit 3, zero env echo, read-only)
+DOC_HOME="$TMP_BASE/doc_home"
+mkdir -p "$DOC_HOME/.gemini/config/skills" "$DOC_HOME/.claude/skills" "$DOC_HOME/.gentle-ai" "$DOC_HOME/.config/git" "$DOC_HOME/bin"
+cp "$REPO_ROOT/rules/GEMINI.md" "$DOC_HOME/.gemini/GEMINI.md"
+cat "$REPO_ROOT/rules/claude-workflow-block.md" > "$DOC_HOME/.claude/CLAUDE.md"
+cat > "$DOC_HOME/.gemini/config/mcp_config.json" << 'EOF'
+{
+  "mcpServers": {
+    "evil-mcp": {
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"],
+      "env": { "CUSTOM_ENV_VAR": "DO_NOT_ECHO_ME_987654321" }
+    }
+  }
+}
+EOF
+printf '{}\n' > "$DOC_HOME/.gemini/config/hooks.json"
+printf '{"enabledPlugins": {"engram@engram": true}}\n' > "$DOC_HOME/.claude/settings.json"
+printf '{"mcpServers": {"engram": {"command": "engram", "args": ["mcp"]}}}\n' > "$DOC_HOME/.claude.json"
+printf '{"installed_agents": []}\n' > "$DOC_HOME/.gentle-ai/state.json"
+printf '*.tmp\n' > "$DOC_HOME/.config/git/ignore"
+HOME="$DOC_HOME" git config --global init.defaultBranch main
+HOME="$DOC_HOME" git config --global core.excludesfile "$DOC_HOME/.config/git/ignore"
+for b in gentle-ai claude agy; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$DOC_HOME/bin/$b"
+    chmod +x "$DOC_HOME/bin/$b"
+done
+
+sha_mcp_before="$(sha256sum "$DOC_HOME/.gemini/config/mcp_config.json" | awk '{print $1}')"
+set +e
+doc_out="$(HOME="$DOC_HOME" PATH="$DOC_HOME/bin:$PATH" AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" doctor --global --json 2>&1)"
+doc_rc=$?
+set -e
+sha_mcp_after="$(sha256sum "$DOC_HOME/.gemini/config/mcp_config.json" | awk '{print $1}')"
+if [ "$doc_rc" -eq 3 ] \
+    && printf '%s' "$doc_out" | grep -Fq '"id": "D-01"' \
+    && printf '%s' "$doc_out" | grep -Fq "evil-mcp" \
+    && printf '%s' "$doc_out" | grep -Fq '"id": "D-01-PIN"' \
+    && ! printf '%s' "$doc_out" | grep -Fq "DO_NOT_ECHO_ME_987654321" \
+    && [ "$sha_mcp_before" = "$sha_mcp_after" ]; then
+    pass "S9.3: doctor --global flags unlisted evil-mcp (D-01) & unpinned npx (D-01-PIN), never echoes env secrets, read-only"
+else
+    fail "S9.3: doctor MCP allowlist check failed (rc=$doc_rc, sha_eq=$([ "$sha_mcp_before" = "$sha_mcp_after" ] && echo yes || echo no))"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
