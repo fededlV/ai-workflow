@@ -102,12 +102,13 @@ else
     fail "S7.2(a): --dry-run pack detection failed (snap_eq=$([ "$before_snap" = "$after_snap" ] && echo yes || echo no), out=$dry_out)"
 fi
 
-# S7.2(b): Apply writes .ai-workflow.yml (3.0.0), pack exports, and portable COPIED pack skills (0 symlinks)
+# S7.2(b): Apply writes .ai-workflow.yml (current VERSION), pack exports, and portable COPIED pack skills (0 symlinks)
+CUR_VER="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
 HOME="$ISO_HOME" "$REPO_ROOT/bin/project-bootstrap" "$PY_TS_REPO" --yes </dev/null >/dev/null
 manifest_ok="$(python3 -c "
 import yaml
 d = yaml.safe_load(open('$PY_TS_REPO/.ai-workflow.yml'))
-assert d['workflow_version'] == '3.0.0'
+assert d['workflow_version'] == '$CUR_VER'
 assert d['task_runner'] == 'just'
 assert d['ci_provider'] == 'both'
 assert d['packs'] == ['core', 'lang-python', 'lang-ts', 'api', 'web']
@@ -120,7 +121,7 @@ if [ "$manifest_ok" = "OK" ] \
     && [ ! -L "$PY_TS_REPO/.agents/skills/pack-api-contracts/SKILL.md" ] \
     && [ -f "$PY_TS_REPO/.claude/skills/pack-api-contracts/SKILL.md" ] \
     && [ ! -L "$PY_TS_REPO/.claude/skills/pack-api-contracts/SKILL.md" ]; then
-    pass "S7.2(b): bootstrap writes .ai-workflow.yml (3.0.0), pack files, and regular copied pack skills"
+    pass "S7.2(b): bootstrap writes .ai-workflow.yml ($CUR_VER), pack files, and regular copied pack skills"
 else
     fail "S7.2(b): composed bootstrap verification failed (manifest=$manifest_ok)"
 fi
@@ -147,10 +148,10 @@ before_up="$(cd "$LEG_PROJ" && find . -maxdepth 4 | sort)"
 up_dry_out="$("$AI_WF" upgrade "$LEG_PROJ" --dry-run 2>&1)"
 after_up="$(cd "$LEG_PROJ" && find . -maxdepth 4 | sort)"
 if [ "$before_up" = "$after_up" ] \
-    && printf '%s' "$up_dry_out" | grep -Fq "2.x-legacy -> 3.0.0" \
+    && printf '%s' "$up_dry_out" | grep -Fq "2.x-legacy -> $CUR_VER" \
     && printf '%s' "$up_dry_out" | grep -Fq "[CREATE]" \
     && printf '%s' "$up_dry_out" | grep -Fq "[MANUAL-MERGE] AGENTS.md"; then
-    pass "S7.3(a): upgrade --dry-run reports 2.x-legacy -> 3.0.0, [CREATE], [MANUAL-MERGE] with 0 writes"
+    pass "S7.3(a): upgrade --dry-run reports 2.x-legacy -> $CUR_VER, [CREATE], [MANUAL-MERGE] with 0 writes"
 else
     fail "S7.3(a): upgrade --dry-run failed (out=$up_dry_out)"
 fi
