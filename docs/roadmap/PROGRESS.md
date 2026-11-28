@@ -1,6 +1,6 @@
 # Estado de Progreso — Planificación Integral `ai-workflow` v2.5 → v3.x
 
-> **Estado actual:** **RELEASE `v3.0` COMPLETADA (Wave 1 `007`+`008` y Wave 2 `006b`+`009`), AUDITADA CROSS-VENDOR Y ENDURECIDA (B1–B3 + I1–I4 cerrados, 146/146 tests PASS, `+0` B en reglas globales, `+0` skills globales). Siguiente paso: Release `v3.x` (`specs/010-cloud-iac-and-finops`, `specs/011-observability-sre-and-performance`, `specs/012-api-data-docs-and-lifecycle`, `specs/013-workflow-telemetry-and-context-guard`).**
+> **Estado actual:** **RELEASE `v3.x` WAVE 1 COMPLETADA (`specs/010-cloud-iac-and-finops` + `specs/011-observability-sre-and-performance`), AUDITADA CROSS-VENDOR Y ENDURECIDA (B1–B5 cerrados con tests de regresión, `+0` B en reglas globales, `+0` skills globales). Siguiente paso: Release `v3.x` Wave 2 (`specs/012-api-data-docs-and-lifecycle`, `specs/013-workflow-telemetry-and-context-guard`).**
 > **Prompt fuente (copia intacta):** [SOURCE-PROMPT.md](./SOURCE-PROMPT.md) (copiado desde `~/Downloads/PROMPT-plan-mejoras-ai-workflow.md` sin modificar el original).
 > **Regla crítica:** Modo **planificación, solo lectura**. Cero archivos existentes modificados; todos los artefactos en `Status: Draft` / `Proposed`.
 
@@ -113,6 +113,18 @@ Cuando el usuario apruebe y responda las decisiones en [open-questions.md](./ope
   - **Adversarial Diff Review cross-vendor (`9425e7c..268df24`):** Detectó `B1` (trivy silencioso en `--ci`), `B2` (CWD `json.py` hijack antes del piso), `B3` (validación de esquema de todos los roles en runtime), `I1` (fixture duplicado real + `UniqueKeyLoader` en GitLab), `I2` (parseo JSON de `D-01` WARN), `I4`/`M1`/`M4`/`M5` — **todos cerrados con tests de regresión**.
 - **Siguiente paso:**
   1. **Release `v3.x`** (`specs/010-cloud-iac-and-finops`, `specs/011-observability-sre-and-performance`, `specs/012-api-data-docs-and-lifecycle`, `specs/013-workflow-telemetry-and-context-guard`).
+
+### Sesión 9 — `2026-11-28`
+- **Release `v3.x` Wave 1 (`specs/010-cloud-iac-and-finops` + `specs/011-observability-sre-and-performance`) completada, auditada cross-vendor y endurecida:**
+  - **Spec-Challenge (Rondas 1 y 2, Claude Code):** Resueltos `B1`–`B5`, `I1`–`I7`, `M1`–`M4` y `R2-B1`/`R2-B2` (`Surfaces:`, `handoff.md`, narrowing seguro del hook, `OQ-2` local-first, `TBT <= 200ms` en Lighthouse CI, redirección stdin `node --input-type=module --check < file`, assets 100% pack-scoped). Aprobadas por humano (`Status: Approved`).
+  - **Implementación TDD (6 slices atómicos `a57feb2..101a9c4`, todos `<= 267` líneas):**
+    - `010`: `hooks/pre-tool-guard.py` (patch aplicado por humano respetando autoprotección), `packs/infra` (`pack.json`, OpenTofu local-first, Checkov, OPA Rego, `sdlc-cloud-iac` skill, `cloud-readiness-checklist.md`, dual-CI OIDC drift/Infracost), `prompts/reviewer/cloud-iac-audit.md`, `helm/**` en `templates/AGENTS.md`, `tests/test_infra_pack.sh`.
+    - `011`: `packs/api/files/docs/{sre/*,health-logging-contract.md}`, 4 guías OTel OTLP (`lang-{python,ts,go,java}`), `perf/smoke-load.js` (`k6`), `perf/lighthouserc.json`, `prompts/reviewer/perf-sre-review.md`, puntero en `sdlc-release-and-observability/SKILL.md`, `tests/test_sre_perf.sh`.
+  - **Adversarial Diff Review cross-vendor (`cbbe19d..f3cc2e0`) & Fixes (`267764b`, `e7bc929`):**
+    - `B1`–`B2` cerrados (patch aplicado por humano): narrowing whole-command en `pre-tool-guard.py`, `git` restringido a `git commit` plano, guard contra `$(`/backticks, prefijo `python*` + `source`/`.`/`busybox`/`node`/`fish`, y 11 tests de regresión validando `deny` + `IAC_APPLY_FORBIDDEN`.
+    - `B3`–`B5` cerrados: `opentofu/setup-opentofu@9d84900...` (SHA real) + `tofu init -input=false` + `exit 1` si falta `tofu`, GitLab `entrypoint: [""]`, OPA v1 (`import rego.v1`, `deny contains msg if`, `json.unmarshal`), `state_passphrase` en `variables.tf`, `aggregationMethod: median-run`.
+- **Siguiente paso:**
+  1. **Release `v3.x` Wave 2** (`specs/012-api-data-docs-and-lifecycle` y `specs/013-workflow-telemetry-and-context-guard`): Spec-Challenge cross-vendor → `Status: Approved` → TDD.
 
 ---
 
