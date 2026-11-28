@@ -65,6 +65,7 @@ CLEANUP_WORKTREE=""
 DRY_RUN="0"
 RECORD_ONLY="0"
 MOCK_SESSION_ID=""
+UNTRUSTED_FILE=""
 PROMPT_PARTS=()
 
 # Optional leading agent positional argument
@@ -108,6 +109,9 @@ while [ $# -gt 0 ]; do
         --mock-session-id)
             [ $# -ge 2 ] || usage_error "--mock-session-id requires a value"
             MOCK_SESSION_ID="$2"; shift 2 ;;
+        --untrusted-file)
+            [ $# -ge 2 ] || usage_error "--untrusted-file requires a file path"
+            UNTRUSTED_FILE="$2"; shift 2 ;;
         -h|--help)
             usage_help; exit 0 ;;
         --)
@@ -332,6 +336,36 @@ PYEOF
 fi
 
 USER_PROMPT="${PROMPT_PARTS[*]:-}"
+
+if [ -n "$UNTRUSTED_FILE" ]; then
+    UNTRUSTED_BLOCK="$(python3 -B - "$UNTRUSTED_FILE" << 'PYEOF'
+import os, re, sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+if not p.is_file():
+    print(f"UNTRUSTED_FILE_ERROR: file not found or unreadable: {p}", file=sys.stderr)
+    raise SystemExit(2)
+try:
+    text = p.read_text(encoding="utf-8")
+except Exception as exc:
+    print(f"UNTRUSTED_FILE_ERROR: failed to read UTF-8 file ({exc})", file=sys.stderr)
+    raise SystemExit(2)
+
+if re.search(r"<\s*/\s*untrusted_data\b", text, re.IGNORECASE):
+    print("UNTRUSTED_DELIMITER_INJECTION: closing </untrusted_data> delimiter detected in untrusted input", file=sys.stderr)
+    raise SystemExit(2)
+
+safe_src = re.sub(r"[^A-Za-z0-9._-]+", "_", p.name).strip("_") or "untrusted"
+print(f'<untrusted_data source="{safe_src}">\n{text}\n</untrusted_data>')
+PYEOF
+)"
+    if [ -n "$USER_PROMPT" ]; then
+        USER_PROMPT="${USER_PROMPT}"$'\n\n'"${UNTRUSTED_BLOCK}"
+    else
+        USER_PROMPT="$UNTRUSTED_BLOCK"
+    fi
+fi
 
 # Build CLI command array
 CMD=()
