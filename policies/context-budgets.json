@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "max_global_rule_bytes": 10000,
+  "max_global_skills_warn": 25,
+  "max_global_mcps_warn": 5
+}

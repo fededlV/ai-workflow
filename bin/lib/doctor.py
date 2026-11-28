@@ -266,33 +266,106 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
     else:
         checks.append(make_check("SYMLINK-HEALTH", "PASS", "Zero dead symlinks under agent config directories"))
 
-    # 4. Skill footprint & overlap check (P-06 / E-03)
-    skill_files: list[Path] = []
-    for pattern_root in (home / ".gemini" / "config" / "skills", home / ".gemini" / "config" / "plugins"):
-        if pattern_root.is_dir():
-            skill_files.extend(pattern_root.rglob("SKILL.md"))
-    skill_count = len(skill_files)
-    seen_names: dict[str, int] = {}
-    for sf in skill_files:
-        sname = sf.parent.name
-        seen_names[sname] = seen_names.get(sname, 0) + 1
-    overlaps = sorted(k for k, cnt in seen_names.items() if cnt > 1)
-    if skill_count > 25 or overlaps:
+    # 4. Dual-agent skill & MCP footprint check (P-06 / E-03) driven by policies/context-budgets.json
+    max_skills_warn = 25
+    max_mcps_warn = 5
+    cb_path = repo_root / "policies" / "context-budgets.json"
+    if cb_path.is_file():
+        try:
+            cb_data = json.loads(cb_path.read_text(encoding="utf-8"))
+            if isinstance(cb_data, dict):
+                sw = cb_data.get("max_global_skills_warn")
+                mw = cb_data.get("max_global_mcps_warn")
+                if isinstance(sw, int) and not isinstance(sw, bool) and sw > 0:
+                    max_skills_warn = sw
+                if isinstance(mw, int) and not isinstance(mw, bool) and mw > 0:
+                    max_mcps_warn = mw
+        except Exception:
+            pass
+
+    plugin_counts: dict[str, int] = {}
+    ag_skill_files: list[Path] = []
+    ag_skills_root = home / ".gemini" / "config" / "skills"
+    if ag_skills_root.is_dir():
+        found = list(ag_skills_root.rglob("SKILL.md"))
+        ag_skill_files.extend(found)
+        if found:
+            plugin_counts["ag:user"] = plugin_counts.get("ag:user", 0) + len(found)
+    ag_plugins_root = home / ".gemini" / "config" / "plugins"
+    if ag_plugins_root.is_dir():
+        for pdir in sorted(ag_plugins_root.iterdir()):
+            if not pdir.is_dir():
+                continue
+            found = list(pdir.rglob("SKILL.md"))
+            if found:
+                ag_skill_files.extend(found)
+                plugin_counts[f"ag:{pdir.name}"] = plugin_counts.get(f"ag:{pdir.name}", 0) + len(found)
+
+    # Claude Code skills: ~/.claude/skills + enabledPlugins under ~/.claude/plugins/cache/ (excluding marketplaces/)
+    cl_skill_files: list[Path] = []
+    cl_skills_root = home / ".claude" / "skills"
+    if cl_skills_root.is_dir():
+        found = list(cl_skills_root.rglob("SKILL.md"))
+        cl_skill_files.extend(found)
+        if found:
+            plugin_counts["claude:user"] = plugin_counts.get("claude:user", 0) + len(found)
+    enabled_plugins = claude_settings.get("enabledPlugins", {}) if isinstance(claude_settings, dict) else {}
+    cl_cache_root = home / ".claude" / "plugins" / "cache"
+    if isinstance(enabled_plugins, dict) and cl_cache_root.is_dir():
+        for pkey, enabled in sorted(enabled_plugins.items()):
+            if not enabled:
+                continue
+            if "@" in str(pkey):
+                pname, mname = str(pkey).split("@", 1)
+                candidates = [cl_cache_root / mname / pname, cl_cache_root / pname]
+            else:
+                pname = str(pkey)
+                candidates = [cl_cache_root / pname]
+            found_p: list[Path] = []
+            for cand in candidates:
+                if cand.is_dir():
+                    found_p.extend(cand.rglob("SKILL.md"))
+                    break
+            if found_p:
+                cl_skill_files.extend(found_p)
+                plugin_counts[f"claude:{pname}"] = plugin_counts.get(f"claude:{pname}", 0) + len(found_p)
+
+    skill_count = len(ag_skill_files) + len(cl_skill_files)
+
+    # Per-agent duplicate-name overlap check (never flags cross-agent parity)
+    overlaps: list[str] = []
+    for agent_lbl, sfiles in (("ag", ag_skill_files), ("claude", cl_skill_files)):
+        seen_names: dict[str, int] = {}
+        for sf in sfiles:
+            sname = sf.parent.name
+            seen_names[sname] = seen_names.get(sname, 0) + 1
+        overlaps.extend(f"{agent_lbl}:{k}" for k, cnt in sorted(seen_names.items()) if cnt > 1)
+
+    p_summary = ",".join(f"{k}:{v}" for k, v in sorted(plugin_counts.items())) if plugin_counts else "none"
+    if skill_count > max_skills_warn or mcp_total > max_mcps_warn or overlaps:
         parts = []
-        if skill_count > 25:
-            parts.append(f"count={skill_count} (>25)")
+        if skill_count > max_skills_warn:
+            parts.append(f"count={skill_count} (>{max_skills_warn})")
+        if mcp_total > max_mcps_warn:
+            parts.append(f"mcps={mcp_total} (>{max_mcps_warn})")
         if overlaps:
             parts.append(f"overlaps={','.join(overlaps)}")
         checks.append(
             make_check(
                 "P-06",
                 "WARN",
-                f"Antigravity skill footprint warning ({'; '.join(parts)}; MCPs={mcp_total})",
-                "Disable unused plugins or review overlapping skills in ~/.gemini/config/plugins/.",
+                f"Context footprint warning ({'; '.join(parts)}; MCPs={mcp_total}; plugins={p_summary})",
+                "Disable unused plugins/MCPs or tune thresholds in policies/context-budgets.json.",
             )
         )
     else:
-        checks.append(make_check("P-06", "PASS", f"Antigravity skill footprint within threshold ({skill_count}/25, 0 overlaps, MCPs={mcp_total})"))
+        checks.append(
+            make_check(
+                "P-06",
+                "PASS",
+                f"Context footprint within thresholds ({skill_count}/{max_skills_warn} skills, 0 overlaps, MCPs={mcp_total}/{max_mcps_warn}; plugins={p_summary})",
+            )
+        )
 
     # 5. Global rules budget & drift check
     verify_script = repo_root / "tests" / "verify_budgets.py"

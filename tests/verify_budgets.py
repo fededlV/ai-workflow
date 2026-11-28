@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import difflib
+import json
 import os
 import sys
 from pathlib import Path
@@ -13,7 +14,22 @@ HOME = Path(os.environ.get("HOME", str(Path.home())))
 
 MAX_LINES = 200
 MAX_BYTES = 24000
-MAX_TOTAL_GLOBAL_BYTES = 10000
+
+
+def _load_max_global_rule_bytes() -> int:
+    pol = REPO_ROOT / "policies" / "context-budgets.json"
+    if pol.is_file():
+        try:
+            data = json.loads(pol.read_text(encoding="utf-8"))
+            val = data.get("max_global_rule_bytes")
+            if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                return val
+        except Exception:
+            pass
+    return 10000
+
+
+MAX_TOTAL_GLOBAL_BYTES = _load_max_global_rule_bytes()
 MAX_CLAUDE_TOTAL_LINES = 150
 MAX_PERSONA_LINES = 35
 MAX_PERSONA_BYTES = 1800

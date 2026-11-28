@@ -664,12 +664,35 @@ def validate_policies(policies_dir: Path) -> int:
         except Exception as exc:
             errors.append(f"mcp-allowlist.json: invalid JSON ({exc})")
 
+    cb_file = policies_dir / "context-budgets.json"
+    if cb_file.is_file():
+        try:
+            cdata = json.loads(cb_file.read_text(encoding="utf-8"))
+            if not isinstance(cdata, dict):
+                errors.append("context-budgets.json: root must be a JSON object")
+            else:
+                csv = cdata.get("schema_version")
+                if isinstance(csv, bool) or csv != 1:
+                    errors.append(f"context-budgets.json: schema_version must be 1 (got {csv!r})")
+                for k in ("max_global_rule_bytes", "max_global_skills_warn", "max_global_mcps_warn"):
+                    val = cdata.get(k)
+                    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+                        errors.append(f"context-budgets.json: '{k}' must be a positive integer (got {val!r})")
+        except Exception as exc:
+            errors.append(f"context-budgets.json: invalid JSON ({exc})")
+
     if errors:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
-    print("PASS: policies schema validation (role-permissions.json" + (" + mcp-allowlist.json" if mcp_file.is_file() else "") + ")")
+    extras = []
+    if mcp_file.is_file():
+        extras.append("mcp-allowlist.json")
+    if cb_file.is_file():
+        extras.append("context-budgets.json")
+    suffix = " + " + " + ".join(extras) if extras else ""
+    print(f"PASS: policies schema validation (role-permissions.json{suffix})")
     return 0
 
 
