@@ -3,6 +3,7 @@
 - **Change ID:** `<change-slug>`
 - **Tier:** `Tier 2 (Feature) | Tier 3 (Critical — specify High-Risk Surface)`
 - **Surfaces:** `<comma-separated path globs covered by this spec>`
+- **Product Brief:** `<docs/product-brief.md or N/A>`
 - **Status:** `Draft` <!-- Change to `Approved` ONLY after explicit human sign-off -->
 - **Approved By:** `<pending>`
 - **Approval Date:** `<pending>`
