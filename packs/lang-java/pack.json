@@ -6,7 +6,8 @@
   "requires": ["core"],
   "exports": [
     "docker/java.Dockerfile",
-    "docker/java.dockerignore"
+    "docker/java.dockerignore",
+    "docs/otel-java.md"
   ],
   "skills": [],
   "commands": {

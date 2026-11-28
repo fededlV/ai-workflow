@@ -8,7 +8,8 @@
     ".devcontainer/ts/devcontainer.json",
     "biome.json",
     "docker/ts.Dockerfile",
-    "docker/ts.dockerignore"
+    "docker/ts.dockerignore",
+    "docs/otel-ts.md"
   ],
   "skills": [],
   "commands": {

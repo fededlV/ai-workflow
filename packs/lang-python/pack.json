@@ -8,7 +8,8 @@
     ".devcontainer/python/devcontainer.json",
     "ruff.toml",
     "docker/python.Dockerfile",
-    "docker/python.dockerignore"
+    "docker/python.dockerignore",
+    "docs/otel-python.md"
   ],
   "skills": [],
   "commands": {

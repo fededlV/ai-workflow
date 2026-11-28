@@ -6,7 +6,8 @@
   "requires": ["core"],
   "exports": [
     "docker/go.Dockerfile",
-    "docker/go.dockerignore"
+    "docker/go.dockerignore",
+    "docs/otel-go.md"
   ],
   "skills": [],
   "commands": {
