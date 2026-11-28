@@ -11,7 +11,10 @@
     "infra/docker-compose.local.yml",
     "infra/.checkov.yaml",
     "infra/policy/iac_security.rego",
-    "docs/cloud-readiness-checklist.md"
+    "docs/cloud-readiness-checklist.md",
+    ".github/workflows/drift-check.yml",
+    ".github/workflows/infracost.yml",
+    "ci/gitlab-infra-drift.yml"
   ],
   "skills": ["sdlc-cloud-iac"],
   "commands": {

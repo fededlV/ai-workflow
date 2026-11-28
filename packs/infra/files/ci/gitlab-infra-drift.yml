@@ -1,0 +1,27 @@
+# GitLab CI include snippet for scheduled read-only OpenTofu drift detection (OQ-1).
+# Include from .gitlab-ci.yml via: include: [{ local: 'ci/gitlab-infra-drift.yml' }]
+
+infra-drift-check:
+  stage: test
+  image: ghcr.io/opentofu/opentofu:1.8
+  id_tokens:
+    CLOUD_OIDC_TOKEN:
+      aud: https://gitlab.com
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+      when: manual
+      allow_failure: true
+  script:
+    - cd infra
+    - tofu init -backend=false -input=false
+    - |
+      set +e
+      tofu plan -detailed-exitcode -input=false -no-color
+      rc=$?
+      set -e
+      if [ "$rc" -eq 2 ]; then
+        echo "DRIFT_DETECTED: reconcile via human-approved MR (never auto-reconcile in CI)."
+        exit 2
+      fi
+      exit "$rc"

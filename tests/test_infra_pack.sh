@@ -38,8 +38,9 @@ else
     fail "S10.2: packs/infra/pack.json schema validation failed"
 fi
 
-# S10.3a: OpenTofu skeleton, local docker-compose, Checkov YAML, and OPA Rego offline checks
-python3 - "$PACK_DIR" << 'PYEOF'
+# S10.3: OpenTofu skeleton, Checkov/Compose/CI YAML (UniqueKeyLoader), OPA Rego, Checklist, and AGENTS.md helm/**
+python3 - "$PACK_DIR" "$REPO_ROOT" << 'PYEOF'
+import re
 import sys
 from pathlib import Path
 import yaml
@@ -62,13 +63,45 @@ def _construct_mapping(loader, node, deep=False):
 UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
 
 pack = Path(sys.argv[1])
+repo = Path(sys.argv[2])
 files = pack / "files"
 
-for yrel in ("infra/docker-compose.local.yml", "infra/.checkov.yaml"):
+yaml_files = (
+    "infra/docker-compose.local.yml",
+    "infra/.checkov.yaml",
+    ".github/workflows/drift-check.yml",
+    ".github/workflows/infracost.yml",
+    "ci/gitlab-infra-drift.yml",
+)
+for yrel in yaml_files:
     ypath = files / yrel
     assert ypath.is_file(), f"Missing YAML: {yrel}"
     data = yaml.load(ypath.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
     assert isinstance(data, dict) and data, f"Empty YAML: {yrel}"
+
+# Drift CI assertions: OIDC, schedule, -detailed-exitcode, zero apply/destroy, zero static keys
+static_key_rx = re.compile(r"\b(?:AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|ARM_CLIENT_SECRET|GOOGLE_CREDENTIALS)\b")
+mutating_rx = re.compile(r"\btofu\s+(?:apply|destroy)\b")
+
+gha_drift = (files / ".github/workflows/drift-check.yml").read_text(encoding="utf-8")
+assert "schedule:" in gha_drift, "drift-check.yml missing schedule:"
+assert "id-token: write" in gha_drift, "drift-check.yml missing OIDC id-token: write"
+assert "plan -detailed-exitcode" in gha_drift, "drift-check.yml missing plan -detailed-exitcode"
+assert not mutating_rx.search(gha_drift), "drift-check.yml must not run apply/destroy"
+assert not static_key_rx.search(gha_drift), "drift-check.yml must not reference static cloud keys"
+
+gl_drift = (files / "ci/gitlab-infra-drift.yml").read_text(encoding="utf-8")
+assert "id_tokens:" in gl_drift, "gitlab-infra-drift.yml missing id_tokens:"
+assert "plan -detailed-exitcode" in gl_drift, "gitlab-infra-drift.yml missing plan -detailed-exitcode"
+assert not mutating_rx.search(gl_drift), "gitlab-infra-drift.yml must not run apply/destroy"
+assert not static_key_rx.search(gl_drift), "gitlab-infra-drift.yml must not reference static cloud keys"
+
+checklist = (files / "docs/cloud-readiness-checklist.md").read_text(encoding="utf-8")
+for heading in ("OIDC", "IAM", "Secrets", "Networking", "RPO", "RTO", "FinOps"):
+    assert heading in checklist, f"cloud-readiness-checklist.md missing required topic: {heading}"
+
+agents_tpl = (repo / "templates/AGENTS.md").read_text(encoding="utf-8")
+assert "helm/**" in agents_tpl, "templates/AGENTS.md missing helm/** glob"
 
 main_tf = (files / "infra/main.tf").read_text(encoding="utf-8")
 assert "required_version" in main_tf, "main.tf missing required_version"
@@ -78,7 +111,7 @@ rego = (files / "infra/policy/iac_security.rego").read_text(encoding="utf-8")
 for needle in ("deny[msg]", "public-read", r'\"Action\":\"*\"', r'\"Resource\":\"*\"', "encrypted != true"):
     assert needle in rego, f"iac_security.rego missing rule token: {needle}"
 PYEOF
-pass "S10.3a: OpenTofu skeleton, Checkov/Compose YAML (UniqueKeyLoader), and OPA Rego rules verified offline"
+pass "S10.3: OpenTofu skeleton, dual-CI OIDC drift/Infracost YAML, OPA Rego, checklist, and helm/** verified offline"
 
 # Optional external CLIs: deterministic SKIP when absent
 for tool in tofu checkov conftest infracost; do

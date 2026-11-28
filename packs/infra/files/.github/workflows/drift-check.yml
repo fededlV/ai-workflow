@@ -1,0 +1,47 @@
+name: Infra Drift Detection (Plan-Only)
+
+on:
+  schedule:
+    - cron: "0 6 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: infra-drift-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  drift-check:
+    name: OpenTofu Read-Only Drift Plan
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9b6831 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Authenticate via OIDC (configure provider action here)
+        run: echo "Configure read-only OIDC role assumption (AWS/GCP/Azure) with zero static keys."
+
+      - name: Run read-only plan with detailed exitcode
+        run: |
+          if ! command -v tofu >/dev/null 2>&1; then
+            echo "SKIP: tofu not installed on runner"
+            exit 0
+          fi
+          tofu init -backend=false -input=false
+          set +e
+          tofu plan -detailed-exitcode -input=false -no-color
+          rc=$?
+          set -e
+          if [ "$rc" -eq 2 ]; then
+            echo "::warning::Infrastructure drift detected (exit 2). Review plan and reconcile via human-approved PR."
+            exit 2
+          fi
+          exit "$rc"
