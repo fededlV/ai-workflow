@@ -4,7 +4,11 @@
   "kind": "domain",
   "description": "Data & Analytics domain pack (expand/contract schema migrations, data quality assertions, and PII governance).",
   "requires": ["core"],
-  "exports": [],
+  "exports": [
+    "docs/db-migration-plan.md",
+    "docs/backup-restore-drill.md",
+    "docs/data-privacy-matrix.md"
+  ],
   "skills": [],
   "commands": {}
 }

@@ -6,6 +6,8 @@
   "requires": ["core"],
   "exports": [
     "docs/api-contract-checklist.md",
+    "docs/api-versioning-sunset.md",
+    "ci/openapi-diff.yml",
     "docs/health-logging-contract.md",
     "docs/sre/slo-spec.md",
     "docs/sre/runbook.md",
