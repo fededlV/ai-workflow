@@ -9,7 +9,13 @@
     ".github/workflows/ci.yml",
     ".gitlab-ci.yml",
     "release-please-config.json",
-    ".release-please-manifest.json"
+    ".release-please-manifest.json",
+    "docs/tutorials/index.md",
+    "docs/how-to/index.md",
+    "docs/reference/index.md",
+    "docs/explanation/index.md",
+    "docs/maintenance-cadence.md",
+    "docs/decommission-checklist.md"
   ],
   "skills": ["sdlc-devops-and-ci"],
   "commands": {

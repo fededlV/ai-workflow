@@ -84,5 +84,27 @@ else
     skip "oasdiff not installed (offline static checks passed)"
 fi
 
+# S12.1b: Diataxis docs, README template, maintenance cadence, and decommission checklist
+s12_1b_ok=1
+check_tokens "$REPO_ROOT/packs/core/files/docs/tutorials/index.md" "# Tutorials" || s12_1b_ok=0
+check_tokens "$REPO_ROOT/packs/core/files/docs/how-to/index.md" "# How-To Guides" || s12_1b_ok=0
+check_tokens "$REPO_ROOT/packs/core/files/docs/reference/index.md" "# Reference" || s12_1b_ok=0
+check_tokens "$REPO_ROOT/packs/core/files/docs/explanation/index.md" "# Explanation" || s12_1b_ok=0
+check_tokens "$REPO_ROOT/packs/core/files/docs/maintenance-cadence.md" "## Maintenance Cadence" "## Feature Deprecation Policy" || s12_1b_ok=0
+check_tokens "$REPO_ROOT/packs/core/files/docs/decommission-checklist.md" "## Decommission Steps" "infra" "secrets" "retention" "DNS" "monitors" "archive" "ADR" || s12_1b_ok=0
+check_tokens "$REPO_ROOT/templates/README.md" "## Quickstart" "## Documentation (Diátaxis)" "AGENTS.md" || s12_1b_ok=0
+[ "$s12_1b_ok" -eq 1 ] && pass "S12.1b: Diataxis index files, README template, maintenance cadence, and decommission checklist verified"
+
+# S12.4: adversarial-diff-review v2 (source: manual) with Documentation DoD
+resolved_adv="$(AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve reviewer/adversarial-diff-review)"
+meta_adv="$(AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve reviewer/adversarial-diff-review --meta)"
+if printf '%s' "$resolved_adv" | grep -Fq "Documentation DoD" \
+    && [ "$meta_adv" = "reviewer/adversarial-diff-review@v2" ] \
+    && grep -Fq "source: manual" "$REPO_ROOT/prompts/reviewer/adversarial-diff-review.md"; then
+    pass "S12.4: adversarial-diff-review v2 (source: manual) resolves with Documentation DoD check"
+else
+    fail "S12.4: adversarial-diff-review v2 check failed (meta=$meta_adv)"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

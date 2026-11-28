@@ -36,3 +36,6 @@ Ubiquitous terminology for the **AI-Workflow v2.5** multi-agent software develop
 - **SLI/SLO Error Budget:** Quantitative reliability target (`SLO`) over a service-level indicator (`SLI`) whose remaining budget governs release velocity and symptom-based alerting.
 - **Blameless Postmortem:** Structured post-incident review (`docs/sre/postmortem-blameless.md`) focusing on systemic detection gaps and preventive action items rather than individual fault.
 - **Performance Budget:** Falsifiable latency (`k6` p95) and frontend Core Web Vitals (`LCP`, `CLS`, `TBT`/`INP`) thresholds enforced in CI before scaling or release.
+- **Expand-and-Contract Migration:** Zero-downtime database evolution pattern separating additive schema expansion, batched backfill migration, and deferred destructive contraction across releases.
+- **Diátaxis Documentation:** Four-quadrant documentation taxonomy (`tutorials`, `how-to`, `reference`, `explanation`) paired with a Documentation DoD check in `adversarial-diff-review`.
+- **Decommission Checklist:** Human-executed end-of-life procedure (`docs/decommission-checklist.md`) covering infrastructure shutdown, secret revocation, data retention purge, DNS/monitors removal, repo archival, and final ADR.
