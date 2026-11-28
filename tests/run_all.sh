@@ -1,9 +1,54 @@
 #!/usr/bin/env bash
-# Master test runner for AI-Workflow v2.5 (T0–T5).
+# Master test runner for AI-Workflow v3.x (T0–T5 + S13.4 zero-side-effect snapshot).
 set -euo pipefail
+
+export PYTHONDONTWRITEBYTECODE=1
+export AI_WORKFLOW_TELEMETRY=off
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+
+snapshot_state() {
+    python3 -B - "$REPO_ROOT" << 'PYEOF'
+import hashlib, os, subprocess, sys
+from pathlib import Path
+
+repo = Path(sys.argv[1])
+home = Path(os.environ.get("HOME", str(Path.home())))
+git_st = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True).stdout
+targets = [
+    home / ".local/state/ai-workflow/telemetry.jsonl",
+    home / ".claude/settings.json",
+    home / ".claude/CLAUDE.md",
+    home / ".gemini/GEMINI.md",
+    home / ".gemini/config/hooks.json",
+]
+parts = [f"git:{hashlib.sha256(git_st.encode()).hexdigest()}"]
+for t in targets:
+    if t.is_file():
+        parts.append(f"{t}:{hashlib.sha256(t.read_bytes()).hexdigest()}")
+    else:
+        parts.append(f"{t}:ABSENT")
+print("\n".join(parts))
+PYEOF
+}
+
+STATE_BEFORE="$(snapshot_state)"
+verify_zero_side_effects() {
+    local rc=$?
+    if [ "$rc" -ne 0 ]; then
+        return "$rc"
+    fi
+    local state_after
+    state_after="$(snapshot_state)"
+    if [ "$STATE_BEFORE" != "$state_after" ]; then
+        echo "FAIL: S13.4: run_all.sh mutated repo working tree or host state files!" >&2
+        diff -u <(printf '%s\n' "$STATE_BEFORE") <(printf '%s\n' "$state_after") >&2 || true
+        exit 1
+    fi
+    echo "PASS: S13.4: zero side effects on repo working tree and fixed host state files"
+}
+trap verify_zero_side_effects EXIT
 
 echo "=== Syntax Checks ==="
 bash -n bin/ai-workflow
@@ -28,10 +73,10 @@ echo "=== T4: sdlc-studio Plugin & Skills ==="
 bash tests/test_t4_skills.sh
 
 echo "=== Schema & Anti-Duplication ==="
-python3 tests/validate_schemas.py
+python3 -B tests/validate_schemas.py
 
-echo "=== T5: Budgets, Secret Hygiene, Doctor, Hooks & DevSecOps ==="
-python3 tests/verify_budgets.py
+echo "=== T5: Budgets, Secret Hygiene, Doctor, Hooks, DevSecOps, Packs, SRE, Lifecycle & Telemetry ==="
+python3 -B tests/verify_budgets.py
 bash tests/test_t5_secret_hygiene.sh
 bash tests/test_doctor.sh
 bash tests/test_hooks.sh
