@@ -57,7 +57,32 @@ for cmd in \
     "awk -i inplace '{print}' hooks/sync_hooks.py" \
     "perl -i -pe '' ~/.claude/settings.json" \
     "python3 -c \"open('~/.claude/settings.json','w')\"" \
-    "sed -i 's/a/b/' ~/.claude/settings.json"; do
+    "sed -i 's/a/b/' ~/.claude/settings.json" \
+    'tofu taint aws_s3_bucket.x' \
+    'tofu untaint aws_s3_bucket.x' \
+    'tofu state rm aws_s3_bucket.x' \
+    'tofu state mv a b' \
+    'tofu state push s.tfstate' \
+    'tofu state replace-provider a b' \
+    'tofu -chdir=infra state rm aws_s3_bucket.x' \
+    'tofu import aws_s3_bucket.x b' \
+    'tofu workspace delete prod' \
+    'tofu force-unlock 1234' \
+    'terragrunt apply' \
+    'terragrunt destroy' \
+    'terragrunt run-all apply' \
+    'terragrunt run-all destroy' \
+    'terragrunt run --all apply' \
+    'terragrunt run --all destroy' \
+    'pulumi up' \
+    'pulumi destroy' \
+    'cdktf deploy' \
+    'cdktf destroy' \
+    'docker run --rm ghcr.io/opentofu/opentofu:latest apply' \
+    'podman run hashicorp/terraform:1.9 destroy' \
+    'docker run --entrypoint tofu alpine apply' \
+    "echo 'tofu apply' | sh" \
+    "printf 'terraform destroy' | bash"; do
     c_dec="$(run_claude "$(jq -nc --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}')")"
     a_dec="$(run_ag "$(jq -nc --arg c "$cmd" '{toolCall:{id:"t1", name:"run_command", args:{CommandLine:$c}}}')")"
     if [ "$c_dec" != "deny" ] || [ "$a_dec" != "deny" ]; then
@@ -84,7 +109,19 @@ for cmd in 'git push' 'git -c color.ui=auto push origin main' 'command git push'
     fi
 done
 
-for cmd in 'git status' 'grep -- --yolo docs/foo.md' 'pytest' 'tofu plan'; do
+for cmd in \
+    'git status' \
+    'grep -- --yolo docs/foo.md' \
+    'pytest' \
+    'tofu plan' \
+    'tofu plan -destroy' \
+    'terraform plan -destroy -out=x' \
+    'tofu plan -out=apply.tfplan' \
+    'tofu -chdir=infra plan' \
+    "echo 'never run tofu apply'" \
+    "printf '%s' 'terraform destroy'" \
+    "git commit -m 'docs: block tofu apply'" \
+    'docker run --rm ghcr.io/opentofu/opentofu:latest plan'; do
     c_dec="$(run_claude "$(jq -nc --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}')")"
     a_dec="$(run_ag "$(jq -nc --arg c "$cmd" '{toolCall:{id:"t1", name:"run_command", args:{CommandLine:$c}}}')")"
     if [ "$c_dec" != "allow" ] || [ "$a_dec" != "allow" ]; then
@@ -159,8 +196,9 @@ git -C "$TMP_REPO" add app.py
 (cd "$TMP_REPO" && bash "$COMMIT_GUARD" pre-commit 2>/dev/null) && cg_ok=0 || true
 [ "$cg_ok" -eq 1 ] && pass "S3.3: commit-guard enforces Conventional Commits, exemptions, no Co-Authored-By, and authored-line cap" || fail "S3.3: commit-guard failed"
 
-# S3.4: Malformed JSON fail-closed (hard) vs fail-open (benign), missing AGENTS.md fail-open, & latency < 150ms
+# S3.4 + S10.1: Malformed JSON fail-closed (hard) vs fail-open (benign), missing AGENTS.md fail-open, & latency < 150ms
 mal_hard="$(printf '{broken "tofu apply"' | AI_WORKFLOW_ENFORCE=block python3 -B "$GUARD" --agent claude | jq -r '.hookSpecificOutput.permissionDecision')"
+mal_tg="$(printf '{broken "terragrunt apply"' | AI_WORKFLOW_ENFORCE=block python3 -B "$GUARD" --agent claude | jq -r '.hookSpecificOutput.permissionDecision')"
 mal_ok="$(printf '{broken benign' | AI_WORKFLOW_ENFORCE=block python3 -B "$GUARD" --agent claude 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecision')"
 TMP_NO_AGENTS="$(mktemp -d)"
 no_agents_dec="$(AI_WORKFLOW_CWD="$TMP_NO_AGENTS" run_claude "$(jq -nc --arg p "$TMP_NO_AGENTS/app.py" '{tool_name:"Edit", tool_input:{file_path:$p}}')" 2>/dev/null)"
@@ -175,10 +213,10 @@ for _ in range(10):
 times.sort()
 print(int(times[5]))
 ' "$GUARD")"
-if [ "$mal_hard" = "deny" ] && [ "$mal_ok" = "allow" ] && [ "$no_agents_dec" = "allow" ] && [ "$lat_ms" -lt 150 ]; then
-    pass "S3.4: malformed JSON fail-closed/fail-open, missing AGENTS.md fail-open, and median latency ${lat_ms}ms < 150ms"
+if [ "$mal_hard" = "deny" ] && [ "$mal_tg" = "deny" ] && [ "$mal_ok" = "allow" ] && [ "$no_agents_dec" = "allow" ] && [ "$lat_ms" -lt 150 ]; then
+    pass "S3.4/S10.1: malformed JSON fail-closed/fail-open (tofu+terragrunt), missing AGENTS.md fail-open, and median latency ${lat_ms}ms < 150ms"
 else
-    fail "S3.4: fail-safe or latency check failed (mal_hard=$mal_hard mal_ok=$mal_ok no_agents=$no_agents_dec lat=${lat_ms}ms)"
+    fail "S3.4/S10.1: fail-safe or latency check failed (mal_hard=$mal_hard mal_tg=$mal_tg mal_ok=$mal_ok no_agents=$no_agents_dec lat=${lat_ms}ms)"
 fi
 
 # S3.6: CI spec gate (including dotfile .github/workflows/ci.yml)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dual-agent PreToolUse mechanical guard for Claude Code & Antigravity (Spec 003)."""
+"""Dual-agent PreToolUse mechanical guard for Claude Code & Antigravity (Spec 003 / 010)."""
 
 from __future__ import annotations
 
@@ -24,11 +24,34 @@ PROTECTED_PATHS = (
 )
 RAW_HARD_DENY_PATTERNS = (
     (re.compile(r"(?:^|\s)--(?:yolo|dangerously-skip-permissions)(?:\s|$)"), "FORBIDDEN_FLAG"),
-    (re.compile(r"\b(?:tofu|terraform)\b[^;\n|&]*\b(?:apply|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
+    (
+        re.compile(
+            r"\b(?:tofu|opentofu|terraform)\b[^;\n|&]*\b(?:apply|destroy|import|force-unlock|taint|untaint|state\s+(?:rm|mv|push|replace-provider)|workspace\s+delete)\b"
+        ),
+        "IAC_APPLY_FORBIDDEN",
+    ),
+    (re.compile(r"\bterragrunt\b[^;\n|&]*\b(?:(?:run-all|run\s+--all)\s+)?(?:apply|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
     (re.compile(r"\bpulumi\b[^;\n|&]*\b(?:up|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
+    (re.compile(r"\bcdktf\b[^;\n|&]*\b(?:deploy|destroy)\b"), "IAC_APPLY_FORBIDDEN"),
     (re.compile(r"\bgentle-ai\s+review\s+mode\s+(?:enable|disable)\b"), "HUMAN_ONLY_SWITCH"),
 )
 READ_ONLY_PROGS = {"grep", "rg", "egrep", "fgrep", "cat", "head", "tail"}
+SAFE_NON_EXEC_PROGS = {"echo", "printf", "git"}
+INTERPRETER_PROGS = {
+    "sh", "bash", "zsh", "dash", "ksh", "eval", "xargs",
+    "python", "python3", "perl", "ruby", "awk", "gawk", "mawk",
+}
+IAC_TOOL_NAMES = {"tofu", "opentofu", "terraform", "terragrunt", "pulumi", "cdktf"}
+DOCKER_RUN_VALUE_FLAGS = {
+    "-a", "--attach", "-c", "--cpu-shares", "--cidfile", "--cpuset-cpus", "--cpuset-mems",
+    "--detach-keys", "--device", "--dns", "--dns-opt", "--dns-search", "-e", "--env",
+    "--env-file", "--entrypoint", "--expose", "-h", "--hostname", "--ip", "--ip6",
+    "--ipc", "-l", "--label", "--label-file", "--link", "--log-driver", "--log-opt",
+    "-m", "--memory", "--mount", "--name", "--net", "--network", "-p", "--publish",
+    "--pid", "--platform", "--pull", "--restart", "--runtime", "--security-opt",
+    "--shm-size", "--stop-signal", "--tmpfs", "-u", "--user", "--ulimit", "-v",
+    "--volume", "--volumes-from", "-w", "--workdir",
+}
 SUBSHELL_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
 
 
@@ -56,11 +79,12 @@ def strip_dot_slash(path_str: str) -> str:
     return rel
 
 
-def split_shell_segments(cmd: str, _depth: int = 0) -> list[list[str]]:
-    """Split a shell command into token lists per control operator / newline / subshell."""
+def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[str]], bool]:
+    """Split a shell command into token lists and report whether shlex parsed cleanly."""
     if _depth > 6:
-        return []
+        return [], False
     segments: list[list[str]] = []
+    parse_ok = True
     # Treat newline as a command separator outside quotes by keeping it out of whitespace
     try:
         lex = shlex.shlex(cmd, posix=True, punctuation_chars=";|&()\n")
@@ -68,6 +92,7 @@ def split_shell_segments(cmd: str, _depth: int = 0) -> list[list[str]]:
         lex.whitespace_split = True
         tokens = list(lex)
     except ValueError:
+        parse_ok = False
         tokens = re.split(r"[\s;]+", cmd)
 
     cur: list[str] = []
@@ -90,20 +115,30 @@ def split_shell_segments(cmd: str, _depth: int = 0) -> list[list[str]]:
 
     expanded: list[list[str]] = []
     for seg in segments:
-        expanded.extend(unwrap_segment(seg, _depth))
+        unwrapped, ok = unwrap_segment_checked(seg, _depth)
+        parse_ok = parse_ok and ok
+        expanded.extend(unwrapped)
 
     # Extract and parse embedded $(...) and `...` subshells
     for m in SUBSHELL_RE.finditer(cmd):
         inner = m.group(1) or m.group(2) or ""
         if inner.strip():
-            expanded.extend(split_shell_segments(inner, _depth + 1))
+            sub_segs, ok = split_shell_segments_checked(inner, _depth + 1)
+            parse_ok = parse_ok and ok
+            expanded.extend(sub_segs)
 
-    return expanded
+    return expanded, parse_ok
 
 
-def unwrap_segment(tokens: list[str], _depth: int = 0) -> list[list[str]]:
+def split_shell_segments(cmd: str, _depth: int = 0) -> list[list[str]]:
+    segs, _ = split_shell_segments_checked(cmd, _depth)
+    return segs
+
+
+def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[list[str]], bool]:
     """Strip env/command/sudo/timeout/xargs/VAR=val prefixes and unwrap sh -c / eval."""
     i = 0
+    saw_exec_wrapper = False
     while i < len(tokens):
         t = tokens[i]
         if "=" in t and not t.startswith("-") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
@@ -144,6 +179,7 @@ def unwrap_segment(tokens: list[str], _depth: int = 0) -> list[list[str]]:
                 i += 1  # skip duration
             continue
         if t == "xargs":
+            saw_exec_wrapper = True
             i += 1
             while i < len(tokens) and tokens[i].startswith("-"):
                 flag = tokens[i]
@@ -153,17 +189,27 @@ def unwrap_segment(tokens: list[str], _depth: int = 0) -> list[list[str]]:
             continue
         if t == "eval":
             rest = " ".join(tokens[i + 1 :]).strip()
-            return split_shell_segments(rest, _depth + 1) if rest else []
+            if not rest:
+                return ([["eval"]], False)
+            sub, _ = split_shell_segments_checked(rest, _depth + 1)
+            return ([["eval"]] + sub, False)
         break
     core = tokens[i:]
     if not core:
-        return []
+        return ([["xargs"]], False) if saw_exec_wrapper else ([], True)
     # Unwrap sh -c "..." / bash -c "..."
     if os.path.basename(core[0]) in ("sh", "bash", "zsh") and len(core) >= 3:
         for idx in range(1, len(core) - 1):
             if core[idx] in ("-c", "-lc", "-ec", "-xc"):
-                return [core] + split_shell_segments(core[idx + 1], _depth + 1)
-    return [core]
+                sub, ok = split_shell_segments_checked(core[idx + 1], _depth + 1)
+                return ([core] + sub, ok)
+    prefix = [["xargs"]] if saw_exec_wrapper else []
+    return (prefix + [core], True)
+
+
+def unwrap_segment(tokens: list[str], _depth: int = 0) -> list[list[str]]:
+    segs, _ = unwrap_segment_checked(tokens, _depth)
+    return segs
 
 
 def is_protected_path(path_str: str, base_dir: str = "") -> bool:
@@ -177,9 +223,9 @@ def is_protected_path(path_str: str, base_dir: str = "") -> bool:
     return False
 
 
-def first_positional(seg: list[str], value_flags: set[str]) -> tuple[int, str]:
-    """Return (index, token) of first non-flag argument after seg[0], skipping flags and value_flags."""
-    idx = 1
+def first_positional(seg: list[str], value_flags: set[str], start: int = 1) -> tuple[int, str]:
+    """Return (index, token) of first non-flag argument from start, skipping flags and value_flags."""
+    idx = start
     while idx < len(seg):
         a = seg[idx]
         if a == "--":
@@ -193,6 +239,121 @@ def first_positional(seg: list[str], value_flags: set[str]) -> tuple[int, str]:
             continue
         return (idx, a)
     return (-1, "")
+
+
+def normalize_image_tool(image_ref: str) -> str:
+    """Strip registry prefix and :tag/@digest from a container image reference."""
+    ref = image_ref.split("@", 1)[0]
+    last_slash = ref.rfind("/")
+    tail = ref[last_slash + 1 :] if last_slash != -1 else ref
+    name = tail.split(":", 1)[0].strip().lower()
+    return name
+
+
+def check_iac_segment(prog: str, seg: list[str]) -> tuple[str, str]:
+    """Evaluate an IaC or container-wrapped IaC segment.
+
+    Returns ('deny', reason), ('allow_iac', '') for verified read-only IaC commands,
+    or ('none', '') when the segment is not an IaC invocation.
+    """
+    tool = "tofu" if prog == "opentofu" else prog
+
+    if tool in ("tofu", "terraform"):
+        sub_idx, sub = first_positional(seg, {"-chdir"})
+        if sub in ("apply", "destroy", "import", "force-unlock", "taint", "untaint"):
+            return ("deny", f"IAC_APPLY_FORBIDDEN: '{prog} {sub}' is human-only")
+        if sub == "state":
+            _, sub2 = first_positional(seg, set(), start=sub_idx + 1)
+            if sub2 in ("rm", "mv", "push", "replace-provider"):
+                return ("deny", f"IAC_APPLY_FORBIDDEN: '{prog} state {sub2}' is human-only")
+            if sub2 in ("list", "show", "pull"):
+                return ("allow_iac", "")
+        if sub == "workspace":
+            _, sub2 = first_positional(seg, set(), start=sub_idx + 1)
+            if sub2 == "delete":
+                return ("deny", f"IAC_APPLY_FORBIDDEN: '{prog} workspace delete' is human-only")
+            if sub2 in ("list", "show"):
+                return ("allow_iac", "")
+        if sub in ("plan", "fmt", "validate", "show", "output", "version", "init", "providers", "graph"):
+            return ("allow_iac", "")
+        return ("none", "")
+
+    if tool == "terragrunt":
+        sub_idx, sub = first_positional(seg, {"--terragrunt-working-dir", "--working-dir", "--config"})
+        if sub in ("apply", "destroy"):
+            return ("deny", f"IAC_APPLY_FORBIDDEN: 'terragrunt {sub}' is human-only")
+        if sub == "run-all":
+            _, sub2 = first_positional(seg, set(), start=sub_idx + 1)
+            if sub2 in ("apply", "destroy"):
+                return ("deny", f"IAC_APPLY_FORBIDDEN: 'terragrunt run-all {sub2}' is human-only")
+            if sub2 in ("plan", "validate", "output", "show", "hclfmt", "init"):
+                return ("allow_iac", "")
+        if sub == "run":
+            rest = seg[sub_idx + 1 :]
+            _, sub2 = first_positional(seg, {"--working-dir", "--queue-exclude-dir"}, start=sub_idx + 1)
+            if sub2 in ("apply", "destroy"):
+                label = "run --all" if "--all" in rest else "run"
+                return ("deny", f"IAC_APPLY_FORBIDDEN: 'terragrunt {label} {sub2}' is human-only")
+            if sub2 in ("plan", "validate", "output", "show", "init"):
+                return ("allow_iac", "")
+        if sub in ("plan", "hclfmt", "validate", "show", "output", "version", "init"):
+            return ("allow_iac", "")
+        return ("none", "")
+
+    if tool == "pulumi":
+        _, sub = first_positional(seg, {"-C", "--cwd", "-s", "--stack"})
+        if sub in ("up", "destroy"):
+            return ("deny", f"IAC_APPLY_FORBIDDEN: 'pulumi {sub}' is human-only")
+        if sub in ("preview", "about", "version", "whoami", "stack"):
+            return ("allow_iac", "")
+        return ("none", "")
+
+    if tool == "cdktf":
+        _, sub = first_positional(seg, {"-o", "--output", "--app"})
+        if sub in ("deploy", "destroy"):
+            return ("deny", f"IAC_APPLY_FORBIDDEN: 'cdktf {sub}' is human-only")
+        if sub in ("diff", "synth", "list", "output", "get"):
+            return ("allow_iac", "")
+        return ("none", "")
+
+    if tool in ("docker", "podman"):
+        sub_idx, sub = first_positional(seg, {"-H", "--host", "--context", "--config"})
+        if sub != "run":
+            return ("none", "")
+        entrypoint_tool = ""
+        idx = sub_idx + 1
+        while idx < len(seg):
+            tok = seg[idx]
+            if tok == "--":
+                idx += 1
+                break
+            if tok == "--entrypoint" and idx + 1 < len(seg):
+                entrypoint_tool = os.path.basename(seg[idx + 1]).strip().lower()
+                idx += 2
+                continue
+            if tok.startswith("--entrypoint="):
+                entrypoint_tool = os.path.basename(tok.split("=", 1)[1]).strip().lower()
+                idx += 1
+                continue
+            if tok in DOCKER_RUN_VALUE_FLAGS and idx + 1 < len(seg):
+                idx += 2
+                continue
+            if tok.startswith("-"):
+                idx += 1
+                continue
+            break
+        if idx >= len(seg):
+            return ("none", "")
+        image_tool = normalize_image_tool(seg[idx])
+        container_args = seg[idx + 1 :]
+        matched_tool = entrypoint_tool if entrypoint_tool in IAC_TOOL_NAMES else (
+            image_tool if image_tool in IAC_TOOL_NAMES else ""
+        )
+        if not matched_tool:
+            return ("none", "")
+        return check_iac_segment(matched_tool, [matched_tool] + container_args)
+
+    return ("none", "")
 
 
 def extract_redirect_targets(seg: list[str]) -> list[str]:
@@ -216,7 +377,10 @@ def extract_redirect_targets(seg: list[str]) -> list[str]:
 
 def evaluate_command(cmd: str) -> tuple[str, str]:
     """Return (decision, reason) for a shell command string."""
-    segments = split_shell_segments(cmd)
+    segments, parse_ok = split_shell_segments_checked(cmd)
+    has_interpreter = any(
+        bool(s) and os.path.basename(s[0]) in INTERPRETER_PROGS for s in segments
+    )
     ask_reason = ""
     current_dir = ""
 
@@ -258,15 +422,11 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
             if tok in FORBIDDEN_FLAGS:
                 return ("deny", f"FORBIDDEN_FLAG: '{tok}' is strictly forbidden")
 
-        # 2. Plan-only IaC boundary (skips global flags like -chdir=infra or -C dir)
-        if prog in ("tofu", "terraform"):
-            _, sub = first_positional(seg, {"-chdir"})
-            if sub in ("apply", "destroy"):
-                return ("deny", f"IAC_APPLY_FORBIDDEN: '{prog} {sub}' is human-only")
-        if prog == "pulumi":
-            _, sub = first_positional(seg, {"-C", "--cwd", "-s", "--stack"})
-            if sub in ("up", "destroy"):
-                return ("deny", f"IAC_APPLY_FORBIDDEN: 'pulumi {sub}' is human-only")
+        # 2. Plan-only IaC boundary (OpenTofu/Terraform/Terragrunt/Pulumi/CDKTF + docker/podman run)
+        iac_status, iac_reason = check_iac_segment(prog, seg)
+        if iac_status == "deny":
+            return ("deny", iac_reason)
+        is_safe_iac = iac_status == "allow_iac"
 
         # 3. Human-owned gentle-ai review mode switch
         if prog == "gentle-ai":
@@ -293,8 +453,13 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
                 ask_reason = "HUMAN_AUTH_REQUIRED: 'git push' requires explicit human confirmation"
 
         # 6. Raw backstop for non-read-only segments
+        # Narrow IAC backstop ONLY when shlex parsed cleanly, no interpreter segment exists,
+        # and this segment is an unpiped echo/printf/git or a verified read-only IaC plan.
+        skip_iac_backstop = parse_ok and not has_interpreter and (is_safe_iac or prog in SAFE_NON_EXEC_PROGS)
         seg_str = " ".join(seg)
         for rx, code in RAW_HARD_DENY_PATTERNS:
+            if code == "IAC_APPLY_FORBIDDEN" and skip_iac_backstop:
+                continue
             if rx.search(seg_str):
                 return ("deny", f"{code}: hard safety rule matched")
 
