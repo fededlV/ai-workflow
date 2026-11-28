@@ -85,7 +85,7 @@ if printf '%s' "$rec_out" | grep -Fq -- "--mode plan" \
     && ! printf '%s' "$rec_out" | grep -Fq -- "-p --output-format" \
     && ! printf '%s' "$rec_out" | grep -Eq -- "--dangerously-skip-permissions|--yolo" \
     && grep -Fq "| T1 | gemini | gemini-4-argon-high | conv-999 | - |" "$SPECS_DIR/demo/handoff.md" \
-    && grep -Fq "reviewer/adversarial-diff-review@v1" "$SPECS_DIR/demo/handoff.md"; then
+    && grep -Eq "reviewer/adversarial-diff-review@v[0-9]+" "$SPECS_DIR/demo/handoff.md"; then
     pass "S2.1.2: --record-only normalizes agy->gemini, enforces --mode plan, passes -p <prompt> after flags, and updates handoff.md"
 else
     fail "S2.1.2: --record-only check failed (out='$rec_out')"

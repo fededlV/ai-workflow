@@ -38,6 +38,8 @@ OPTIONS:
   --dry-run                        Print compiled command without executing or mutating handoff.md
   --record-only                    Record session in handoff.md without invoking external CLI
   --mock-session-id <id>           Session ID used with --record-only
+  --tier <1|2|3>                   Optional workflow tier recorded in local telemetry
+  --findings <int>                 Optional verifier findings count recorded in local telemetry
   -h, --help                       Show this help
 EOF
 }
@@ -66,6 +68,8 @@ DRY_RUN="0"
 RECORD_ONLY="0"
 MOCK_SESSION_ID=""
 UNTRUSTED_FILE=""
+TIER_LEVEL=""
+FINDINGS_COUNT=""
 PROMPT_PARTS=()
 
 # Optional leading agent positional argument
@@ -112,6 +116,14 @@ while [ $# -gt 0 ]; do
         --untrusted-file)
             [ $# -ge 2 ] || usage_error "--untrusted-file requires a file path"
             UNTRUSTED_FILE="$2"; shift 2 ;;
+        --tier)
+            [ $# -ge 2 ] || usage_error "--tier requires a value (1|2|3)"
+            [[ "$2" =~ ^[123]$ ]] || usage_error "invalid --tier '$2' (expected 1, 2, or 3)"
+            TIER_LEVEL="$2"; shift 2 ;;
+        --findings)
+            [ $# -ge 2 ] || usage_error "--findings requires a non-negative integer"
+            [[ "$2" =~ ^[0-9]+$ ]] || usage_error "invalid --findings '$2' (expected non-negative integer)"
+            FINDINGS_COUNT="$2"; shift 2 ;;
         -h|--help)
             usage_help; exit 0 ;;
         --)
@@ -515,6 +527,24 @@ print_compiled_cmd() {
     printf '\n'
 }
 
+record_telemetry() {
+    local exit_rc="$1"
+    local tel_script="$AI_WF_ROOT/bin/lib/telemetry.py"
+    if [ "${AI_WORKFLOW_TELEMETRY:-on}" = "off" ] || [ ! -f "$tel_script" ]; then
+        return 0
+    fi
+    python3 -I -B "$tel_script" \
+        --project-dir "${EXEC_CWD:-$PWD}" \
+        --spec "$SPEC_SLUG" \
+        --task "$TASK_ID" \
+        --tier "$TIER_LEVEL" \
+        --agent "$AGENT" \
+        --model "${MODEL:-default}" \
+        --prompt-id "$PROMPT_ID" \
+        --findings "$FINDINGS_COUNT" \
+        --exit-code "$exit_rc" || true
+}
+
 if [ "$DRY_RUN" = "1" ]; then
     print_compiled_cmd
     exit 0
@@ -523,6 +553,7 @@ fi
 if [ "$RECORD_ONLY" = "1" ]; then
     print_compiled_cmd
     update_handoff "${MOCK_SESSION_ID:--}"
+    record_telemetry 0
     exit 0
 fi
 
@@ -539,6 +570,7 @@ if [ -z "$EXTRACTED_ID" ]; then
 fi
 
 update_handoff "$EXTRACTED_ID"
+record_telemetry "$CLI_RC"
 
 if [ -n "$EXTRACTED_TEXT" ]; then
     printf '%s\n' "$EXTRACTED_TEXT"

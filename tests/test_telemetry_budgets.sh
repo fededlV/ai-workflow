@@ -96,5 +96,85 @@ else
     fail "S13.3b: mismatch (doc_rc=$doc_rc vb_rc=$vb_rc p06_st=$p06_st p06_msg=$p06_msg)"
 fi
 
+# S13.1: Local-only metadata telemetry, flag validation, opt-out, 180-day rotation, non-fatal write, zero network
+STATE_TMP="$TMP_ROOT/state"
+set +e
+AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$STATE_TMP" AI_WORKFLOW_ROOT="$REPO_ROOT" \
+    "$REPO_ROOT/bin/ai-delegate" claude --prompt-id reviewer/adversarial-diff-review --tier 9 --record-only "secret-prompt-text" >/dev/null 2>&1
+rc_bad_tier=$?
+AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$STATE_TMP" AI_WORKFLOW_ROOT="$REPO_ROOT" \
+    "$REPO_ROOT/bin/ai-delegate" claude --prompt-id reviewer/adversarial-diff-review --findings abc --record-only "secret-prompt-text" >/dev/null 2>&1
+rc_bad_find=$?
+set -e
+if [ "$rc_bad_tier" -eq 2 ] && [ "$rc_bad_find" -eq 2 ] && [ ! -f "$STATE_TMP/telemetry.jsonl" ]; then
+    pass "S13.1a: invalid --tier/--findings exit 2 without writing telemetry"
+else
+    fail "S13.1a: invalid flag handling failed (tier=$rc_bad_tier find=$rc_bad_find)"
+fi
+
+# Opt-out writes nothing
+AI_WORKFLOW_TELEMETRY=off AI_WORKFLOW_STATE_DIR="$STATE_TMP" AI_WORKFLOW_ROOT="$REPO_ROOT" \
+    "$REPO_ROOT/bin/ai-delegate" claude --prompt-id reviewer/adversarial-diff-review --tier 2 --findings 1 --record-only "secret-prompt-text" >/dev/null
+if [ ! -f "$STATE_TMP/telemetry.jsonl" ]; then
+    pass "S13.1b: AI_WORKFLOW_TELEMETRY=off writes nothing"
+else
+    fail "S13.1b: telemetry.jsonl was created despite AI_WORKFLOW_TELEMETRY=off"
+fi
+
+# Seed 200-day-old + 5-day-old records to verify locked 180-day rotation
+mkdir -p "$STATE_TMP"
+python3 -B - "$STATE_TMP/telemetry.jsonl" << 'PYEOF'
+import json, sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+now = datetime.now(timezone.utc)
+old_ts = (now - timedelta(days=200)).strftime("%Y-%m-%dT%H:%M:%SZ")
+new_ts = (now - timedelta(days=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+base = {"project_hash":"0123456789abcdef","spec":"s","task":"T1","tier":"Tier 1","agent":"claude","model":"default","prompt_id":"builder/tdd-slice","iterations":1,"verifier_findings":0,"escaped_defect":False,"exit_code":0}
+Path(sys.argv[1]).write_text(
+    json.dumps({**base, "timestamp": old_ts, "task": "OLD"}) + "\n" +
+    json.dumps({**base, "timestamp": new_ts, "task": "RECENT"}) + "\n",
+    encoding="utf-8",
+)
+PYEOF
+
+AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$STATE_TMP" AI_WORKFLOW_ROOT="$REPO_ROOT" \
+    "$REPO_ROOT/bin/ai-delegate" claude --prompt-id reviewer/adversarial-diff-review --tier 2 --findings 1 --record-only "TOP_SECRET_PROMPT_BODY" >/dev/null
+
+python3 -B - "$STATE_TMP/telemetry.jsonl" "$REPO_ROOT/bin/lib/telemetry.py" << 'PYEOF'
+import json, re, sys
+from pathlib import Path
+
+log_text = Path(sys.argv[1]).read_text(encoding="utf-8")
+assert "TOP_SECRET_PROMPT_BODY" not in log_text, "Prompt body leaked into telemetry!"
+lines = [json.loads(l) for l in log_text.splitlines() if l.strip()]
+assert len(lines) == 2, f"Expected 2 records after 180d rotation (RECENT + new), got {len(lines)}"
+assert all(r["task"] != "OLD" for r in lines), "200-day-old record was not pruned"
+latest = lines[-1]
+expected_keys = {
+    "timestamp","project_hash","spec","task","tier","agent","model",
+    "prompt_id","iterations","verifier_findings","escaped_defect","exit_code",
+}
+assert set(latest.keys()) == expected_keys, f"Unexpected keys: {set(latest.keys())}"
+assert re.match(r"^[0-9a-f]{16}$", latest["project_hash"]), f"Invalid project_hash: {latest['project_hash']}"
+assert latest["tier"] == "Tier 2" and latest["verifier_findings"] == 1
+
+# Static zero-network check on telemetry.py
+src = Path(sys.argv[2]).read_text(encoding="utf-8")
+for banned in ("urllib", "http.client", "socket", "requests", "curl", "wget", "/dev/tcp"):
+    assert banned not in src, f"Forbidden network reference in telemetry.py: {banned}"
+PYEOF
+pass "S13.1c: closed 12-key allowlist, zero prompt leak, 180-day locked rotation, and zero-network check verified"
+
+# Unwritable state dir must NOT alter ai-delegate exit code
+UNWRITABLE="$TMP_ROOT/not_a_dir"
+printf 'blocker\n' > "$UNWRITABLE"
+if AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$UNWRITABLE" AI_WORKFLOW_ROOT="$REPO_ROOT" \
+    "$REPO_ROOT/bin/ai-delegate" claude --prompt-id reviewer/adversarial-diff-review --record-only "ok" >/dev/null 2>&1; then
+    pass "S13.1d: unwritable AI_WORKFLOW_STATE_DIR is non-fatal and preserves ai-delegate exit 0"
+else
+    fail "S13.1d: unwritable AI_WORKFLOW_STATE_DIR broke ai-delegate exit code"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
