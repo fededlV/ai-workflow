@@ -60,10 +60,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9b6831 # v4.2.2
         with:
           persist-credentials: false
-        with:
-          persist-credentials: false
-      - name: Generate CycloneDX SBOM (Stage 2 DevSecOps hook)
-        run: echo "Run syft dir:. -o cyclonedx-json=sbom.cdx.json"
+      - name: Generate & validate CycloneDX SBOM (Stage 2 DevSecOps)
+        run: make sbom
 
   sign:
     needs: [sbom]
@@ -76,10 +74,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9b6831 # v4.2.2
         with:
           persist-credentials: false
-        with:
-          persist-credentials: false
-      - name: Keyless OIDC Sign (Stage 2 DevSecOps hook)
-        run: echo "Run cosign sign --yes <image-digest>"
+      - name: Keyless OIDC Sign immutable @sha256 digest (Stage 3 DevSecOps)
+        run: make sign
 
   deploy-preview:
     needs: [sign]

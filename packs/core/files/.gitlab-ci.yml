@@ -36,13 +36,16 @@ sbom:
   stage: sbom
   needs: [build]
   script:
-    - echo "Run syft dir:. -o cyclonedx-json=sbom.cdx.json"
+    - make sbom
 
 sign:
   stage: sign
   needs: [sbom]
+  id_tokens:
+    SIGSTORE_ID_TOKEN:
+      aud: sigstore
   script:
-    - echo "Run cosign sign --yes <image-digest>"
+    - make sign
 
 deploy-preview:
   stage: deploy-preview

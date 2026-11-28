@@ -188,7 +188,21 @@ import re, sys
 from pathlib import Path
 import yaml
 
-data = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
+class UniqueKeyLoader(yaml.SafeLoader):
+    pass
+
+def _construct_mapping(loader, node, deep=False):
+    seen = set()
+    for key_node, _ in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if key in seen:
+            raise ValueError(f"Duplicate YAML key: {key!r}")
+        seen.add(key)
+    return loader.construct_mapping(node, deep=deep)
+
+UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
+
+data = yaml.load(Path(sys.argv[1]).read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
 assert isinstance(data, dict), "GHA must be YAML mapping"
 on_block = data.get("on") if "on" in data else data.get(True)
 assert isinstance(on_block, dict), "missing on: trigger mapping"
@@ -209,6 +223,11 @@ assert jobs["sbom"].get("permissions", {}).get("attestations") == "write"
 assert jobs["sbom"].get("permissions", {}).get("packages") == "write"
 assert jobs["sign"].get("permissions", {}).get("id-token") == "write"
 assert jobs["promote"].get("environment") == "production"
+
+sbom_runs = [str(s.get("run", "")) for s in jobs["sbom"].get("steps") or []]
+sign_runs = [str(s.get("run", "")) for s in jobs["sign"].get("steps") or []]
+assert any("make sbom" in r for r in sbom_runs) and not any("echo " in r for r in sbom_runs), "sbom must run make sbom"
+assert any("make sign" in r for r in sign_runs) and not any("echo " in r for r in sign_runs), "sign must run make sign"
 
 for jname, jdef in jobs.items():
     for step in jdef.get("steps") or []:
@@ -279,6 +298,25 @@ if printf '%s' "$gha_only" | grep -Fq ".github/workflows/ci.yml" \
     pass "S8.3(e): ci_provider filtering cleanly isolates GitHub Actions vs GitLab CI templates"
 else
     fail "S8.3(e): ci_provider filtering failed"
+fi
+
+# S6.10: Duplicate-key rejection, GitLab id_tokens + make sbom/sign, and core pack commands
+BAD_DUP_YML="$TMP_BASE/dup_keys.yml"
+printf 'on:\n  push:\n    branches: [main]\npermissions:\n  contents: read\npermissions:\n  contents: read\n' > "$BAD_DUP_YML"
+if ! validate_gha_ci "$BAD_DUP_YML" 2>/dev/null \
+    && jq -e '.commands.sbom and .commands.sign' "$REPO_ROOT/packs/core/pack.json" >/dev/null 2>&1 \
+    && python3 -B - "$GL_CI" << 'PYEOF'
+import sys, yaml
+from pathlib import Path
+d = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
+assert "make sbom" in " ".join(d["sbom"]["script"])
+assert "make sign" in " ".join(d["sign"]["script"])
+assert "SIGSTORE_ID_TOKEN" in (d["sign"].get("id_tokens") or {})
+PYEOF
+then
+    pass "S6.10: duplicate-key YAML rejected, GitLab id_tokens + make sbom/sign wired, core pack commands registered"
+else
+    fail "S6.10: Stage 2/3 CI wiring or duplicate-key check failed"
 fi
 
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"

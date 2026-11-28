@@ -20,6 +20,8 @@
     "test-diff": "just test-diff || make test-diff",
     "build": "just build || make build",
     "scan": "just scan || make scan",
+    "sbom": "just sbom || make sbom",
+    "sign": "just sign || make sign",
     "e2e": "just e2e || make e2e",
     "release": "just release || make release",
     "doctor": "ai-workflow doctor --project ."
