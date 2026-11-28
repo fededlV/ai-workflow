@@ -39,3 +39,6 @@ Ubiquitous terminology for the **AI-Workflow v2.5** multi-agent software develop
 - **Expand-and-Contract Migration:** Zero-downtime database evolution pattern separating additive schema expansion, batched backfill migration, and deferred destructive contraction across releases.
 - **Diátaxis Documentation:** Four-quadrant documentation taxonomy (`tutorials`, `how-to`, `reference`, `explanation`) paired with a Documentation DoD check in `adversarial-diff-review`.
 - **Decommission Checklist:** Human-executed end-of-life procedure (`docs/decommission-checklist.md`) covering infrastructure shutdown, secret revocation, data retention purge, DNS/monitors removal, repo archival, and final ADR.
+- **Local Workflow Telemetry:** Strictly local, opt-out metadata JSONL log (`~/.local/state/ai-workflow/telemetry.jsonl`, 180-day locked rotation) recording zero prompt text, code, or network traffic.
+- **Context Footprint Budget:** Policy-driven (`policies/context-budgets.json`) global rule byte cap (`verify_budgets.py`) and dual-agent skill/MCP warning thresholds (`doctor` `P-06`).
+- **DORA Metrics:** Local engineering delivery metrics (Deployment Frequency, Lead Time, Change Failure Rate, MTTR) summarized by `ai-workflow metrics` from git `v*` tags and `docs/sre/incidents/*.md`.

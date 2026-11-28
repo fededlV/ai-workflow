@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Local workflow telemetry & DORA metrics aggregator (Spec 013)."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+SINCE_RE = re.compile(r"^([1-9][0-9]*)d$")
+
+
+def resolve_state_dir() -> Path:
+    explicit = os.environ.get("AI_WORKFLOW_STATE_DIR", "").strip()
+    if explicit:
+        return Path(explicit)
+    xdg = os.environ.get("XDG_STATE_HOME", "").strip()
+    if xdg:
+        return Path(xdg) / "ai-workflow"
+    return Path.home() / ".local" / "state" / "ai-workflow"
+
+
+def parse_iso_utc(ts: str) -> datetime | None:
+    try:
+        cleaned = str(ts).strip().strip('"').strip("'").replace("Z", "+00:00")
+        dt = datetime.fromisoformat(cleaned)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def compute_project_hash(project_dir: Path) -> str:
+    return hashlib.sha256(str(project_dir.resolve()).encode("utf-8")).hexdigest()[:16]
+
+
+def parse_incident_frontmatter(path: Path) -> dict[str, str]:
+    lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    meta: dict[str, str] = {}
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip().strip('"').strip("'")
+    return meta
+
+
+def collect_git_dora(project_dir: Path, cutoff: datetime) -> tuple[int, float | None]:
+    if not project_dir.is_dir():
+        return 0, None
+    probe = subprocess.run(
+        ["git", "-C", str(project_dir), "rev-parse", "--is-inside-work-tree"],
+        capture_output=True,
+        text=True,
+    )
+    if probe.returncode != 0 or probe.stdout.strip() != "true":
+        return 0, None
+
+    res = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(project_dir),
+            "for-each-ref",
+            "--format=%(refname:short)\t%(creatordate:iso-strict)\t%(authordate:iso-strict)",
+            "refs/tags/v*",
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        return 0, None
+
+    releases = 0
+    lead_hours: list[float] = []
+    for line in res.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        tag_dt = parse_iso_utc(parts[1])
+        if tag_dt is None or tag_dt < cutoff:
+            continue
+        releases += 1
+        auth_dt = parse_iso_utc(parts[2]) if len(parts) > 2 and parts[2] else tag_dt
+        if auth_dt is not None:
+            delta_h = max(0.0, (tag_dt - auth_dt).total_seconds() / 3600.0)
+            lead_hours.append(delta_h)
+
+    median_lt = round(statistics.median(lead_hours), 2) if lead_hours else None
+    return releases, median_lt
+
+
+def collect_incidents(project_dir: Path, cutoff: datetime) -> tuple[int, int, float | None]:
+    inc_dir = project_dir / "docs" / "sre" / "incidents"
+    if not inc_dir.is_dir():
+        return 0, 0, None
+
+    total = 0
+    release_caused = 0
+    mttrs: list[float] = []
+    for md in sorted(inc_dir.glob("*.md")):
+        meta = parse_incident_frontmatter(md)
+        det = parse_iso_utc(meta.get("detected_at", ""))
+        if det is None or det < cutoff:
+            continue
+        total += 1
+        if meta.get("caused_by_release", "").lower() in ("true", "yes", "1"):
+            release_caused += 1
+        res_dt = parse_iso_utc(meta.get("resolved_at", ""))
+        if res_dt is not None and res_dt >= det:
+            mttrs.append((res_dt - det).total_seconds() / 3600.0)
+
+    median_mttr = round(statistics.median(mttrs), 2) if mttrs else None
+    return total, release_caused, median_mttr
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Summarize local AI-Workflow telemetry and DORA metrics.")
+    parser.add_argument("--project", default="", help="Optional project directory to scope telemetry & DORA")
+    parser.add_argument("--since", default="30d", help="Lookback window in days (e.g. 30d)")
+    parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output")
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return 2 if exc.code != 0 else 0
+
+    m_since = SINCE_RE.match(args.since.strip())
+    if not m_since:
+        print(f"USAGE_ERROR: invalid --since '{args.since}' (expected <positive-int>d, e.g. 30d)", file=sys.stderr)
+        return 2
+    window_days = int(m_since.group(1))
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=window_days)
+
+    project_dir = Path(args.project).resolve() if args.project else Path.cwd().resolve()
+    project_hash = compute_project_hash(project_dir) if args.project else ""
+
+    log_path = resolve_state_dir() / "telemetry.jsonl"
+    malformed_lines = 0
+    tiers_raw: dict[str, list[dict[str, Any]]] = {}
+    total_tasks = 0
+
+    if log_path.is_file():
+        for idx, raw_line in enumerate(log_path.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1):
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                rec = json.loads(stripped)
+                if not isinstance(rec, dict):
+                    raise ValueError("not an object")
+            except Exception:
+                malformed_lines += 1
+                print(f"WARN: skipping malformed telemetry line {idx}", file=sys.stderr)
+                continue
+            ts = parse_iso_utc(str(rec.get("timestamp", "")))
+            if ts is not None and ts < cutoff:
+                continue
+            if project_hash and rec.get("project_hash") != project_hash:
+                continue
+            total_tasks += 1
+            tkey = str(rec.get("tier") or "unspecified")
+            tiers_raw.setdefault(tkey, []).append(rec)
+
+    per_tier: dict[str, dict[str, Any]] = {}
+    for tkey in sorted(tiers_raw):
+        recs = tiers_raw[tkey]
+        iters = [int(r.get("iterations") or 1) for r in recs]
+        findings = [int(r["verifier_findings"]) for r in recs if isinstance(r.get("verifier_findings"), int)]
+        per_tier[tkey] = {
+            "count": len(recs),
+            "avg_iterations": round(sum(iters) / len(iters), 2),
+            "total_findings": sum(findings),
+        }
+
+    releases_counted, lead_time_median = collect_git_dora(project_dir, cutoff)
+    incidents_counted, release_caused, mttr_median = collect_incidents(project_dir, cutoff)
+    deploy_freq = round(releases_counted / (window_days / 7.0), 2) if releases_counted else 0.0
+    cfr = round(release_caused / releases_counted, 4) if releases_counted > 0 else 0.0
+
+    summary = {
+        "window_days": window_days,
+        "total_tasks": total_tasks,
+        "malformed_lines": malformed_lines,
+        "per_tier": per_tier,
+        "dora": {
+            "releases_counted": releases_counted,
+            "deployment_frequency_per_week": deploy_freq,
+            "lead_time_hours_median": lead_time_median,
+            "incidents_counted": incidents_counted,
+            "change_failure_rate": cfr,
+            "mttr_hours_median": mttr_median,
+        },
+    }
+
+    if args.as_json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(f"AI-Workflow Metrics (last {window_days}d): tasks={total_tasks}, malformed={malformed_lines}")
+        for tkey, stats in per_tier.items():
+            print(f"  {tkey}: count={stats['count']}, avg_iter={stats['avg_iterations']}, findings={stats['total_findings']}")
+        d = summary["dora"]
+        print(
+            f"DORA: releases={d['releases_counted']} ({d['deployment_frequency_per_week']}/wk), "
+            f"lead_time_h={d['lead_time_hours_median']}, incidents={d['incidents_counted']}, "
+            f"cfr={d['change_failure_rate']}, mttr_h={d['mttr_hours_median']}"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

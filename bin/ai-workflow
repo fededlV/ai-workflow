@@ -763,6 +763,12 @@ cmd_doctor() {
     python3 -B "$script_dir/lib/doctor.py" "$@"
 }
 
+cmd_metrics() {
+    local script_dir
+    script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+    python3 -B "$script_dir/lib/metrics.py" "$@"
+}
+
 cmd_upgrade() {
     local script_dir
     script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -789,6 +795,9 @@ main() {
             ;;
         doctor)
             cmd_doctor "$@"
+            ;;
+        metrics)
+            cmd_metrics "$@"
             ;;
         prompts)
             cmd_prompts "$@"
