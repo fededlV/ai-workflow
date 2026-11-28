@@ -33,3 +33,6 @@ Ubiquitous terminology for the **AI-Workflow v2.5** multi-agent software develop
 - **Plan-Only IaC Boundary:** Mechanical `PreToolUse` and CI guardrail permitting agents to run `fmt`/`validate`/`plan` while strictly blocking `apply`, `destroy`, state mutations, and wrapped IaC executions.
 - **Policy-as-Code Gate:** Automated static verification of IaC plans and manifests (`Checkov`, `OPA/Conftest`) blocking public storage, wildcard IAM (`*:*`), and unencrypted volumes before merge.
 - **FinOps Cost Diff:** Pull-request infrastructure spend delta estimation (`Infracost`) paired with budget alerts to prevent unexpected cloud cost regressions.
+- **SLI/SLO Error Budget:** Quantitative reliability target (`SLO`) over a service-level indicator (`SLI`) whose remaining budget governs release velocity and symptom-based alerting.
+- **Blameless Postmortem:** Structured post-incident review (`docs/sre/postmortem-blameless.md`) focusing on systemic detection gaps and preventive action items rather than individual fault.
+- **Performance Budget:** Falsifiable latency (`k6` p95) and frontend Core Web Vitals (`LCP`, `CLS`, `TBT`/`INP`) thresholds enforced in CI before scaling or release.

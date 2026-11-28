@@ -10,7 +10,8 @@
     "docs/sre/slo-spec.md",
     "docs/sre/runbook.md",
     "docs/sre/postmortem-blameless.md",
-    "docs/sre/incident-response.md"
+    "docs/sre/incident-response.md",
+    "perf/smoke-load.js"
   ],
   "skills": ["pack-api-contracts"],
   "commands": {

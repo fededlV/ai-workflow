@@ -12,6 +12,7 @@ Use this skill when closing a feature, preparing a production release, or runnin
 1. Verify all `S#` acceptance criteria, full test suites, and high-risk independent reviews are green before proposing release or push.
 2. Confirm explicit rollback steps (e.g. `scripts/restore-backup.sh` for environment configs, expand-and-contract migrations for databases) before touching production or shared state.
 3. Keep delivery actions (`git push`, PR creation, production deploy) strictly human-authorized.
+4. For projects enabling `api`/`web` packs, verify `docs/sre/*` (SLOs, runbook, incident playbook), `docs/health-logging-contract.md`, and run `reviewer/perf-sre-review` before scaling or touching high-traffic paths.
 
 ## 2. Deterministic Prompt Retro & 2-Strike Rollback
 

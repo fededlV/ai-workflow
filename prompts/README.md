@@ -41,3 +41,4 @@ When a newly promoted or `pending_review` version `v(n)` is used across two cons
 ## Domain & Role Audit Prompts
 
 - `reviewer/cloud-iac-audit`: read-only OpenTofu/Kubernetes/Helm security, OIDC, IAM, HA/DR, and FinOps audit (`plan` mode).
+- `reviewer/perf-sre-review`: read-only N+1 query, profiling, Core Web Vitals, load-test trigger, and SLI/SLO/PII audit (`plan` mode).

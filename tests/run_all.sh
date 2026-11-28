@@ -42,6 +42,7 @@ bash tests/test_packs_upgrade.sh
 bash tests/test_devops_templates.sh
 bash tests/test_agent_security.sh
 bash tests/test_infra_pack.sh
+bash tests/test_sre_perf.sh
 
 echo ""
 echo "ALL SUITES PASSED (T0–T5)"
