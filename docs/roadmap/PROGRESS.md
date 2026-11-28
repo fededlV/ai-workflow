@@ -1,6 +1,6 @@
 # Estado de Progreso — Planificación Integral `ai-workflow` v2.5 → v3.x
 
-> **Estado actual:** **RELEASE `v3.0` WAVE 1 (`specs/007` + `specs/008`) IMPLEMENTADA, AUDITADA CROSS-VENDOR Y ENDURECIDA (B-1 digests OCI reales + I-1..I-6 corregidos, 133/133 tests PASS, `+0` B en reglas globales, `+0` skills globales). Siguiente paso: Release `v3.0` Wave 2 (`specs/006` Etapas 2–3 y `specs/009-expanded-sdlc-roles`).**
+> **Estado actual:** **RELEASE `v3.0` COMPLETADA (Wave 1 `007`+`008` y Wave 2 `006b`+`009`), AUDITADA CROSS-VENDOR Y ENDURECIDA (B1–B3 + I1–I4 cerrados, 146/146 tests PASS, `+0` B en reglas globales, `+0` skills globales). Siguiente paso: Release `v3.x` (`specs/010-cloud-iac-and-finops`, `specs/011-observability-sre-and-performance`, `specs/012-api-data-docs-and-lifecycle`, `specs/013-workflow-telemetry-and-context-guard`).**
 > **Prompt fuente (copia intacta):** [SOURCE-PROMPT.md](./SOURCE-PROMPT.md) (copiado desde `~/Downloads/PROMPT-plan-mejoras-ai-workflow.md` sin modificar el original).
 > **Regla crítica:** Modo **planificación, solo lectura**. Cero archivos existentes modificados; todos los artefactos en `Status: Draft` / `Proposed`.
 
@@ -103,6 +103,16 @@ Cuando el usuario apruebe y responda las decisiones en [open-questions.md](./ope
     - `I-1`–`I-6`: preservación de claves custom en `.ai-workflow.yml` + validación estricta (`exit 4`), Kahn topological sort en `detect_packs.py`, regex de secretos `(?<![A-Za-z])` + checks de `privileged`/`capAdd`/`mounts` en devcontainers, y `when: manual` + `allow_failure: false` dentro de `rules:` en GitLab CI.
 - **Siguiente paso:**
   1. **Release `v3.0` Wave 2** (`specs/006` Etapas 2–3 y `specs/009-expanded-sdlc-roles`): Spec-Challenge cross-vendor → `Status: Approved` → TDD.
+
+### Sesión 8 — `2026-11-28`
+- **Release `v3.0` Wave 2 (`specs/006b-devsecops-stages-2-3` + `specs/009-expanded-sdlc-roles`) completada, auditada cross-vendor y endurecida:**
+  - **Spec-Challenge (Rondas 1 y 2, Claude Code):** Creada `006b` independiente (sin reabrir `006` de v2.6), ruteo CI vía `make sbom`/`make sign`, contrato Stage 3 (`--image` `MUTABLE_REF`, `--preview-url` `INVALID_PREVIEW_URL`), rol `ux` read-only (`prompts/ux/a11y-audit.md`), piso inmutable `reviewer`/`architect` en `ai-delegate`, y `<untrusted_data>` delimiter guard. Aprobadas por humano (`Status: Approved`).
+  - **Implementación TDD (7 slices atómicos `c78ff2a..268df24`, todos `<= 337` líneas):**
+    - `006b`: `scripts/validate_sbom.py`, `scripts/run-devsecops-scan.sh` Stages 2–3, fix de claves `with:` duplicadas en `ci.yml` + `UniqueKeyLoader`, `id_tokens:` en GitLab CI, `make sbom`/`make sign`.
+    - `009`: `prompts/product/brief.md`, `prompts/ux/a11y-audit.md`, `product-brief.md` (JTBD/RICE/MoSCoW), `Product Brief:` en `spec.md`, WCAG 2.2 AA/`axe-core`, `policies/role-permissions.json`, `policies/mcp-allowlist.json`, `bin/ai-delegate` (`python3 -I -B` + piso bash inmutable + `--untrusted-file`), `doctor --global` (`D-01`/`D-01-PIN`), `policies/**` en `AGENTS.md`, `tests/test_agent_security.sh`.
+  - **Adversarial Diff Review cross-vendor (`9425e7c..268df24`):** Detectó `B1` (trivy silencioso en `--ci`), `B2` (CWD `json.py` hijack antes del piso), `B3` (validación de esquema de todos los roles en runtime), `I1` (fixture duplicado real + `UniqueKeyLoader` en GitLab), `I2` (parseo JSON de `D-01` WARN), `I4`/`M1`/`M4`/`M5` — **todos cerrados con tests de regresión**.
+- **Siguiente paso:**
+  1. **Release `v3.x`** (`specs/010-cloud-iac-and-finops`, `specs/011-observability-sre-and-performance`, `specs/012-api-data-docs-and-lifecycle`, `specs/013-workflow-telemetry-and-context-guard`).
 
 ---
 

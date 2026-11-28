@@ -624,8 +624,9 @@ def validate_policies(policies_dir: Path) -> int:
             errors.append(f"role-permissions.json: invalid JSON ({exc})")
             data = None
         if isinstance(data, dict):
-            if data.get("schema_version") != 1:
-                errors.append(f"role-permissions.json: schema_version must be 1 (got {data.get('schema_version')!r})")
+            sv = data.get("schema_version")
+            if isinstance(sv, bool) or sv != 1:
+                errors.append(f"role-permissions.json: schema_version must be 1 (got {sv!r})")
             roles = data.get("roles")
             if not isinstance(roles, dict):
                 errors.append("role-permissions.json: 'roles' must be a JSON object")

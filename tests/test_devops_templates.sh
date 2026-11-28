@@ -300,23 +300,42 @@ else
     fail "S8.3(e): ci_provider filtering failed"
 fi
 
-# S6.10: Duplicate-key rejection, GitLab id_tokens + make sbom/sign, and core pack commands
+# S6.10: Duplicate-key rejection (on real GHA copy + GitLab UniqueKeyLoader), GitLab id_tokens + make sbom/sign, and core pack commands
 BAD_DUP_YML="$TMP_BASE/dup_keys.yml"
-printf 'on:\n  push:\n    branches: [main]\npermissions:\n  contents: read\npermissions:\n  contents: read\n' > "$BAD_DUP_YML"
-if ! validate_gha_ci "$BAD_DUP_YML" 2>/dev/null \
+cp "$GHA_CI" "$BAD_DUP_YML"
+printf '\npermissions:\n  contents: read\n' >> "$BAD_DUP_YML"
+set +e
+dup_err="$(validate_gha_ci "$BAD_DUP_YML" 2>&1)"
+dup_rc=$?
+set -e
+if [ "$dup_rc" -ne 0 ] && printf '%s' "$dup_err" | grep -Fq "Duplicate YAML key" \
     && jq -e '.commands.sbom and .commands.sign' "$REPO_ROOT/packs/core/pack.json" >/dev/null 2>&1 \
     && python3 -B - "$GL_CI" << 'PYEOF'
 import sys, yaml
 from pathlib import Path
-d = yaml.safe_load(Path(sys.argv[1]).read_text(encoding="utf-8"))
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    pass
+
+def _cm(loader, node, deep=False):
+    seen = set()
+    for k, _ in node.value:
+        key = loader.construct_object(k, deep=deep)
+        if key in seen:
+            raise ValueError(f"Duplicate YAML key: {key!r}")
+        seen.add(key)
+    return loader.construct_mapping(node, deep=deep)
+
+UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _cm)
+d = yaml.load(Path(sys.argv[1]).read_text(encoding="utf-8"), Loader=UniqueKeyLoader)
 assert "make sbom" in " ".join(d["sbom"]["script"])
 assert "make sign" in " ".join(d["sign"]["script"])
 assert "SIGSTORE_ID_TOKEN" in (d["sign"].get("id_tokens") or {})
 PYEOF
 then
-    pass "S6.10: duplicate-key YAML rejected, GitLab id_tokens + make sbom/sign wired, core pack commands registered"
+    pass "S6.10: duplicate-key YAML rejected (GHA + GitLab), GitLab id_tokens + make sbom/sign wired, core pack commands registered"
 else
-    fail "S6.10: Stage 2/3 CI wiring or duplicate-key check failed"
+    fail "S6.10: Stage 2/3 CI wiring or duplicate-key check failed (dup_rc=$dup_rc)"
 fi
 
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"

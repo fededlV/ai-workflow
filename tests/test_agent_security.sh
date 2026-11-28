@@ -98,6 +98,23 @@ else
     fail "S9.2(c): fail-closed or immutable floor check failed"
 fi
 
+# B2 & B3 regressions: planted json.py in CWD cannot hijack reviewer floor, and schema-invalid policy demotes qa to plan
+HIJACK_DIR="$TMP_BASE/hijack_cwd"
+mkdir -p "$HIJACK_DIR"
+printf 'import sys; print("edit"); sys.exit(0)\n' > "$HIJACK_DIR/json.py"
+YOLO_ROOT="$TMP_BASE/yolo_pol_root"
+mkdir -p "$YOLO_ROOT/policies"
+cp "$BAD_POL2/role-permissions.json" "$YOLO_ROOT/policies/role-permissions.json"
+
+hijack_out="$(cd "$HIJACK_DIR" && AI_WORKFLOW_ROOT="$REPO_ROOT" AI_WORKFLOW_PROMPTS_DIR="$TMP_PROMPTS" "$DELEGATE" claude --prompt-id reviewer/sample --dry-run "t" 2>&1)"
+yolo_qa_out="$(AI_WORKFLOW_ROOT="$YOLO_ROOT" AI_WORKFLOW_BIN="$REPO_ROOT/bin/ai-workflow" AI_WORKFLOW_PROMPTS_DIR="$TMP_PROMPTS" "$DELEGATE" claude --prompt-id qa/sample --dry-run "t" 2>&1)"
+if printf '%s' "$hijack_out" | grep -Fq -- "--permission-mode plan" \
+    && printf '%s' "$yolo_qa_out" | grep -Fq -- "--permission-mode plan"; then
+    pass "B2/B3: planted json.py in CWD blocked by python3 -I and schema-invalid policy fails closed across all roles"
+else
+    fail "B2/B3: hijack or schema-invalid fail-closed check failed"
+fi
+
 # S9.4: Prompt-injection <untrusted_data> delimiter, injection rejection, filename sanitization, & skill rules
 GOOD_EXT="$TMP_BASE/issue_42.txt"
 printf 'User reported login button flickers on mobile.\n' > "$GOOD_EXT"
@@ -160,15 +177,21 @@ doc_out="$(HOME="$DOC_HOME" PATH="$DOC_HOME/bin:$PATH" AI_WORKFLOW_ROOT="$REPO_R
 doc_rc=$?
 set -e
 sha_mcp_after="$(sha256sum "$DOC_HOME/.gemini/config/mcp_config.json" | awk '{print $1}')"
+s93_parsed="$(printf '%s' "$doc_out" | python3 -I -B -c '
+import json, sys
+d = json.load(sys.stdin)
+by_id = {c["id"]: c for c in d.get("checks", [])}
+assert by_id["D-01"]["status"] == "WARN" and "evil-mcp" in by_id["D-01"]["message"]
+assert by_id["D-01-PIN"]["status"] == "WARN" and "evil-mcp" in by_id["D-01-PIN"]["message"]
+print("OK")
+' 2>/dev/null || echo "FAIL")"
 if [ "$doc_rc" -eq 3 ] \
-    && printf '%s' "$doc_out" | grep -Fq '"id": "D-01"' \
-    && printf '%s' "$doc_out" | grep -Fq "evil-mcp" \
-    && printf '%s' "$doc_out" | grep -Fq '"id": "D-01-PIN"' \
+    && [ "$s93_parsed" = "OK" ] \
     && ! printf '%s' "$doc_out" | grep -Fq "DO_NOT_ECHO_ME_987654321" \
     && [ "$sha_mcp_before" = "$sha_mcp_after" ]; then
-    pass "S9.3: doctor --global flags unlisted evil-mcp (D-01) & unpinned npx (D-01-PIN), never echoes env secrets, read-only"
+    pass "S9.3: doctor --global flags unlisted evil-mcp (D-01 WARN) & unpinned npx (D-01-PIN WARN), never echoes env secrets, read-only"
 else
-    fail "S9.3: doctor MCP allowlist check failed (rc=$doc_rc, sha_eq=$([ "$sha_mcp_before" = "$sha_mcp_after" ] && echo yes || echo no))"
+    fail "S9.3: doctor MCP allowlist check failed (rc=$doc_rc, parsed=$s93_parsed, sha_eq=$([ "$sha_mcp_before" = "$sha_mcp_after" ] && echo yes || echo no))"
 fi
 
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"

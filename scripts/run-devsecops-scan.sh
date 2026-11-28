@@ -61,8 +61,8 @@ case "$STAGE" in
 esac
 
 if [ -n "$IMAGE_REF" ]; then
-    if [[ ! "$IMAGE_REF" =~ @sha256:[0-9a-f]{64}$ ]] || [[ "$IMAGE_REF" =~ @sha256:0{60,} ]]; then
-        printf 'MUTABLE_REF: --image must be digest-pinned (@sha256:<64-hex>), got %s\n' "$IMAGE_REF" >&2
+    if [[ ! "$IMAGE_REF" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*(:[a-zA-Z0-9._-]+)?@sha256:[0-9a-f]{64}$ ]] || [[ "$IMAGE_REF" =~ @sha256:0{60,} ]]; then
+        printf 'MUTABLE_REF: --image must be digest-pinned (<repo>@sha256:<64-hex>), got %s\n' "$IMAGE_REF" >&2
         exit 2
     fi
 fi
@@ -107,8 +107,8 @@ run_tool() {
         set -e
         if [ -s "$out_file" ]; then
             sarif_files+=("$out_file")
-        elif [ "$rc" -ne 0 ]; then
-            failed_tools+=("$name(rc=$rc)")
+        else
+            failed_tools+=("$name(no-sarif,rc=$rc)")
             printf 'WARN (%s): exited %d without producing SARIF\n' "$name" "$rc" >&2
         fi
     elif [ "$USE_DOCKER" = "1" ] && [ "$NO_DOCKER" = "0" ] && command -v docker >/dev/null 2>&1; then
@@ -164,6 +164,7 @@ elif [ "$STAGE" = "2" ]; then
             sbom_files+=("$SARIF_DIR/sbom.cdx.json")
         else
             failed_tools+=("syft(rc=$s_rc)")
+            printf 'WARN (syft): exited %d without producing SBOM\n' "$s_rc" >&2
         fi
     else
         missing_tools+=("syft")
@@ -176,7 +177,10 @@ elif [ "$STAGE" = "3" ]; then
             exit 2
         fi
         ran_tools+=("cosign")
-        cosign sign --yes "$IMAGE_REF" || failed_tools+=("cosign")
+        if ! cosign sign --yes -- "$IMAGE_REF"; then
+            failed_tools+=("cosign")
+            printf 'WARN (cosign): signing failed for %s\n' "$IMAGE_REF" >&2
+        fi
     else
         missing_tools+=("cosign")
         printf 'SKIP (cosign): tool absent from PATH\n'
@@ -187,7 +191,10 @@ elif [ "$STAGE" = "3" ]; then
             exit 2
         fi
         ran_tools+=("zap-baseline.py")
-        zap-baseline.py -t "$PREVIEW_URL" -I || failed_tools+=("zap-baseline.py")
+        if ! zap-baseline.py -t "$PREVIEW_URL" -I; then
+            failed_tools+=("zap-baseline.py")
+            printf 'WARN (zap-baseline.py): baseline DAST failed for %s\n' "$PREVIEW_URL" >&2
+        fi
     else
         missing_tools+=("zap-baseline.py")
         printf 'SKIP (zap-baseline.py): tool absent from PATH\n'

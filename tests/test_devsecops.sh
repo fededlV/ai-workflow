@@ -253,5 +253,21 @@ else
     fail "S6.11: Stage 3 guards failed (mut=$rc_mut prod=$rc_prod good3=$rc_good3)"
 fi
 
+# B1 regression: trivy exiting 0 without writing SARIF must fail closed in --ci with SCANNER_FAILED
+SILENT_BIN="$TMP_DIR/silent_trivy_bin"
+mkdir -p "$SILENT_BIN"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SILENT_BIN/trivy"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$SILENT_BIN/syft"
+chmod +x "$SILENT_BIN/trivy" "$SILENT_BIN/syft"
+set +e
+sil_out="$(PATH="$SILENT_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 2 --no-docker --ci --target "$TMP_DIR" 2>&1)"
+sil_rc=$?
+set -e
+if [ "$sil_rc" -eq 1 ] && printf '%s' "$sil_out" | grep -Fq "SCANNER_FAILED"; then
+    pass "B1: Stage 2 scanner exiting 0 without output fails closed in --ci (exit 1 SCANNER_FAILED)"
+else
+    fail "B1: expected exit 1 SCANNER_FAILED on silent trivy/syft (got rc=$sil_rc, out=$sil_out)"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

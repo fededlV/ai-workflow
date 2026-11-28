@@ -211,18 +211,24 @@ trap 'rm -f "$SYS_PROMPT_TMP"' EXIT
 "$AI_WF_BIN" prompts resolve "$PROMPT_ID" > "$SYS_PROMPT_TMP"
 
 # Role-scoped permission modes driven by policies/role-permissions.json
-# Hard floor: reviewer & architect are ALWAYS plan; missing/invalid policy fails closed (only builder -> edit).
+# Hard floor: reviewer & architect are ALWAYS plan (enforced in bash AFTER isolated python3 -I -B).
+# Missing or schema-invalid policy fails closed across all roles (only builder -> edit).
 # Intentionally ignores AI_WORKFLOW_POLICIES_DIR at runtime to prevent env-override privilege escalation.
 PROMPT_ROLE="${PROMPT_ID%%/*}"
-RESOLVED_ROLE_MODE="$(python3 -B - "$AI_WF_ROOT/policies/role-permissions.json" "$PROMPT_ROLE" << 'PYEOF'
+RESOLVED_ROLE_MODE="$(python3 -I -B - "$AI_WF_ROOT/policies/role-permissions.json" "$PROMPT_ROLE" << 'PYEOF'
 import json, sys
 from pathlib import Path
 
 pfile = Path(sys.argv[1])
 role = sys.argv[2]
 
-# Immutable security floor (AGENTS.md Never rule)
-if role in ("reviewer", "architect"):
+REQUIRED_ROLES = {
+    "product", "architect", "ux", "builder", "reviewer", "qa",
+    "devops", "sre", "dba", "tech-writer", "release-manager",
+}
+STRICT_PLAN_ROLES = {"reviewer", "architect", "ux", "product"}
+
+if role in STRICT_PLAN_ROLES:
     print("plan")
     raise SystemExit(0)
 
@@ -237,34 +243,43 @@ except Exception:
     print(fallback)
     raise SystemExit(0)
 
-if not isinstance(data, dict) or data.get("schema_version") != 1:
+sv = data.get("schema_version") if isinstance(data, dict) else None
+if isinstance(sv, bool) or sv != 1:
     print(fallback)
     raise SystemExit(0)
 
 roles = data.get("roles")
-if not isinstance(roles, dict):
+if not isinstance(roles, dict) or set(roles.keys()) != REQUIRED_ROLES:
     print(fallback)
     raise SystemExit(0)
+
+# Validate EVERY role entry in the policy before trusting any entry (fail-closed B3)
+for rname, cfg in roles.items():
+    if not isinstance(cfg, dict):
+        print(fallback)
+        raise SystemExit(0)
+    m = cfg.get("mode")
+    n = cfg.get("network")
+    if (
+        m not in ("plan", "edit")
+        or n not in ("none", "allowlist", "full")
+        or any(not isinstance(cfg.get(k), bool) for k in ("fs_write", "shell_mutate", "sandbox_recommended"))
+        or (rname in STRICT_PLAN_ROLES and m != "plan")
+    ):
+        print(fallback)
+        raise SystemExit(0)
 
 entry = roles.get(role)
-if not isinstance(entry, dict):
-    print("plan")
-    raise SystemExit(0)
-
-req_bools = ("fs_write", "shell_mutate", "sandbox_recommended")
-mode = entry.get("mode")
-net = entry.get("network")
-if (
-    mode not in ("plan", "edit")
-    or net not in ("none", "allowlist", "full")
-    or any(not isinstance(entry.get(k), bool) for k in req_bools)
-):
-    print(fallback)
-    raise SystemExit(0)
-
-print(mode)
+print(entry["mode"] if isinstance(entry, dict) else "plan")
 PYEOF
 )"
+
+# Immutable bash security floor AFTER Python resolver (immune to any Python/policy tampering)
+case "$PROMPT_ROLE" in
+    reviewer|architect|ux|product)
+        RESOLVED_ROLE_MODE="plan"
+        ;;
+esac
 
 if [ "$RESOLVED_ROLE_MODE" = "edit" ]; then
     CLAUDE_PERM_MODE="acceptEdits"
@@ -272,6 +287,33 @@ if [ "$RESOLVED_ROLE_MODE" = "edit" ]; then
 else
     CLAUDE_PERM_MODE="plan"
     AGY_MODE="plan"
+fi
+
+# Validate --untrusted-file BEFORE worktree creation (fail fast, zero side effects)
+UNTRUSTED_BLOCK=""
+if [ -n "$UNTRUSTED_FILE" ]; then
+    UNTRUSTED_BLOCK="$(python3 -I -B - "$UNTRUSTED_FILE" << 'PYEOF'
+import re, sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+if not p.is_file():
+    print(f"UNTRUSTED_FILE_ERROR: file not found or unreadable: {p}", file=sys.stderr)
+    raise SystemExit(2)
+try:
+    text = p.read_text(encoding="utf-8")
+except Exception as exc:
+    print(f"UNTRUSTED_FILE_ERROR: failed to read UTF-8 file ({exc})", file=sys.stderr)
+    raise SystemExit(2)
+
+if re.search(r"<\s*/?\s*untrusted_data\b", text, re.IGNORECASE):
+    print("UNTRUSTED_DELIMITER_INJECTION: <untrusted_data> delimiter detected in untrusted input", file=sys.stderr)
+    raise SystemExit(2)
+
+safe_src = re.sub(r"[^A-Za-z0-9._-]+", "_", p.name).strip("_") or "untrusted"
+print(f'<untrusted_data source="{safe_src}">\n{text}\n</untrusted_data>')
+PYEOF
+)"
 fi
 
 # Worktree setup / validation
@@ -337,29 +379,7 @@ fi
 
 USER_PROMPT="${PROMPT_PARTS[*]:-}"
 
-if [ -n "$UNTRUSTED_FILE" ]; then
-    UNTRUSTED_BLOCK="$(python3 -B - "$UNTRUSTED_FILE" << 'PYEOF'
-import os, re, sys
-from pathlib import Path
-
-p = Path(sys.argv[1])
-if not p.is_file():
-    print(f"UNTRUSTED_FILE_ERROR: file not found or unreadable: {p}", file=sys.stderr)
-    raise SystemExit(2)
-try:
-    text = p.read_text(encoding="utf-8")
-except Exception as exc:
-    print(f"UNTRUSTED_FILE_ERROR: failed to read UTF-8 file ({exc})", file=sys.stderr)
-    raise SystemExit(2)
-
-if re.search(r"<\s*/\s*untrusted_data\b", text, re.IGNORECASE):
-    print("UNTRUSTED_DELIMITER_INJECTION: closing </untrusted_data> delimiter detected in untrusted input", file=sys.stderr)
-    raise SystemExit(2)
-
-safe_src = re.sub(r"[^A-Za-z0-9._-]+", "_", p.name).strip("_") or "untrusted"
-print(f'<untrusted_data source="{safe_src}">\n{text}\n</untrusted_data>')
-PYEOF
-)"
+if [ -n "$UNTRUSTED_BLOCK" ]; then
     if [ -n "$USER_PROMPT" ]; then
         USER_PROMPT="${USER_PROMPT}"$'\n\n'"${UNTRUSTED_BLOCK}"
     else
