@@ -206,5 +206,52 @@ for bad_f in sbom_bad_fmt.json sbom_empty_comp.json sbom_malformed.json; do
 done
 [ "$s69_ok" -eq 1 ] && pass "S6.9: CycloneDX SBOM validator passes valid fixture and emits SBOM_INVALID (exit 1) on invalid fixtures" || fail "S6.9: SBOM validator failed"
 
+# S6.7: Stage 2 & Stage 3 offline runner (SKIP locally, TOOL_MISSING in --ci, USAGE_ERROR on --stage 4)
+set +e
+st2_loc="$(PATH="$EMPTY_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 2 --no-docker --target "$TMP_DIR" 2>&1)"; rc_st2_loc=$?
+st2_ci="$(PATH="$EMPTY_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 2 --no-docker --ci --target "$TMP_DIR" 2>&1)"; rc_st2_ci=$?
+st3_loc="$(PATH="$EMPTY_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 3 --no-docker --target "$TMP_DIR" 2>&1)"; rc_st3_loc=$?
+st3_ci="$(PATH="$EMPTY_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 3 --no-docker --ci --target "$TMP_DIR" 2>&1)"; rc_st3_ci=$?
+st4_out="$(PATH="$EMPTY_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 4 --no-docker 2>&1)"; rc_st4=$?
+set -e
+if [ "$rc_st2_loc" -eq 0 ] && printf '%s' "$st2_loc" | grep -Fq "SKIP (trivy)" && printf '%s' "$st2_loc" | grep -Fq "SKIP (syft)" \
+    && [ "$rc_st2_ci" -eq 1 ] && printf '%s' "$st2_ci" | grep -Fq "TOOL_MISSING" \
+    && [ "$rc_st3_loc" -eq 0 ] && printf '%s' "$st3_loc" | grep -Fq "SKIP (cosign)" \
+    && [ "$rc_st3_ci" -eq 1 ] && printf '%s' "$st3_ci" | grep -Fq "TOOL_MISSING" \
+    && [ "$rc_st4" -eq 2 ] && printf '%s' "$st4_out" | grep -Fq "USAGE_ERROR"; then
+    pass "S6.7: Stage 2/3 runner skips locally, fails closed with TOOL_MISSING in --ci, rejects --stage 4"
+else
+    fail "S6.7: Stage 2/3 runner failed (st2=$rc_st2_loc/$rc_st2_ci st3=$rc_st3_loc/$rc_st3_ci st4=$rc_st4)"
+fi
+
+# S6.8: Trivy SARIF CRITICAL fixture blocks with exit 1 + SEVERITY_BLOCK
+cat > "$TMP_DIR/trivy_crit.sarif" << 'EOF'
+{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"Trivy","rules":[{"id":"CVE-2026-0001","properties":{"security-severity":"9.8","tags":["vulnerability","security","CRITICAL"]}}]}},"results":[{"ruleId":"CVE-2026-0001","level":"error"}]}]}
+EOF
+set +e
+trivy_out="$(python3 -B "$SEV_GATE" --today 2026-11-27 "$TMP_DIR/trivy_crit.sarif" 2>&1)"
+trivy_rc=$?
+set -e
+if [ "$trivy_rc" -eq 1 ] && printf '%s' "$trivy_out" | grep -Fq "SEVERITY_BLOCK"; then
+    pass "S6.8: Trivy SARIF CRITICAL fixture blocked by severity gate (exit 1 SEVERITY_BLOCK)"
+else
+    fail "S6.8: Trivy SARIF gate failed (rc=$trivy_rc, out=$trivy_out)"
+fi
+
+# S6.11: Stage 3 digest-only --image guard (MUTABLE_REF) & preview-only --preview-url guard (INVALID_PREVIEW_URL)
+GOOD_DIGEST="ghcr.io/org/app@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b"
+set +e
+mut_out="$(PATH="$EMPTY_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 3 --no-docker --image "ghcr.io/org/app:latest" 2>&1)"; rc_mut=$?
+prod_out="$(PATH="$EMPTY_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 3 --no-docker --preview-url "https://prod.example.com" 2>&1)"; rc_prod=$?
+good3_out="$(PATH="$EMPTY_BIN:/usr/bin:/bin" bash "$SCANNER" --stage 3 --no-docker --image "$GOOD_DIGEST" --preview-url "https://pr-42.preview.example.com" 2>&1)"; rc_good3=$?
+set -e
+if [ "$rc_mut" -eq 2 ] && printf '%s' "$mut_out" | grep -Fq "MUTABLE_REF" \
+    && [ "$rc_prod" -eq 2 ] && printf '%s' "$prod_out" | grep -Fq "INVALID_PREVIEW_URL" \
+    && [ "$rc_good3" -eq 0 ]; then
+    pass "S6.11: Stage 3 rejects mutable tag (MUTABLE_REF) and non-preview URL (INVALID_PREVIEW_URL), accepts digest + preview"
+else
+    fail "S6.11: Stage 3 guards failed (mut=$rc_mut prod=$rc_prod good3=$rc_good3)"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

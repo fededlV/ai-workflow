@@ -6,6 +6,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 GATE_SCRIPT="$SCRIPT_DIR/check_severity_gate.py"
+SBOM_SCRIPT="$SCRIPT_DIR/validate_sbom.py"
 
 STAGE="1"
 CI_MODE="0"
@@ -13,12 +14,17 @@ NO_DOCKER="1"
 USE_DOCKER="0"
 TARGET_DIR="."
 EXCEPTIONS_FILE=""
+IMAGE_REF=""
+PREVIEW_URL="${PREVIEW_URL:-}"
+PREVIEW_URL_PATTERN="${PREVIEW_URL_PATTERN:-^https://([a-z0-9-]+\.)*preview\.[a-z0-9.-]+(/.*)?$}"
 
 # Optional caller-supplied digest-pinned Docker images (used ONLY with explicit --use-docker).
 # Must match <repo>@sha256:<64 lowercase hex chars> (never fake all-zero digests).
 GITLEAKS_IMAGE="${GITLEAKS_IMAGE:-}"
 SEMGREP_IMAGE="${SEMGREP_IMAGE:-}"
 OSV_SCANNER_IMAGE="${OSV_SCANNER_IMAGE:-}"
+TRIVY_IMAGE="${TRIVY_IMAGE:-}"
+SYFT_IMAGE="${SYFT_IMAGE:-}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -34,13 +40,39 @@ while [ $# -gt 0 ]; do
         --exceptions)
             [ $# -ge 2 ] || { echo "USAGE_ERROR: --exceptions requires a value" >&2; exit 2; }
             EXCEPTIONS_FILE="$2"; shift 2 ;;
+        --image)
+            [ $# -ge 2 ] || { echo "USAGE_ERROR: --image requires a digest-pinned ref" >&2; exit 2; }
+            IMAGE_REF="$2"; shift 2 ;;
+        --preview-url)
+            [ $# -ge 2 ] || { echo "USAGE_ERROR: --preview-url requires a URL" >&2; exit 2; }
+            PREVIEW_URL="$2"; shift 2 ;;
         -h|--help)
-            echo "Usage: run-devsecops-scan.sh [--stage 1] [--ci] [--no-docker|--use-docker] [--target <dir>] [--exceptions <file.json>]"
+            echo "Usage: run-devsecops-scan.sh [--stage 1|2|3] [--ci] [--no-docker|--use-docker] [--target <dir>] [--exceptions <file.json>] [--image <repo@sha256:...>] [--preview-url <url>]"
             exit 0
             ;;
         *) echo "USAGE_ERROR: unknown flag '$1'" >&2; exit 2 ;;
     esac
 done
+
+# Deterministic preflight validation order: stage -> --image -> --preview-url
+case "$STAGE" in
+    1|2|3) ;;
+    *) echo "USAGE_ERROR: --stage must be 1, 2, or 3 (got $STAGE)" >&2; exit 2 ;;
+esac
+
+if [ -n "$IMAGE_REF" ]; then
+    if [[ ! "$IMAGE_REF" =~ @sha256:[0-9a-f]{64}$ ]] || [[ "$IMAGE_REF" =~ @sha256:0{60,} ]]; then
+        printf 'MUTABLE_REF: --image must be digest-pinned (@sha256:<64-hex>), got %s\n' "$IMAGE_REF" >&2
+        exit 2
+    fi
+fi
+
+if [ -n "$PREVIEW_URL" ]; then
+    if [[ ! "$PREVIEW_URL" =~ $PREVIEW_URL_PATTERN ]]; then
+        printf 'INVALID_PREVIEW_URL: URL does not match preview allowlist pattern: %s\n' "$PREVIEW_URL" >&2
+        exit 2
+    fi
+fi
 
 validate_digest_image() {
     local var_name="$1"
@@ -110,6 +142,8 @@ run_tool() {
     fi
 }
 
+sbom_files=()
+
 if [ "$STAGE" = "1" ]; then
     run_tool gitleaks GITLEAKS_IMAGE "$GITLEAKS_IMAGE" "$SARIF_DIR/gitleaks.sarif" \
         detect --source "$TARGET_DIR" --no-git --report-format sarif --report-path "$SARIF_DIR/gitleaks.sarif"
@@ -117,18 +151,56 @@ if [ "$STAGE" = "1" ]; then
         --config auto --sarif --output "$SARIF_DIR/semgrep.sarif" "$TARGET_DIR"
     run_tool osv-scanner OSV_SCANNER_IMAGE "$OSV_SCANNER_IMAGE" "$SARIF_DIR/osv.sarif" \
         --format sarif --output "$SARIF_DIR/osv.sarif" --recursive "$TARGET_DIR"
-else
-    echo "USAGE_ERROR: only --stage 1 is supported in v2.6 (got $STAGE)" >&2
-    exit 2
+elif [ "$STAGE" = "2" ]; then
+    run_tool trivy TRIVY_IMAGE "$TRIVY_IMAGE" "$SARIF_DIR/trivy.sarif" \
+        fs --format sarif --output "$SARIF_DIR/trivy.sarif" "$TARGET_DIR"
+    if command -v syft >/dev/null 2>&1; then
+        ran_tools+=("syft")
+        set +e
+        syft "dir:$TARGET_DIR" -o "cyclonedx-json=$SARIF_DIR/sbom.cdx.json"
+        s_rc=$?
+        set -e
+        if [ -s "$SARIF_DIR/sbom.cdx.json" ]; then
+            sbom_files+=("$SARIF_DIR/sbom.cdx.json")
+        else
+            failed_tools+=("syft(rc=$s_rc)")
+        fi
+    else
+        missing_tools+=("syft")
+        printf 'SKIP (syft): tool absent from PATH\n'
+    fi
+elif [ "$STAGE" = "3" ]; then
+    if command -v cosign >/dev/null 2>&1; then
+        if [ -z "$IMAGE_REF" ]; then
+            echo "MUTABLE_REF: --image <repo@sha256:...> is required for cosign signing" >&2
+            exit 2
+        fi
+        ran_tools+=("cosign")
+        cosign sign --yes "$IMAGE_REF" || failed_tools+=("cosign")
+    else
+        missing_tools+=("cosign")
+        printf 'SKIP (cosign): tool absent from PATH\n'
+    fi
+    if command -v zap-baseline.py >/dev/null 2>&1; then
+        if [ -z "$PREVIEW_URL" ]; then
+            echo "INVALID_PREVIEW_URL: --preview-url is required for zap-baseline.py" >&2
+            exit 2
+        fi
+        ran_tools+=("zap-baseline.py")
+        zap-baseline.py -t "$PREVIEW_URL" -I || failed_tools+=("zap-baseline.py")
+    else
+        missing_tools+=("zap-baseline.py")
+        printf 'SKIP (zap-baseline.py): tool absent from PATH\n'
+    fi
 fi
 
 if [ "$CI_MODE" = "1" ] && [ "${#missing_tools[@]}" -gt 0 ]; then
-    printf 'TOOL_MISSING: required Stage 1 scanner(s) absent in --ci mode: %s\n' "${missing_tools[*]}" >&2
+    printf 'TOOL_MISSING: required Stage %s scanner(s) absent in --ci mode: %s\n' "$STAGE" "${missing_tools[*]}" >&2
     exit 1
 fi
 
 if [ "$CI_MODE" = "1" ] && [ "${#failed_tools[@]}" -gt 0 ]; then
-    printf 'SCANNER_FAILED: scanner(s) crashed without producing SARIF in --ci mode: %s\n' "${failed_tools[*]}" >&2
+    printf 'SCANNER_FAILED: scanner(s) failed or produced no output in --ci mode: %s\n' "${failed_tools[*]}" >&2
     exit 1
 fi
 
@@ -144,5 +216,11 @@ for sf in "${sarif_files[@]}"; do
     fi
 done
 
-printf 'DEVSECOPS_STAGE1_DONE: ran=%d skipped=%d sarif=%d\n' "${#ran_tools[@]}" "${#missing_tools[@]}" "${#sarif_files[@]}"
+for sb in "${sbom_files[@]}"; do
+    if ! python3 -B "$SBOM_SCRIPT" "$sb"; then
+        gate_failed=1
+    fi
+done
+
+printf 'DEVSECOPS_STAGE%s_DONE: ran=%d skipped=%d sarif=%d sbom=%d\n' "$STAGE" "${#ran_tools[@]}" "${#missing_tools[@]}" "${#sarif_files[@]}" "${#sbom_files[@]}"
 [ "$gate_failed" -eq 0 ]
