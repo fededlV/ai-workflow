@@ -16,6 +16,7 @@ from pathlib import Path
 repo = Path(sys.argv[1])
 home = Path(os.environ.get("HOME", str(Path.home())))
 git_st = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True).stdout
+git_df = subprocess.run(["git", "-C", str(repo), "diff"], capture_output=True, text=True).stdout
 targets = [
     home / ".local/state/ai-workflow/telemetry.jsonl",
     home / ".claude/settings.json",
@@ -23,7 +24,10 @@ targets = [
     home / ".gemini/GEMINI.md",
     home / ".gemini/config/hooks.json",
 ]
-parts = [f"git:{hashlib.sha256(git_st.encode()).hexdigest()}"]
+parts = [
+    f"git:{hashlib.sha256(git_st.encode()).hexdigest()}",
+    f"diff:{hashlib.sha256(git_df.encode()).hexdigest()}",
+]
 for t in targets:
     if t.is_file():
         parts.append(f"{t}:{hashlib.sha256(t.read_bytes()).hexdigest()}")

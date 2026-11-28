@@ -39,8 +39,30 @@ def parse_iso_utc(ts: str) -> datetime | None:
         return None
 
 
+def resolve_canonical_repo_root(project_dir: Path) -> Path:
+    """Resolve main git repo root (mapping subdirs and sibling worktrees identically)."""
+    p = project_dir.resolve()
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(p), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            common = Path(res.stdout.strip())
+            if not common.is_absolute():
+                common = (p / common).resolve()
+            else:
+                common = common.resolve()
+            if common.name == ".git":
+                return common.parent
+    except OSError:
+        pass
+    return p
+
+
 def compute_project_hash(project_dir: Path) -> str:
-    return hashlib.sha256(str(project_dir.resolve()).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256(str(resolve_canonical_repo_root(project_dir)).encode("utf-8")).hexdigest()[:16]
 
 
 def parse_incident_frontmatter(path: Path) -> dict[str, str]:
@@ -74,7 +96,7 @@ def collect_git_dora(project_dir: Path, cutoff: datetime) -> tuple[int, float | 
             "-C",
             str(project_dir),
             "for-each-ref",
-            "--format=%(refname:short)\t%(creatordate:iso-strict)\t%(authordate:iso-strict)",
+            "--format=%(refname:short)\t%(creatordate:iso-strict)\t%(*authordate:iso-strict)\t%(authordate:iso-strict)",
             "refs/tags/v*",
         ],
         capture_output=True,
@@ -93,7 +115,9 @@ def collect_git_dora(project_dir: Path, cutoff: datetime) -> tuple[int, float | 
         if tag_dt is None or tag_dt < cutoff:
             continue
         releases += 1
-        auth_dt = parse_iso_utc(parts[2]) if len(parts) > 2 and parts[2] else tag_dt
+        deref_auth = parts[2] if len(parts) > 2 else ""
+        light_auth = parts[3] if len(parts) > 3 else ""
+        auth_dt = parse_iso_utc(deref_auth or light_auth) or tag_dt
         if auth_dt is not None:
             delta_h = max(0.0, (tag_dt - auth_dt).total_seconds() / 3600.0)
             lead_hours.append(delta_h)
@@ -141,6 +165,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"USAGE_ERROR: invalid --since '{args.since}' (expected <positive-int>d, e.g. 30d)", file=sys.stderr)
         return 2
     window_days = int(m_since.group(1))
+    if window_days > 3650:
+        print(f"USAGE_ERROR: --since '{args.since}' exceeds max 3650d", file=sys.stderr)
+        return 2
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(days=window_days)
 
@@ -171,14 +198,22 @@ def main(argv: list[str] | None = None) -> int:
             if project_hash and rec.get("project_hash") != project_hash:
                 continue
             total_tasks += 1
-            tkey = str(rec.get("tier") or "unspecified")
+            raw_tier = str(rec.get("tier") or "")
+            tkey = raw_tier if raw_tier in ("Tier 1", "Tier 2", "Tier 3") else "unspecified"
             tiers_raw.setdefault(tkey, []).append(rec)
 
     per_tier: dict[str, dict[str, Any]] = {}
     for tkey in sorted(tiers_raw):
         recs = tiers_raw[tkey]
-        iters = [int(r.get("iterations") or 1) for r in recs]
-        findings = [int(r["verifier_findings"]) for r in recs if isinstance(r.get("verifier_findings"), int)]
+        iters: list[int] = []
+        for r in recs:
+            raw_it = r.get("iterations", 1)
+            iters.append(raw_it if isinstance(raw_it, int) and not isinstance(raw_it, bool) and raw_it >= 1 else 1)
+        findings = [
+            r["verifier_findings"]
+            for r in recs
+            if isinstance(r.get("verifier_findings"), int) and not isinstance(r.get("verifier_findings"), bool)
+        ]
         per_tier[tkey] = {
             "count": len(recs),
             "avg_iterations": round(sum(iters) / len(iters), 2),

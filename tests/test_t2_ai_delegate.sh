@@ -3,6 +3,7 @@
 # record-only, canonical agent names, role-scoped permissions, symmetric resume,
 # model-switch reset, sibling worktrees & cleanup, and exit codes 2/5/8).
 set -euo pipefail
+export AI_WORKFLOW_TELEMETRY=off
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DELEGATE="$REPO_ROOT/bin/ai-delegate"

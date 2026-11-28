@@ -45,6 +45,8 @@ COMMANDS:
     status [path]                         Inspect workflow status, agents configuration, and active specs
     doctor (--global|--project [path]) [--json]
                                           Read-only health, secret-hygiene, and context-footprint check
+    metrics [--project <path>] [--since <N>d] [--json]
+                                          Summarize local workflow routing telemetry and project DORA metrics
     prompts resolve <role/task> [--meta]  Resolve active prompt body or <id>@<version>
     prompts review [<id> --approve|--reject <vN>]
                                           List pending/reverted prompts or promote/reject a version

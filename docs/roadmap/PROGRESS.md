@@ -1,6 +1,6 @@
 # Estado de Progreso — Planificación Integral `ai-workflow` v2.5 → v3.x
 
-> **Estado actual:** **RELEASE `v3.x` WAVE 1 COMPLETADA (`specs/010-cloud-iac-and-finops` + `specs/011-observability-sre-and-performance`), AUDITADA CROSS-VENDOR Y ENDURECIDA (B1–B5 cerrados con tests de regresión, `+0` B en reglas globales, `+0` skills globales). Siguiente paso: Release `v3.x` Wave 2 (`specs/012-api-data-docs-and-lifecycle`, `specs/013-workflow-telemetry-and-context-guard`).**
+> **Estado actual:** **ROADMAP INTEGRAL `v2.5 → v3.x` 100% COMPLETADO (`v2.6`, `v2.7`, `v3.0`, `v3.x` Waves 1 & 2 — las 13 specs `001`..`013` + `006b` implementadas, auditadas cross-vendor y endurecidas; `+0` B en reglas globales, `+0` skills globales, `S13.4` cero efectos secundarios).**
 > **Prompt fuente (copia intacta):** [SOURCE-PROMPT.md](./SOURCE-PROMPT.md) (copiado desde `~/Downloads/PROMPT-plan-mejoras-ai-workflow.md` sin modificar el original).
 > **Regla crítica:** Modo **planificación, solo lectura**. Cero archivos existentes modificados; todos los artefactos en `Status: Draft` / `Proposed`.
 
@@ -125,6 +125,14 @@ Cuando el usuario apruebe y responda las decisiones en [open-questions.md](./ope
     - `B3`–`B5` cerrados: `opentofu/setup-opentofu@9d84900...` (SHA real) + `tofu init -input=false` + `exit 1` si falta `tofu`, GitLab `entrypoint: [""]`, OPA v1 (`import rego.v1`, `deny contains msg if`, `json.unmarshal`), `state_passphrase` en `variables.tf`, `aggregationMethod: median-run`.
 - **Siguiente paso:**
   1. **Release `v3.x` Wave 2** (`specs/012-api-data-docs-and-lifecycle` y `specs/013-workflow-telemetry-and-context-guard`): Spec-Challenge cross-vendor → `Status: Approved` → TDD.
+
+### Sesión 10 — `2026-11-28`
+- **Release `v3.x` Wave 2 (`specs/012-api-data-docs-and-lifecycle` + `specs/013-workflow-telemetry-and-context-guard`) completada, auditada cross-vendor y endurecida — CIERRE TOTAL DEL ROADMAP `v2.5 → v3.x`:**
+  - **Spec-Challenge (Rondas 1 y 2, Claude Code):** Resueltos `B1`–`B8`, `I1`–`I6`, `M1`–`M3`, `N1`/`N2`, `I-A`–`I-D` (`013` elevado a `Tier 3`, `P-06` dual-agent excluyendo `marketplaces/`, `verify_budgets.py` duro solo en bytes, telemetría cerrada 12 claves con `fcntl.flock` + `os.replace`, `S13.4` snapshot en `run_all.sh`, `oasdiff/oasdiff-action@533dbf3...` SHA real, `adversarial-diff-review@v2` `Documentation DoD`). Aprobadas por humano (`Status: Approved`).
+  - **Implementación TDD (6 slices atómicos `549703e..ea62876`, todos `<= 318` líneas):**
+    - `012`: `packs/api/files/ci/openapi-diff.yml`, `api-contract-checklist.md` extendido, `api-versioning-sunset.md`, `packs/data/files/docs/{db-migration-plan,backup-restore-drill,data-privacy-matrix}.md`, `packs/core/files/docs/{tutorials,how-to,reference,explanation}/index.md`, `maintenance-cadence.md`, `decommission-checklist.md`, `templates/README.md`, `prompts/reviewer/data-migration-review.md`, `prompts/reviewer/adversarial-diff-review.md` `v2` (`Documentation DoD`), `tests/test_lifecycle_templates.sh`.
+    - `013`: `policies/context-budgets.json`, `bin/lib/doctor.py` `P-06` dual-agent, `bin/lib/telemetry.py`, `bin/lib/metrics.py`, `bin/ai-delegate` (`--tier`/`--findings`), `bin/ai-workflow metrics`, `tests/test_telemetry_budgets.sh`, `tests/run_all.sh` (`S13.4`).
+  - **Adversarial Diff Review cross-vendor (`bf5b03d..ea62876`) & Fixes:** Todos `S12.1`–`S12.4` y `S13.1`–`S13.4` **PASS**. Cerrados los 2 blockers (`B1`: resolución canónica vía `git rev-parse --git-common-dir` en `telemetry.py` y `metrics.py` con test E2E desde subdirectorio; `B2`: `metrics` documentado en `ai-workflow help`), más endurecimientos (`%(*authordate)` en tags anotados, guard de tipos y overflow en `metrics.py`, hash `git diff` en `S13.4`, `AI_WORKFLOW_TELEMETRY=off` en `test_t2_ai_delegate.sh` y entrada `CHANGELOG.md` `3.1.0`).
 
 ---
 

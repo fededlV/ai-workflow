@@ -258,5 +258,19 @@ else
     fail "S13.2: metrics assertion failed (bad_since=$rc_bad_since met=$met_json empty=$empty_json)"
 fi
 
+# B1/B2 adversarial regression: ai-delegate run from a subdirectory maps to canonical repo root hash, and ai-workflow help lists metrics
+E2E_STATE="$TMP_ROOT/e2e_state"
+mkdir -p "$MET_REPO/src/nested"
+(cd "$MET_REPO/src/nested" && AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$E2E_STATE" AI_WORKFLOW_ROOT="$REPO_ROOT" \
+    "$REPO_ROOT/bin/ai-delegate" claude --prompt-id reviewer/adversarial-diff-review --tier 3 --findings 0 --record-only "sub-dir check" >/dev/null)
+e2e_json="$(AI_WORKFLOW_STATE_DIR="$E2E_STATE" "$REPO_ROOT/bin/ai-workflow" metrics --project "$MET_REPO" --since 30d --json)"
+help_txt="$("$REPO_ROOT/bin/ai-workflow" help)"
+if printf '%s' "$e2e_json" | jq -e '.total_tasks == 1 and .per_tier["Tier 3"].count == 1' >/dev/null \
+    && printf '%s' "$help_txt" | grep -Fq "metrics [--project <path>]"; then
+    pass "B1/B2: subdirectory ai-delegate telemetry matches repo-root metrics hash and ai-workflow help documents metrics"
+else
+    fail "B1/B2: regression failed (e2e=$e2e_json)"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

@@ -2,6 +2,13 @@
 
 All notable changes to `ai-workflow` are documented in this file following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [3.1.0] - 2026-11-28
+### Added
+- **Cloud IaC & FinOps (`specs/010`):** Opt-in `packs/infra` (local-first OpenTofu, Checkov, OPA v1 Rego, `sdlc-cloud-iac` skill, OIDC drift & Infracost CI), `prompts/reviewer/cloud-iac-audit.md`, `helm/**` high-risk surface, and hardened whole-command plan-only IaC boundary in `hooks/pre-tool-guard.py`.
+- **Observability, SRE & Performance (`specs/011`):** Pack-scoped SLI/SLO, runbook, incident, blameless postmortem, `/healthz`+`/readyz` contract, 4 language OTel OTLP starters, `k6` & `Lighthouse CI` templates, and `prompts/reviewer/perf-sre-review.md`.
+- **API, Data, Docs & Lifecycle (`specs/012`):** SHA-pinned `oasdiff` breaking-change CI, API versioning/`Sunset` policy, expand-and-contract DB migration/backup/PII templates, Diátaxis docs skeleton, `templates/README.md`, maintenance/decommission checklists, `prompts/reviewer/data-migration-review.md`, and `adversarial-diff-review@v2` (`Documentation DoD`).
+- **Telemetry & Context Footprint Guard (`specs/013`):** Schema-validated `policies/context-budgets.json`, dual-agent `doctor` `P-06` guard (excluding uninstalled Claude marketplaces), local-only locked 180-day telemetry (`bin/lib/telemetry.py`), `ai-workflow metrics` DORA CLI (`bin/lib/metrics.py`), and `S13.4` zero-side-effect snapshot in `tests/run_all.sh`.
+
 ## [3.0.0] - 2026-11-27
 ### Added
 - Canonical `VERSION` file (`3.0.0`) and modular pack architecture (`packs/*/pack.json`, zero-collision namespaced exports, portable pack-scoped skill copies).

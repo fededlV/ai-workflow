@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -52,8 +53,30 @@ def sanitize_id(raw: str) -> str:
     return val
 
 
+def resolve_canonical_repo_root(project_dir: str) -> Path:
+    """Resolve main git repo root (mapping subdirs and sibling worktrees identically)."""
+    p = Path(project_dir).resolve()
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(p), "rev-parse", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            common = Path(res.stdout.strip())
+            if not common.is_absolute():
+                common = (p / common).resolve()
+            else:
+                common = common.resolve()
+            if common.name == ".git":
+                return common.parent
+    except OSError:
+        pass
+    return p
+
+
 def compute_project_hash(project_dir: str) -> str:
-    resolved = str(Path(project_dir).resolve())
+    resolved = str(resolve_canonical_repo_root(project_dir))
     return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:16]
 
 
