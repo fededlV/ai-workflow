@@ -70,23 +70,29 @@ else
     fail "S3.1.4: legacy v1 restriction strings found in GEMINI.md or CLAUDE.md"
 fi
 
-# 5. Spec 001 S1.1: 10-verb Command Contract in AGENTS.md, justfile, Makefile + failing stub + no templates-optional leak
+# 5. Spec 001 S1.1 + Spec 014: 10-verb Command Contract in AGENTS.md, justfile (--task-runner just), Makefile (--task-runner make) + failing stub + no templates-optional leak
+TMP_MAKE_DIR="$(mktemp -d)"
+"$REPO_ROOT/bin/project-bootstrap" "$TMP_MAKE_DIR" --task-runner make --yes >/dev/null
 verbs_ok=1
 for verb in setup lint fmt test test-diff build scan e2e release doctor; do
-    for f in AGENTS.md justfile Makefile; do
+    for f in AGENTS.md justfile; do
         if [ ! -f "$TMP_DIR/$f" ] || ! grep -Eq "(^|[^a-zA-Z0-9_-])$verb([^a-zA-Z0-9_-]|$)" "$TMP_DIR/$f"; then
             fail "S1.1: missing verb '$verb' in $f"
             verbs_ok=0
         fi
     done
+    if [ ! -f "$TMP_MAKE_DIR/Makefile" ] || ! grep -Eq "(^|[^a-zA-Z0-9_-])$verb([^a-zA-Z0-9_-]|$)" "$TMP_MAKE_DIR/Makefile"; then
+        fail "S1.1: missing verb '$verb' in Makefile"
+        verbs_ok=0
+    fi
 done
 if [ -f "$TMP_DIR/justfile" ] && grep -Eq '^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+:' "$TMP_DIR/justfile"; then
     fail "S1.1: justfile contains invalid colon recipe name"
     verbs_ok=0
 fi
-if [ -f "$TMP_DIR/Makefile" ]; then
+if [ -f "$TMP_MAKE_DIR/Makefile" ]; then
     set +e
-    mk_out="$(make -C "$TMP_DIR" doctor 2>&1)"
+    mk_out="$(make -C "$TMP_MAKE_DIR" doctor 2>&1)"
     mk_rc=$?
     set -e
     if [ "$mk_rc" -eq 0 ] || ! printf '%s\n' "$mk_out" | grep -Fq "TODO:"; then
@@ -94,6 +100,7 @@ if [ -f "$TMP_DIR/Makefile" ]; then
         verbs_ok=0
     fi
 fi
+rm -rf "$TMP_MAKE_DIR"
 if [ -d "$TMP_DIR/templates-optional" ] || [ -d "$TMP_DIR/specs/_variants" ]; then
     fail "S1.1: templates-optional leaked into bootstrapped project"
     verbs_ok=0

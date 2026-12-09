@@ -110,7 +110,7 @@ import yaml
 d = yaml.safe_load(open('$PY_TS_REPO/.ai-workflow.yml'))
 assert d['workflow_version'] == '$CUR_VER'
 assert d['task_runner'] == 'just'
-assert d['ci_provider'] == 'both'
+assert d['ci_provider'] == 'github-actions'
 assert d['packs'] == ['core', 'lang-python', 'lang-ts', 'api', 'web']
 print('OK')
 " 2>/dev/null || echo "FAIL")"
