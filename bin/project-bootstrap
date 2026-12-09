@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# project-bootstrap: Non-destructive, entry-mode-aware initializer for the spec-first AI workflow.
-# Copies base templates and mode-specific optional templates without overwriting existing files
-# unless --force is passed (which creates a backup first). Rejects symlinks and path escapes.
+# project-bootstrap: Non-destructive, entry-mode & profile-aware initializer for the spec-first AI workflow.
+# Copies base templates and pack files without overwriting existing files unless --force is passed
+# (which creates a backup first). Rejects symlinks and path escapes.
 
 set -euo pipefail
 
@@ -10,8 +10,9 @@ TEMPLATE_DIR="$REPO_ROOT/templates"
 MODE_TEMPLATES_BASE="$REPO_ROOT/templates-optional/entry-modes"
 DETECT_SCRIPT="$REPO_ROOT/bin/lib/detect_mode.py"
 DETECT_PACKS_SCRIPT="$REPO_ROOT/bin/lib/detect_packs.py"
+WIRE_TASKS_SCRIPT="$REPO_ROOT/bin/lib/wire_tasks.py"
 VERSION_FILE="$REPO_ROOT/VERSION"
-INSTALLED_VERSION="$( [ -f "$VERSION_FILE" ] && tr -d '[:space:]' < "$VERSION_FILE" || echo "3.0.0" )"
+INSTALLED_VERSION="$( [ -f "$VERSION_FILE" ] && tr -d '[:space:]' < "$VERSION_FILE" || echo "3.1.0" )"
 
 TARGET_DIR=""
 DRY_RUN=false
@@ -19,8 +20,9 @@ FORCE=false
 ASSUME_YES=false
 EXPLICIT_MODE=""
 EXPLICIT_PACKS=""
+EXPLICIT_PROFILE=""
 TASK_RUNNER="just"
-CI_PROVIDER="both"
+CI_PROVIDER="auto"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,6 +48,18 @@ while [ $# -gt 0 ]; do
       ;;
     --mode=*)
       EXPLICIT_MODE="${1#--mode=}"
+      shift
+      ;;
+    --profile)
+      if [ $# -lt 2 ]; then
+        echo "USAGE_ERROR: --profile requires a value (minimal|standard|full)" >&2
+        exit 2
+      fi
+      EXPLICIT_PROFILE="$2"
+      shift 2
+      ;;
+    --profile=*)
+      EXPLICIT_PROFILE="${1#--profile=}"
       shift
       ;;
     --packs)
@@ -74,7 +88,7 @@ while [ $# -gt 0 ]; do
       ;;
     --ci-provider)
       if [ $# -lt 2 ]; then
-        echo "USAGE_ERROR: --ci-provider requires both|github-actions|gitlab-ci" >&2
+        echo "USAGE_ERROR: --ci-provider requires auto|both|github-actions|gitlab-ci" >&2
         exit 2
       fi
       CI_PROVIDER="$2"
@@ -85,7 +99,7 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     -*)
-      echo "USAGE_ERROR: unknown option '$1'. Usage: project-bootstrap [target-dir] [--dry-run] [--mode greenfield|in-progress|legacy] [--packs <csv>] [--task-runner just|make] [--ci-provider both|github-actions|gitlab-ci] [--force] [--yes]" >&2
+      echo "USAGE_ERROR: unknown option '$1'. Usage: project-bootstrap [target-dir] [--dry-run] [--mode greenfield|in-progress|legacy] [--profile minimal|standard|full] [--packs <csv>] [--task-runner just|make] [--ci-provider auto|both|github-actions|gitlab-ci] [--force] [--yes]" >&2
       exit 2
       ;;
     *)
@@ -109,12 +123,22 @@ case "$TASK_RUNNER" in
 esac
 
 case "$CI_PROVIDER" in
-  both|github-actions|gitlab-ci) ;;
+  auto|both|github-actions|gitlab-ci) ;;
   *)
-    echo "USAGE_ERROR: invalid --ci-provider '$CI_PROVIDER' (valid: both|github-actions|gitlab-ci)" >&2
+    echo "USAGE_ERROR: invalid --ci-provider '$CI_PROVIDER' (valid: auto|both|github-actions|gitlab-ci)" >&2
     exit 2
     ;;
 esac
+
+if [ -n "$EXPLICIT_PROFILE" ]; then
+  case "$EXPLICIT_PROFILE" in
+    minimal|standard|full) ;;
+    *)
+      echo "USAGE_ERROR: invalid --profile '$EXPLICIT_PROFILE' (valid: minimal|standard|full)" >&2
+      exit 2
+      ;;
+  esac
+fi
 
 TARGET_DIR="${TARGET_DIR:-$PWD}"
 if [ "$TARGET_DIR" != "/" ]; then
@@ -142,14 +166,24 @@ SIGNALS=""
 if [ -z "$MODE" ]; then
   if [ -d "$TARGET_DIR" ] && [ -f "$DETECT_SCRIPT" ]; then
     detect_json="$(python3 -B "$DETECT_SCRIPT" "$TARGET_DIR" --json)"
-    MODE="$(printf '%s' "$detect_json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["mode"])')"
-    SIGNALS="$(printf '%s' "$detect_json" | python3 -c 'import json,sys; print(", ".join(json.load(sys.stdin)["signals"]))')"
+    MODE="$(printf '%s' "$detect_json" | python3 -B -c 'import json,sys; print(json.load(sys.stdin)["mode"])')"
+    SIGNALS="$(printf '%s' "$detect_json" | python3 -B -c 'import json,sys; print(", ".join(json.load(sys.stdin)["signals"]))')"
   else
     MODE="greenfield"
     SIGNALS="target_dir_missing"
   fi
 else
   SIGNALS="explicit:--mode"
+fi
+
+# Determine bootstrap profile (mode-aware default when omitted)
+PROFILE="$EXPLICIT_PROFILE"
+if [ -z "$PROFILE" ]; then
+  if [ "$MODE" = "greenfield" ]; then
+    PROFILE="standard"
+  else
+    PROFILE="minimal"
+  fi
 fi
 
 # Resolve target path without creating directories
@@ -159,16 +193,42 @@ else
   RESOLVED_TARGET="$(readlink -m "$TARGET_DIR")"
 fi
 
-# Collect planned template files (base + optional mode-specific)
+# Collect planned template files (base + optional mode-specific), filtered by task_runner and profile
 declare -a SRC_FILES=()
 declare -a REL_PATHS=()
+declare -a CONFLICT_RELS=()
+declare -a CONFLICT_REASONS=()
 declare -A SEEN_RELS=()
+
+allow_base_template() {
+  local rel="$1"
+  if [ "$TASK_RUNNER" = "just" ] && [ "$rel" = "Makefile" ]; then
+    return 1
+  fi
+  if [ "$TASK_RUNNER" = "make" ] && [ "$rel" = "justfile" ]; then
+    return 1
+  fi
+  if [ "$PROFILE" = "minimal" ]; then
+    case "$rel" in
+      README.md|docs/adr/*|specs/_template/*) return 1 ;;
+    esac
+  elif [ "$PROFILE" = "standard" ]; then
+    case "$rel" in
+      specs/_template/*) return 1 ;;
+    esac
+  fi
+  return 0
+}
 
 collect_dir() {
   local base_dir="$1"
+  local apply_filter="${2:-false}"
   [ -d "$base_dir" ] || return 0
   while IFS= read -r -d '' src_file; do
     local rel_path="${src_file#"$base_dir"/}"
+    if [ "$apply_filter" = true ] && ! allow_base_template "$rel_path"; then
+      continue
+    fi
     if [ -z "${SEEN_RELS[$rel_path]+x}" ]; then
       SEEN_RELS["$rel_path"]=1
       SRC_FILES+=("$src_file")
@@ -177,25 +237,37 @@ collect_dir() {
   done < <(find "$base_dir" -type f -print0 | sort -z)
 }
 
-collect_dir "$TEMPLATE_DIR"
-collect_dir "$MODE_TEMPLATES_BASE/$MODE"
+collect_dir "$TEMPLATE_DIR" true
+collect_dir "$MODE_TEMPLATES_BASE/$MODE" false
 
-# Resolve packs (auto-detected or explicit --packs)
+# Resolve packs, traits, and CI provider (auto-detected or explicit)
 PACKS_CSV="core"
+RESOLVED_CI="$CI_PROVIDER"
 if [ -f "$DETECT_PACKS_SCRIPT" ] && [ -d "$REPO_ROOT/packs" ]; then
   if [ -n "$EXPLICIT_PACKS" ]; then
-    PACKS_CSV="$(AI_WORKFLOW_ROOT="$REPO_ROOT" python3 -B "$DETECT_PACKS_SCRIPT" "$TARGET_DIR" --packs "$EXPLICIT_PACKS")"
+    packs_json="$(AI_WORKFLOW_ROOT="$REPO_ROOT" python3 -B "$DETECT_PACKS_SCRIPT" "$TARGET_DIR" --packs "$EXPLICIT_PACKS" --ci-provider "$CI_PROVIDER" --json)"
   else
-    PACKS_CSV="$(AI_WORKFLOW_ROOT="$REPO_ROOT" python3 -B "$DETECT_PACKS_SCRIPT" "$TARGET_DIR")"
+    packs_json="$(AI_WORKFLOW_ROOT="$REPO_ROOT" python3 -B "$DETECT_PACKS_SCRIPT" "$TARGET_DIR" --ci-provider "$CI_PROVIDER" --json)"
   fi
-  while IFS=$'\t' read -r p_src p_rel; do
-    [ -z "$p_src" ] && continue
-    if [ -z "${SEEN_RELS[$p_rel]+x}" ]; then
-      SEEN_RELS["$p_rel"]=1
-      SRC_FILES+=("$p_src")
-      REL_PATHS+=("$p_rel")
+  PACKS_CSV="$(printf '%s' "$packs_json" | python3 -B -c 'import json,sys; print(",".join(json.load(sys.stdin)["packs"]))')"
+  RESOLVED_CI="$(printf '%s' "$packs_json" | python3 -B -c 'import json,sys; print(json.load(sys.stdin)["ci_provider"])')"
+  while IFS=$'\t' read -r col1 col2 col3; do
+    [ -z "$col1" ] && continue
+    if [ "$col1" = "SKIP_CONFLICT" ]; then
+      CONFLICT_RELS+=("$col2")
+      CONFLICT_REASONS+=("$col3")
+      continue
     fi
-  done < <(AI_WORKFLOW_ROOT="$REPO_ROOT" python3 -B "$DETECT_PACKS_SCRIPT" "$TARGET_DIR" --packs "$PACKS_CSV" --ci-provider "$CI_PROVIDER" --list-files)
+    if [ -z "${SEEN_RELS[$col2]+x}" ]; then
+      SEEN_RELS["$col2"]=1
+      SRC_FILES+=("$col1")
+      REL_PATHS+=("$col2")
+    fi
+  done < <(AI_WORKFLOW_ROOT="$REPO_ROOT" python3 -B "$DETECT_PACKS_SCRIPT" "$TARGET_DIR" --packs "$PACKS_CSV" --ci-provider "$RESOLVED_CI" --profile "$PROFILE" --list-files --with-conflicts)
+else
+  if [ "$RESOLVED_CI" = "auto" ]; then
+    RESOLVED_CI="github-actions"
+  fi
 fi
 
 # Phase 1: Preflight boundary check (zero writes)
@@ -211,7 +283,6 @@ fi
 for rel_path in "${REL_PATHS[@]}"; do
   dest_file="$TARGET_DIR/$rel_path"
 
-  # Check every path prefix inside TARGET_DIR (including dest_file itself) for symlinks
   cur_path="$TARGET_DIR"
   IFS='/' read -r -a parts <<< "$rel_path"
   for part in "${parts[@]}"; do
@@ -222,7 +293,6 @@ for rel_path in "${REL_PATHS[@]}"; do
     fi
   done
 
-  # Verify resolved parent stays inside RESOLVED_TARGET
   resolved_parent="$(readlink -m "$(dirname "$dest_file")")"
   if [ "$resolved_parent" != "$RESOLVED_TARGET" ] && [[ "$resolved_parent" != "$RESOLVED_TARGET/"* ]]; then
     echo "BOUNDARY_VIOLATION: resolved destination escapes target directory: $rel_path" >&2
@@ -232,6 +302,7 @@ done
 
 echo "Bootstrapping AI workflow templates in: $RESOLVED_TARGET"
 echo "Detected entry mode: $MODE ($SIGNALS)"
+echo "Profile: $PROFILE | Task runner: $TASK_RUNNER | CI provider: $RESOLVED_CI"
 echo "Selected packs: [$PACKS_CSV]"
 if [ "$DRY_RUN" = true ]; then
   echo "Mode: DRY-RUN (zero filesystem writes)"
@@ -241,7 +312,7 @@ echo "------------------------------------------------------------"
 # Interactive confirmation only when both stdin & stdout are a TTY and neither --mode, --yes, nor --dry-run
 if [ "$DRY_RUN" = false ] && [ "$ASSUME_YES" = false ] && [ -z "$EXPLICIT_MODE" ]; then
   if [ -t 0 ] && [ -t 1 ]; then
-    printf "Proceed with '%s' mode? [Y/n] " "$MODE"
+    printf "Proceed with '%s' mode (%s profile)? [Y/n] " "$MODE" "$PROFILE"
     read -r reply
     case "$reply" in
       ""|y|Y|yes|YES) ;;
@@ -251,7 +322,7 @@ if [ "$DRY_RUN" = false ] && [ "$ASSUME_YES" = false ] && [ -z "$EXPLICIT_MODE" 
         ;;
     esac
   else
-    echo "INFO: non-interactive stdin, using detected mode '$MODE'."
+    echo "INFO: non-interactive stdin, using detected mode '$MODE' (profile '$PROFILE')."
   fi
 fi
 
@@ -259,6 +330,27 @@ created_count=0
 skipped_count=0
 overwritten_count=0
 backup_dir=""
+
+write_or_wire_file() {
+  local src="$1"
+  local rel="$2"
+  local dst="$3"
+  if [ -f "$WIRE_TASKS_SCRIPT" ] && { [ "$rel" = "justfile" ] || [ "$rel" = "Makefile" ]; }; then
+    local runner="just"
+    [ "$rel" = "Makefile" ] && runner="make"
+    local tmp_wired
+    tmp_wired="$(mktemp "$(dirname "$dst")/.ai-wf-wire-XXXXXX")"
+    if python3 -B "$WIRE_TASKS_SCRIPT" "$TARGET_DIR" --runner "$runner" > "$tmp_wired"; then
+      chmod 0644 "$tmp_wired"
+      mv -f "$tmp_wired" "$dst"
+    else
+      rm -f "$tmp_wired"
+      return 1
+    fi
+  else
+    cp -p "$src" "$dst"
+  fi
+}
 
 if [ "$DRY_RUN" = false ]; then
   mkdir -p "$TARGET_DIR"
@@ -282,7 +374,7 @@ for idx in "${!REL_PATHS[@]}"; do
         mkdir -p "$backup_dir/$(dirname "$rel_path")"
         cp -p "$dest_file" "$backup_dir/$rel_path"
         mkdir -p "$dest_dir"
-        cp -p "$src_file" "$dest_file"
+        write_or_wire_file "$src_file" "$rel_path" "$dest_file"
         echo "  [OVERWRITE] $rel_path (backup: $backup_dir/$rel_path)"
       fi
       overwritten_count=$((overwritten_count + 1))
@@ -295,11 +387,15 @@ for idx in "${!REL_PATHS[@]}"; do
       echo "  [CREATE]    $rel_path"
     else
       mkdir -p "$dest_dir"
-      cp -p "$src_file" "$dest_file"
+      write_or_wire_file "$src_file" "$rel_path" "$dest_file"
       echo "  [CREATE]    $rel_path"
     fi
     created_count=$((created_count + 1))
   fi
+done
+
+for c_idx in "${!CONFLICT_RELS[@]}"; do
+  echo "  [SKIP-CONFLICT] ${CONFLICT_RELS[$c_idx]} (${CONFLICT_REASONS[$c_idx]})"
 done
 
 echo "------------------------------------------------------------"
@@ -309,7 +405,7 @@ if [ "$DRY_RUN" = true ]; then
   if [ -e "$MANIFEST_PATH" ] && [ "$FORCE" = false ]; then
     echo "  [SKIP]      .ai-workflow.yml (already exists)"
   else
-    echo "  [CREATE]    .ai-workflow.yml (workflow_version=$INSTALLED_VERSION, packs=[$PACKS_CSV])"
+    echo "  [CREATE]    .ai-workflow.yml (workflow_version=$INSTALLED_VERSION, profile=$PROFILE, packs=[$PACKS_CSV])"
   fi
   echo "Dry-run summary: $created_count to create, $overwritten_count to overwrite, $skipped_count to skip (0 files written)."
 else
@@ -321,7 +417,7 @@ else
       fi
       cp -p "$MANIFEST_PATH" "$backup_dir/.ai-workflow.yml"
     fi
-    python3 -B - "$MANIFEST_PATH" "$INSTALLED_VERSION" "$MODE" "$PACKS_CSV" "$TASK_RUNNER" "$CI_PROVIDER" << 'PYEOF'
+    python3 -B - "$MANIFEST_PATH" "$INSTALLED_VERSION" "$MODE" "$PROFILE" "$PACKS_CSV" "$TASK_RUNNER" "$RESOLVED_CI" << 'PYEOF'
 import os, sys, tempfile
 from pathlib import Path
 import yaml
@@ -330,9 +426,10 @@ dst = Path(sys.argv[1])
 data = {
     "workflow_version": sys.argv[2],
     "entry_mode": sys.argv[3],
-    "packs": [p for p in sys.argv[4].split(",") if p],
-    "task_runner": sys.argv[5],
-    "ci_provider": sys.argv[6],
+    "profile": sys.argv[4],
+    "packs": [p for p in sys.argv[5].split(",") if p],
+    "task_runner": sys.argv[6],
+    "ci_provider": sys.argv[7],
 }
 content = yaml.safe_dump(data, sort_keys=False)
 fd, tmp_name = tempfile.mkstemp(dir=str(dst.parent), prefix=".ai-wf-manifest-")
@@ -349,5 +446,5 @@ PYEOF
     echo "  [CREATE]    .ai-workflow.yml"
   fi
   echo "Done: $created_count file(s) created, $overwritten_count overwritten, $skipped_count existing file(s) preserved."
-  echo "Next step: Fill in stack-specific commands under '## Commands' in AGENTS.md."
+  echo "Next step: Review auto-wired recipes in $TASK_RUNNER and run 'ai-workflow add <module>' when you need optional scaffolding."
 fi

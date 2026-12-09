@@ -152,17 +152,25 @@ def main(argv: list[str] | None = None) -> int:
         if raw_mode is not None and raw_mode not in ("greenfield", "in-progress", "legacy"):
             print(f"MANIFEST_INVALID: invalid entry_mode '{raw_mode}'", file=sys.stderr)
             return 4
+        raw_profile = parsed.get("profile")
+        if raw_profile is not None and raw_profile not in ("minimal", "standard", "full"):
+            print(f"MANIFEST_INVALID: invalid profile '{raw_profile}'", file=sys.stderr)
+            return 4
 
         existing_manifest = parsed
         from_ver = proj_ver_raw
         cur_packs = list(raw_packs) if raw_packs is not None else ["core"]
         entry_mode = str(raw_mode) if raw_mode is not None else detect_mode.detect_mode(resolved_target)["mode"]
+        has_explicit_profile = raw_profile is not None
+        profile = str(raw_profile) if has_explicit_profile else "full"
         task_runner = str(raw_runner)
         ci_provider = str(raw_ci)
     else:
         from_ver = "2.x-legacy"
         cur_packs = ["core"]
         entry_mode = detect_mode.detect_mode(resolved_target)["mode"]
+        has_explicit_profile = False
+        profile = "full"
         task_runner = "just"
         ci_provider = "both"
 
@@ -176,16 +184,28 @@ def main(argv: list[str] | None = None) -> int:
         print(f"PACK_NOT_FOUND: unknown pack '{exc.args[0]}'", file=sys.stderr)
         return 3
 
-    # Build expected file map: base templates + active packs (respecting ci_provider)
+    # Build expected file map: base templates + active packs (respecting profile, task_runner, ci_provider)
+    _, _, traits = detect_packs.detect_stack_packs_and_traits(resolved_target, available)
     planned_files: list[tuple[Path, str]] = []
     seen: set[str] = set()
     if templates_dir.is_dir():
         for src in sorted(templates_dir.rglob("*")):
             if src.is_file() and not src.is_symlink():
                 rel = src.relative_to(templates_dir).as_posix()
+                if has_explicit_profile:
+                    if task_runner == "just" and rel == "Makefile":
+                        continue
+                    if task_runner == "make" and rel == "justfile":
+                        continue
+                if profile == "minimal" and (rel == "README.md" or rel.startswith("docs/adr/") or rel.startswith("specs/_template/")):
+                    continue
+                if profile == "standard" and rel.startswith("specs/_template/"):
+                    continue
                 seen.add(rel)
                 planned_files.append((src, rel))
-    for src_str, rel in detect_packs.collect_pack_exports(ordered_packs, available, ci_provider=ci_provider):
+    for src_str, rel in detect_packs.collect_pack_exports(
+        ordered_packs, available, ci_provider=ci_provider, profile=profile, traits=traits
+    ):
         if rel not in seen:
             seen.add(rel)
             planned_files.append((Path(src_str), rel))

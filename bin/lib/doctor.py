@@ -504,6 +504,14 @@ def run_project_checks(project_dir: Path) -> list[dict[str, str]]:
         else:
             summary_txt = ", ".join(active_specs) if active_specs else "none"
             checks.append(make_check("PROJ-SPECS", "PASS", f"specs/ valid (active: {summary_txt})"))
+    elif (project_dir / ".ai-workflow.yml").is_file():
+        checks.append(
+            make_check(
+                "PROJ-SPECS",
+                "PASS",
+                "Initialized via .ai-workflow.yml; specs/ created on demand via 'ai-workflow new-spec'",
+            )
+        )
     else:
         checks.append(make_check("PROJ-SPECS", "WARN", "specs/ directory missing", "Run 'ai-workflow init' or create specs/."))
 
