@@ -23,7 +23,7 @@ Adopt a **declarative, composable pack architecture** rooted in `~/.config/ai-wo
    - **Domain packs (optional, composable):** `web`, `api`, `mobile`, `infra`, `data`, `ai-app`.
    - **Language packs (optional, composable):** `lang-python`, `lang-ts`, `lang-go`, `lang-java`.
 2. **Pack manifest (`packs/<name>/pack.json`):** Declares `name`, `version`, `kind` (`core|domain|lang`), `requires`, `skills` (on-demand paths), `templates` (relative files), `commands` (verb implementations), `ci_jobs`, `doctor_checks`, and `context_footprint_estimate`.
-3. **Project manifest (`.ai-workflow.yml`):** Records `workflow_version`, `entry_mode` (`greenfield|in-progress|legacy`), `packs: [...]`, `task_runner`, and `ci_provider`.
+3. **Project manifest (`.ai-workflow.yml`):** Records `workflow_version`, `entry_mode` (`greenfield|in-progress|legacy`), `profile` (`minimal|standard|full`), `packs: [...]`, `task_runner`, and `ci_provider`.
 4. **Zero-duplication rule:** Shared templates/checks live in `packs/_shared/` and are referenced by ID rather than copied. `tests/validate_schemas.py` enforces uniqueness and `>= 50`-char non-duplication across packs and `GLOBAL_RULES.md`.
 5. **Auto-detection with human confirmation:** `project-bootstrap` inspects project markers (`pyproject.toml`, `package.json`, `go.mod`, `pom.xml`/`build.gradle`, `Dockerfile`, `terraform/`) and proposes packs in `--dry-run` before writing.
 

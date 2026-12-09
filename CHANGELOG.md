@@ -2,6 +2,17 @@
 
 All notable changes to `ai-workflow` are documented in this file following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+### Added
+- **Smart Bootstrap, Profiles & On-Demand Scaffolding (`specs/014`):**
+  - `--profile minimal|standard|full` in `bin/project-bootstrap` / `ai-workflow init` (recorded as `profile` in `.ai-workflow.yml`).
+  - `ai-workflow add <module> [path] [--dry-run] [--force]` (`bin/lib/add_module.py`) for opt-in scaffolding (`ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-contracts`, `data-docs`, `release`, `templates`) with symlink/path-escape preflight (`exit 6`).
+  - Safe static task-runner auto-wiring (`bin/lib/wire_tasks.py`) for `justfile` and `Makefile` from `package.json`, `pyproject.toml`, `go.mod`, and `infra/*.tf` with strict script-key allowlisting.
+  - Trait, monorepo (`apps/*`, `services/*`, `packages/*`), serverless, `data`, `infra`, and `ai-app` auto-detection in `bin/lib/detect_packs.py`, plus `mobile -> web` false-positive fix and `[SKIP-CONFLICT]` guard for `biome.json` when ESLint/Prettier config is present.
+
+### Changed
+- **Breaking CLI defaults (`specs/014`):** `ai-workflow init` now defaults to `--profile minimal` on `in-progress`/`legacy` repositories (`standard` on `greenfield`), emits a single task runner matching `--task-runner` (`justfile` or `Makefile`), and defaults `--ci-provider` from `both` to `auto` (inferred locally from `.git/config`). Pass `--profile full --ci-provider both` for legacy `v3.1.0` output.
+
 ## [3.1.0] - 2026-11-28
 ### Added
 - **Cloud IaC & FinOps (`specs/010`):** Opt-in `packs/infra` (local-first OpenTofu, Checkov, OPA v1 Rego, `sdlc-cloud-iac` skill, OIDC drift & Infracost CI), `prompts/reviewer/cloud-iac-audit.md`, `helm/**` high-risk surface, and hardened whole-command plan-only IaC boundary in `hooks/pre-tool-guard.py`.
