@@ -37,8 +37,10 @@ USAGE:
     ai-workflow <command> [arguments] [options]
 
 COMMANDS:
-    init [path] [--dry-run] [--mode greenfield|in-progress|legacy] [--packs <csv>] [--force] [--yes]
-                                          Initialize a project with entry-mode-aware Spec-Driven AI Workflow templates
+    init [path] [--dry-run] [--mode greenfield|in-progress|legacy] [--profile minimal|standard|full] [--packs <csv>] [--task-runner just|make] [--ci-provider auto|both|github-actions|gitlab-ci] [--force] [--yes]
+                                          Initialize a project with entry-mode & profile-aware Spec-Driven AI Workflow templates
+    add <module> [path] [--dry-run] [--force] [--ci-provider auto|both|github-actions|gitlab-ci]
+                                          Add optional scaffolding on demand (ci|docker|devcontainer|sre|docs|api-contracts|data-docs|release|templates)
     upgrade [path] [--dry-run] [--packs <csv>]
                                           Non-destructively upgrade a project manifest and additive templates to current VERSION
     new-spec <slug> [--type <kind>]       Create a new change specification (feature|refactor|audit|migration|incident|deprecation)
@@ -58,12 +60,11 @@ COMMANDS:
     help                                  Display this help message
 
 WORKFLOW LIFECYCLE:
-    1. ai-workflow init                  Initialize current repo with agent rules & templates
-    2. Edit AGENTS.md                    Configure project test/lint/typecheck commands
-    3. ai-workflow new-spec <feature>    Scaffold specs/<feature>/
-    4. Antigravity (Gemini)              Interview, state assumptions, draft spec.md & tasks.md
-    5. Human Approval                    Set 'Status: Approved' in spec.md
-    6. Claude Code                       Build feature using TDD, sub-agents, and RDD review
+    1. ai-workflow init                  Initialize repo (minimal by default on in-progress/legacy)
+    2. ai-workflow add <module>          Opt in to optional scaffolding (ci, docker, sre, docs, etc.)
+    3. ai-workflow new-spec <feature>    Scaffold specs/<feature>/ (Tier 2/3)
+    4. Antigravity / Claude Code         Full-SDLC spec, TDD implementation, QA, and cross-vendor verification
+    5. Human Approval                    Set 'Status: Approved' in spec.md before Tier 2/3 implementation
 
 EOF
 }
@@ -771,6 +772,13 @@ cmd_metrics() {
     python3 -B "$script_dir/lib/metrics.py" "$@"
 }
 
+cmd_add() {
+    local script_dir
+    script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+    local root="${AI_WORKFLOW_ROOT:-$(cd "$script_dir/.." && pwd)}"
+    AI_WORKFLOW_ROOT="$root" python3 -B "$script_dir/lib/add_module.py" "$@"
+}
+
 cmd_upgrade() {
     local script_dir
     script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
@@ -785,6 +793,9 @@ main() {
     case "$cmd" in
         init)
             cmd_init "$@"
+            ;;
+        add)
+            cmd_add "$@"
             ;;
         upgrade)
             cmd_upgrade "$@"
