@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fixture-fail
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fixture-fail
+  template:
+    metadata:
+      labels:
+        app: fixture-fail
+    spec:
+      containers:
+        - name: app
+          image: ghcr.io/example/app:latest
+          securityContext:
+            allowPrivilegeEscalation: true
