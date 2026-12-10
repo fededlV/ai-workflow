@@ -308,6 +308,8 @@ mutations = [
     "docker volume remove v1",
     "docker rm -f c1",
     "docker rm --force=true c1",
+    "docker rm --force=TRUE c1",
+    "docker rm --force=t c1",
     "docker container rm -f c1",
     "docker container remove -f c1",
     "docker image rm -f img",
@@ -332,8 +334,10 @@ secret_reads = [
     "kubectl get pods,secrets",
     "kubectl get -f db-secret.yaml -o yaml",
     "kubectl get -fdb-secret.yaml -o yaml",
+    "kubectl get -Af db-secret.yaml -o yaml",
     "kubectl get -k k8s/base",
     "kubectl get -kk8s/base",
+    "kubectl get -wk k8s/base",
     "kubectl get secrets.v1. -o yaml",
     "kubectl --raw=/api/v1/namespaces/x/secrets/y get",
     "kubectl --filename=s.yaml get",
@@ -361,6 +365,7 @@ secret_reads = [
 
 safe_cmds = [
     "kubectl get pods",
+    "kubectl get pods -ojsonpath={.kind}",
     "kubectl -n prod get pods",
     "kubectl kustomize k8s/base",
     "kubectl apply -f x.yaml --dry-run=client",

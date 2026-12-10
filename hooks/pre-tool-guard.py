@@ -115,7 +115,7 @@ HELM_VALUE_FLAGS = {
     "--kube-tls-server-name", "--burst-limit", "--qps", "--registry-config",
     "--repository-cache", "--repository-config", "--content-cache",
 }
-HELM_BOOL_FLAGS = {"--debug", "--kube-insecure-skip-tls-verify"}
+HELM_BOOL_FLAGS = {"--debug", "--kube-insecure-skip-tls-verify", "--atomic", "--wait", "--install", "--cleanup-on-fail", "--create-namespace"}
 AWS_VALUE_FLAGS = {
     "--profile", "--region", "--endpoint-url", "--output", "--color",
     "--ca-bundle", "--cli-connect-timeout", "--cli-read-timeout", "--query",
@@ -517,10 +517,24 @@ def strict_first_positional(
 
 def _has_force_flag(tokens: list[str]) -> bool:
     for t in tokens:
-        if t in ("-f", "--force", "--force=true", "--force=1"):
+        if t in ("-f", "--force"):
+            return True
+        if t.startswith("--force=") and t.split("=", 1)[1].strip().lower() in ("1", "t", "true", "yes"):
             return True
         if t.startswith("-") and not t.startswith("--") and "f" in t[1:]:
             return True
+    return False
+
+
+def _has_kubectl_manifest_flag(tok: str) -> bool:
+    if tok.startswith(("--filename", "--kustomize", "--recursive")):
+        return True
+    if tok.startswith("-") and not tok.startswith("--") and len(tok) > 1:
+        for ch in tok[1:]:
+            if ch in ("f", "k", "R"):
+                return True
+            if ch in ("o", "l", "L", "n", "s", "v"):
+                break
     return False
 
 
@@ -538,7 +552,7 @@ def check_cloud_ops_segment(prog: str, seg: list[str]) -> tuple[str, str]:
         all_args = seg[1:]
         if sub in ("get", "describe"):
             for tok in all_args:
-                if tok.startswith(("-f", "-k", "-R", "--filename", "--kustomize", "--recursive")):
+                if _has_kubectl_manifest_flag(tok):
                     return ("deny", f"CLOUD_SECRET_READ_FORBIDDEN: 'kubectl {sub}' with -f/-k/-R can read live Secrets")
                 if sub == "get" and (tok == "--raw" or tok.startswith("--raw=")):
                     return ("deny", "CLOUD_SECRET_READ_FORBIDDEN: 'kubectl get --raw' is forbidden")

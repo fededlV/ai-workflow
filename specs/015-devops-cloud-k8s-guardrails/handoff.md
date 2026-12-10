@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/015-devops-cloud-k8s-guardrails/spec.md`
 - **Tasks:** `specs/015-devops-cloud-k8s-guardrails/tasks.md`
-- **Current Phase:** `Adversarial Review Fix Round (awaiting human git apply of hook-fix.patch)`
+- **Current Phase:** `Adversarial Diff Re-Review (Round 3 — R2-B1 fixed)`
 - **Created:** `2026-12-09`
 
 ---
@@ -10,13 +10,14 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved` (human approved 2026-12-09 after Spec-Challenge Round 6 `READY FOR APPROVAL`)
-- **Completed Tasks:** `T1a (90385ba)`, `T1b (6cc238d)`, `T2 (3226573)`, `T3a (706e6aa)`, `T3b (2c511e6)`
-- **Pending Tasks:** `Human git apply hook-fix.patch`, `Adversarial Diff Re-Review`
+- **Completed Tasks:** `T1a (90385ba)`, `T1b (6cc238d)`, `T2 (3226573)`, `T3a (706e6aa)`, `T3b (2c511e6)`, `Adversarial Fix R1 (b4c796d)`
+- **Pending Tasks:** `Adversarial Diff Re-Review (Round 3)`
 
 ---
 
 ## 2. Spec-Challenge & Review Notes
 
+- **2026-12-09 (`claude/opus`, `reviewer/adversarial-diff-review`, Round 2):** Verdict **`REQUEST CHANGES`** — `1 Blocking` (`R2-B1`: bundled short flags `-Af`, `-wk` bypassed `kubectl get` manifest check). Closed `B1`, `B2`, `I1`–`I6`, and `GLOSSARY.md`. Fixed `R2-B1` (`_has_kubectl_manifest_flag`), case-insensitive `--force=<bool>`, `HELM_BOOL_FLAGS`, and added regression tests.
 - **2026-12-09 (`claude/opus`, `reviewer/adversarial-diff-review`, Round 1):** Verdict **`REQUEST CHANGES`** — `3 Blocking` (`B1`: `allow_cloud` on `docker run` disabled IaC raw backstop for `docker run --gpus all hashicorp/terraform apply`; `B2`: `--field-manager --dry-run=client` and `--description --dry-run` flag-value smuggling; `B3`: `kubectl get -fdb-secret.yaml`, `-kk8s/base`, `secrets.v1.`, `--raw=... get`), `6 Non-blocking` (`I1`–`I6`), and Doc DoD (`GLOSSARY.md` + `handoff.md`). Prepared `hook-fix.patch` + regression tests fixing all `B1`–`B3`, `I1`–`I6`, and Doc DoD.
 - **2026-12-09 (`claude/opus`, `architect/spec-challenge@v1`, Round 6):** Final Verdict **`READY FOR APPROVAL`** — `0 Blocking`, `0 Important`, `0 Minor`. All 7 verbatim backstop patterns compiled and verified (`16/16` bypasses caught, `0/6` safe commands false-positived); `R5-B1`, `R5-M1`, and `R5-M2` closed.
 - **2026-12-09 (`antigravity`):** Revised `spec.md` to resolve `R5-B1`, `R5-M1`, and `R5-M2`: updated all 7 `CLOUD_RAW_BACKSTOP_PATTERNS` lookbehinds/lookaheads to include `/` and `` ` `` / `)` and `` ` `` (catching `/usr/local/bin/kubectl`, `$(which kubectl)`, and `` `which kubectl` ``), added all 4 cases to `S15.1`, and documented variable-indirection and mixed-interpreter-pipe tradeoffs in `§5`.
@@ -54,6 +55,7 @@
 | Spec-Challenge | architect/spec-challenge@v1 | - | opus | - | - |
 | Spec-Challenge | architect/spec-challenge@v1 | - | opus | - | - |
 | Spec-Challenge | architect/spec-challenge@v1 | - | opus | - | - |
+| Adversarial-Review | reviewer/adversarial-diff-review@v2 | - | opus | - | - |
 | Adversarial-Review | reviewer/adversarial-diff-review@v2 | - | opus | - | - |
 
 ---
