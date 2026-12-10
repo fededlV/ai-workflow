@@ -40,7 +40,7 @@ COMMANDS:
     init [path] [--dry-run] [--mode greenfield|in-progress|legacy] [--profile minimal|standard|full] [--packs <csv>] [--task-runner just|make] [--ci-provider auto|both|github-actions|gitlab-ci] [--force] [--yes]
                                           Initialize a project with entry-mode & profile-aware Spec-Driven AI Workflow templates
     add <module> [path] [--dry-run] [--force] [--ci-provider auto|both|github-actions|gitlab-ci]
-                                          Add optional scaffolding on demand (ci|docker|devcontainer|sre|docs|api-contracts|data-docs|release|templates|k8s-gitops|cloud-aws|cloud-gcp|toolchain)
+                                          Add optional scaffolding on demand (ci|docker|devcontainer|sre|docs|api-contracts|data-docs|release|templates|k8s-gitops|cloud-aws|cloud-gcp|toolchain|ai-app|mobile)
     upgrade [path] [--dry-run] [--packs <csv>]
                                           Non-destructively upgrade a project manifest and additive templates to current VERSION
     new-spec <slug> [--type <kind>]       Create a new change specification (feature|refactor|audit|migration|incident|deprecation)

@@ -30,6 +30,8 @@ VALID_MODULES = (
     "cloud-aws",
     "cloud-gcp",
     "toolchain",
+    "ai-app",
+    "mobile",
 )
 
 
@@ -187,6 +189,10 @@ def collect_module_files(
         )
     elif module == "toolchain":
         add_pack_rels("core", ["mise.toml"])
+    elif module in ("ai-app", "mobile"):
+        pinfo = available.get(module)
+        if pinfo:
+            add_pack_rels(module, [e.lstrip("/") for e in pinfo.get("exports", []) if isinstance(e, str)])
 
     return planned
 

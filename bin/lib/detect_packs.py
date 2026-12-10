@@ -59,7 +59,9 @@ STANDARD_CORE_EXPORTS = {
 }
 
 STANDARD_DOMAIN_EXPORTS = {
+    "docs/ai-app-checklist.md",
     "docs/api-contract-checklist.md",
+    "docs/mobile-quality-checklist.md",
     "docs/web-quality-checklist.md",
     "infra/main.tf",
     "infra/variables.tf",

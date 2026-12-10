@@ -4,6 +4,10 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **Real `ai-app` & `mobile` Domain Packs (`specs/016`):**
+  - Populated `packs/ai-app` with `docs/ai-app-checklist.md`, `docs/ai-owasp-llm-threat-model.md` (`LLM01`–`LLM10`), `docs/ai-observability-finops.md` (OTel `gen_ai.*`, TTFT/TPOT, FinOps budgets), `docs/ai-streaming-error-patterns.md` (SSE/`ReadableStream`, `AbortController`, RFC 9457), `evals/product/golden-dataset.jsonl`, `evals/product/eval-config.json` (date-stamped pinned model IDs), and `pack-ai-app` skill (`<= 40` lines).
+  - Populated `packs/mobile` (React Native / Expo) with `docs/mobile-quality-checklist.md`, `docs/mobile-security-permissions.md` (`expo-secure-store`/Keychain/Keystore, `AsyncStorage`/`EXPO_PUBLIC_*` guardrails, `PrivacyInfo.xcprivacy`), `docs/mobile-deep-links.md` (`apple-app-site-association`, `assetlinks.json`), `docs/mobile-testing-release.md` (RNTL, Maestro/Detox, EAS/`runtimeVersion`), `eas.json.example`, `e2e/maestro/smoke.yaml`, and `pack-mobile-rn` skill (`<= 40` lines).
+  - Wired `docs/ai-app-checklist.md` and `docs/mobile-quality-checklist.md` into `STANDARD_DOMAIN_EXPORTS` (`bin/lib/detect_packs.py`) and added dynamic opt-in `ai-workflow add ai-app|mobile` modules (`bin/lib/add_module.py`, `bin/ai-workflow`) with `+0` B global rule footprint.
 - **DevOps, Cloud & Kubernetes Guardrails (`specs/015`):**
   - Fail-closed read-only/dry-run `PreToolUse` guardrails in `hooks/pre-tool-guard.py` for `kubectl`, `helm`, `ansible`/`ansible-playbook`/`ansible-pull`/`ansible-vault`, `aws`, `gcloud`, and `az`, plus secret-read denials (`CLOUD_SECRET_READ_FORBIDDEN`), targeted destructive `docker`/`podman` denylist, and lookaround `CLOUD_RAW_BACKSTOP_PATTERNS` for wrappers and interpreters.
   - Strictly opt-in scaffolding via `ai-workflow add k8s-gitops|cloud-aws|cloud-gcp|toolchain`: hardened K8s base manifests (`packs/infra/files/k8s/base/`), OPA v1 `k8s_security.rego` + fixtures, AWS/GCP OIDC remote-state overlays, SOPS/External Secrets guide, and exact semver-pinned `packs/core/files/mise.toml` (`+0` B global budget impact).
@@ -14,6 +18,7 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
   - Trait, monorepo (`apps/*`, `services/*`, `packages/*`), serverless, `data`, `infra`, and `ai-app` auto-detection in `bin/lib/detect_packs.py`, plus `mobile -> web` false-positive fix and `[SKIP-CONFLICT]` guard for `biome.json` when ESLint/Prettier config is present.
 
 ### Changed
+- **Additive `ai-app` & `mobile` pack upgrades and Maestro E2E default (`specs/016`):** Existing repositories whose `.ai-workflow.yml` enables `ai-app` or `mobile` will receive the new pack-scoped skill copies (`minimal`), master checklist + skill (`standard`), or all 6 pack exports + skill (legacy `v3.0`/`v3.1` manifests without `profile`, defaulting to `full`) non-destructively on `ai-workflow upgrade`. `packs/mobile/pack.json` updates `commands.e2e` from `npx detox test` to `maestro test e2e/maestro/smoke.yaml` (scaffolded under `--profile full` or `ai-workflow add mobile`).
 - **Breaking CLI defaults (`specs/014`):** `ai-workflow init` now defaults to `--profile minimal` on `in-progress`/`legacy` repositories (`standard` on `greenfield`), emits a single task runner matching `--task-runner` (`justfile` or `Makefile`), and defaults `--ci-provider` from `both` to `auto` (inferred locally from `.git/config`). Pass `--profile full --ci-provider both` for legacy `v3.1.0` output.
 
 ## [3.1.0] - 2026-11-28
