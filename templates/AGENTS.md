@@ -1,6 +1,6 @@
 # Project Agent Rules (`AGENTS.md`)
 
-> Single source of project-specific commands, high-risk surfaces, architecture layout, and agent boundaries for **AI-Workflow v2.6**.
+> Single source of project-specific commands, high-risk surfaces, architecture layout, and agent boundaries for **AI-Workflow**.
 
 ## Commands
 
@@ -26,6 +26,17 @@ Touching **any** path or domain below automatically classifies the change as **T
 ```globs
 **/auth/**
 **/migrations/**
+**/db/*.sql
+**/db/schema.*
+**/*schema*.sql
+**/seed.sql
+**/wrangler.toml
+**/wrangler.json
+**/wrangler.jsonc
+**/serverless.*
+**/vercel.json
+**/sst.config.*
+**/samconfig.toml
 .github/workflows/**
 .gitlab-ci.yml
 Dockerfile*

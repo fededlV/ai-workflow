@@ -94,6 +94,17 @@ def detect_recipes(target: Path) -> dict[str, str]:
                 if cmd:
                     recipes.setdefault(verb, cmd)
 
+    # 1b. Cloudflare Workers (Wrangler dry-run build; never downloads unpinned packages or deploys)
+    if any(_is_regular_file(target / wf) for wf in ("wrangler.toml", "wrangler.json", "wrangler.jsonc")):
+        pm = _detect_node_pm(target)
+        if pm in ("pnpm", "yarn"):
+            wrangler_build = f"{pm} exec wrangler deploy --dry-run --outdir .wrangler/dry-run"
+        elif pm == "bun":
+            wrangler_build = "bun run wrangler deploy --dry-run --outdir .wrangler/dry-run"
+        else:
+            wrangler_build = "npx --no-install wrangler deploy --dry-run --outdir .wrangler/dry-run"
+        recipes.setdefault("build", wrangler_build)
+
     # 2. Python (pyproject.toml)
     py_path = target / "pyproject.toml"
     if _is_regular_file(py_path):

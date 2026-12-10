@@ -1,8 +1,8 @@
 # Project Glossary (`GLOSSARY.md`)
 
-> Ubiquitous language for this project and the **AI-Workflow v2.5** multi-agent SDLC.
+> Ubiquitous language for this project and the **AI-Workflow** multi-agent SDLC.
 
-## Workflow Terms (AI-Workflow v2.5)
+## Workflow Terms (AI-Workflow)
 
 - **Tier 1 (Fast Track):** Contained, low-risk change (`<= 100` lines, zero `## High-Risk Surfaces` touched) verified locally via tests and lint.
 - **Tier 2 (Feature):** Multi-step behavior change requiring an approved spec, TDD implementation, and flagship same-family verification.

@@ -45,6 +45,7 @@ SERVERLESS_FILES = (
     "serverless.yaml",
     "serverless.ts",
     "wrangler.toml",
+    "wrangler.json",
     "wrangler.jsonc",
     "vercel.json",
     "sst.config.ts",
@@ -272,6 +273,33 @@ def _scan_dir_signals(
         if _is_regular_file(directory / dcfg):
             detected.add("data")
             signals.append(f"file:{prefix}{dcfg}")
+            found_any = True
+            break
+
+    # Raw SQL / D1 migrations and schema files (strictly non-symlink dirs and files)
+    mig_dir = directory / "migrations"
+    if mig_dir.is_dir() and not mig_dir.is_symlink():
+        try:
+            for entry in sorted(mig_dir.iterdir()):
+                if entry.name.endswith(".sql") and _is_regular_file(entry):
+                    detected.add("data")
+                    signals.append(f"file:{prefix}migrations/*.sql")
+                    found_any = True
+                    break
+        except OSError:
+            pass
+    for rel_schema in ("schema.sql", "db/schema.sql", "src/db/schema.sql"):
+        parts = Path(rel_schema).parts
+        cur = directory
+        safe = True
+        for part in parts[:-1]:
+            cur = cur / part
+            if not cur.is_dir() or cur.is_symlink():
+                safe = False
+                break
+        if safe and _is_regular_file(directory / rel_schema):
+            detected.add("data")
+            signals.append(f"file:{prefix}{rel_schema}")
             found_any = True
             break
 

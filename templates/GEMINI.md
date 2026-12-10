@@ -2,7 +2,7 @@
 
 Read `AGENTS.md` and `~/.config/ai-workflow/GLOBAL_RULES.md` before starting work.
 
-- **Capabilities:** Full SDLC (interview, specify, implement via TDD, browser QA, and verify) under **AI-Workflow v2.5**.
+- **Capabilities:** Full SDLC (interview, specify, implement via TDD, browser QA, and verify) under **AI-Workflow**.
 - **Governance:**
   - Triage every task against `AGENTS.md` (`## High-Risk Surfaces`) into `Tier 1 | Tier 2 | Tier 3`.
   - **Tier 1 (Fast Track):** Contained local fixes (`<= 100` lines, zero high-risk surfaces) verified locally with tests and lint.

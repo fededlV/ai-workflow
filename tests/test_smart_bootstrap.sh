@@ -277,5 +277,95 @@ else
     fail "S14.5(c): upgrade added Makefile on explicit profile: full + task_runner: just (out=$up_fj_out)"
 fi
 
+# --- S19.1: Serverless/SQL High-Risk Surfaces, monorepo glob_match & version-agnostic headers ---
+s19_1_ok=1
+for pat in '**/wrangler.toml' '**/wrangler.json' '**/wrangler.jsonc' '**/serverless.*' \
+    '**/vercel.json' '**/sst.config.*' '**/samconfig.toml' '**/db/*.sql' '**/db/schema.*' \
+    '**/*schema*.sql' '**/seed.sql'; do
+    grep -Fq "$pat" "$REPO_ROOT/templates/AGENTS.md" || s19_1_ok=0
+done
+grep -Fq "v2.6" "$REPO_ROOT/templates/AGENTS.md" && s19_1_ok=0 || true
+for tf in "$REPO_ROOT/templates/CLAUDE.md" "$REPO_ROOT/templates/GEMINI.md" "$REPO_ROOT/templates/GLOSSARY.md" \
+    "$REPO_ROOT/rules/GEMINI.md" "$REPO_ROOT/rules/claude-workflow-block.md"; do
+    grep -Fq "v2.5" "$tf" && s19_1_ok=0 || true
+done
+if ! python3 -B - "$REPO_ROOT/hooks/pre-tool-guard.py" << 'PYEOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ptg", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert mod.glob_match("wrangler.toml", "**/wrangler.toml")
+assert mod.glob_match("apps/api/wrangler.toml", "**/wrangler.toml")
+assert mod.glob_match("src/db/schema.sql", "**/db/schema.*")
+assert not mod.glob_match("src/db/client.ts", "**/db/*.sql")
+PYEOF
+then
+    s19_1_ok=0
+fi
+if [ "$s19_1_ok" -eq 1 ]; then
+    pass "S19.1: serverless/SQL High-Risk globs match root+monorepo paths and version-agnostic headers verified"
+else
+    fail "S19.1: High-Risk globs, glob_match, or header check failed"
+fi
+
+# --- S19.2: Raw SQL/D1 data pack detection, symlink rejection & Wrangler dry-run build wiring ---
+# Fixture A: migrations-only + wrangler.toml + no build script
+CF_A="$TMP_BASE/cf_mig_only"
+init_git_repo "$CF_A" "https://github.com/example/cf-a.git" 8
+mkdir -p "$CF_A/migrations"
+printf 'CREATE TABLE items (id INTEGER PRIMARY KEY);\n' > "$CF_A/migrations/0001_init.sql"
+printf 'name = "cf-a"\n' > "$CF_A/wrangler.toml"
+printf '{"name":"cf-a","dependencies":{"hono":"^4.0.0"}}\n' > "$CF_A/package.json"
+cfa_json="$(python3 -B "$REPO_ROOT/bin/lib/detect_packs.py" "$CF_A" --json)"
+cfa_init="$(HOME="$ISO_HOME" "$AI_WF" init "$CF_A" --yes </dev/null 2>&1)"
+cfa_cnt="$(printf '%s\n' "$cfa_init" | grep -c '\[CREATE\]' || true)"
+
+# Fixture B: schema-only + wrangler.jsonc + explicit build script
+CF_B="$TMP_BASE/cf_schema_only"
+init_git_repo "$CF_B" "https://github.com/example/cf-b.git" 8
+mkdir -p "$CF_B/src/db"
+printf 'CREATE TABLE users (id INTEGER PRIMARY KEY);\n' > "$CF_B/src/db/schema.sql"
+printf '{"name":"cf-b"}\n' > "$CF_B/wrangler.jsonc"
+printf '{"name":"cf-b","scripts":{"build":"vite build"},"dependencies":{"hono":"^4.0.0"}}\n' > "$CF_B/package.json"
+cfb_json="$(python3 -B "$REPO_ROOT/bin/lib/detect_packs.py" "$CF_B" --json)"
+HOME="$ISO_HOME" "$AI_WF" init "$CF_B" --yes </dev/null >/dev/null
+
+# Fixtures C1-C3: symlink traps (must NOT detect data)
+SYM_EXT="$TMP_BASE/sym_ext"
+mkdir -p "$SYM_EXT"
+printf 'CREATE TABLE x (id INT);\n' > "$SYM_EXT/0001.sql"
+printf 'CREATE TABLE y (id INT);\n' > "$SYM_EXT/schema.sql"
+
+CF_C1="$TMP_BASE/cf_c1"; mkdir -p "$CF_C1"
+printf '{"name":"c1","dependencies":{"hono":"^4.0.0"}}\n' > "$CF_C1/package.json"
+ln -s "$SYM_EXT" "$CF_C1/migrations"
+c1_json="$(python3 -B "$REPO_ROOT/bin/lib/detect_packs.py" "$CF_C1" --json)"
+
+CF_C2="$TMP_BASE/cf_c2"; mkdir -p "$CF_C2/migrations"
+printf '{"name":"c2","dependencies":{"hono":"^4.0.0"}}\n' > "$CF_C2/package.json"
+ln -s "$SYM_EXT/0001.sql" "$CF_C2/migrations/0001.sql"
+c2_json="$(python3 -B "$REPO_ROOT/bin/lib/detect_packs.py" "$CF_C2" --json)"
+
+CF_C3="$TMP_BASE/cf_c3"; mkdir -p "$CF_C3/src"
+printf '{"name":"c3","dependencies":{"hono":"^4.0.0"}}\n' > "$CF_C3/package.json"
+ln -s "$SYM_EXT" "$CF_C3/src/db"
+ln -s "$SYM_EXT/schema.sql" "$CF_C3/schema.sql"
+c3_json="$(python3 -B "$REPO_ROOT/bin/lib/detect_packs.py" "$CF_C3" --json)"
+
+if printf '%s' "$cfa_json" | grep -Fq '"file:migrations/*.sql"' \
+    && printf '%s' "$cfa_json" | grep -Fq '"serverless"' \
+    && printf '%s' "$cfa_init" | grep -Fq "Selected packs: [core,lang-ts,api,data]" \
+    && [ "$cfa_cnt" -le 10 ] \
+    && grep -Fq "npx --no-install wrangler deploy --dry-run --outdir .wrangler/dry-run" "$CF_A/justfile" \
+    && printf '%s' "$cfb_json" | grep -Fq '"file:src/db/schema.sql"' \
+    && grep -Fq "npm run build" "$CF_B/justfile" \
+    && ! printf '%s' "$c1_json" | grep -Fq '"data"' \
+    && ! printf '%s' "$c2_json" | grep -Fq '"data"' \
+    && ! printf '%s' "$c3_json" | grep -Fq '"data"'; then
+    pass "S19.2: raw SQL/D1 detection (migrations + schema.sql), symlink traps C1-C3 rejected, and Wrangler dry-run build wiring verified"
+else
+    fail "S19.2: raw SQL/D1 detection or Wrangler wiring failed (cfa_cnt=$cfa_cnt)"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
