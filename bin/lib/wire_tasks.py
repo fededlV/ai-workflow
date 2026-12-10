@@ -96,7 +96,7 @@ def detect_recipes(target: Path) -> dict[str, str]:
 
     # 1b. Cloudflare Workers (Wrangler dry-run build; never downloads unpinned packages or deploys)
     if any(_is_regular_file(target / wf) for wf in ("wrangler.toml", "wrangler.json", "wrangler.jsonc")):
-        pm = _detect_node_pm(target)
+        pm, _ = _detect_node_pm(target)
         if pm in ("pnpm", "yarn"):
             wrangler_build = f"{pm} exec wrangler deploy --dry-run --outdir .wrangler/dry-run"
         elif pm == "bun":

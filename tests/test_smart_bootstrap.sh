@@ -352,17 +352,34 @@ ln -s "$SYM_EXT" "$CF_C3/src/db"
 ln -s "$SYM_EXT/schema.sql" "$CF_C3/schema.sql"
 c3_json="$(python3 -B "$REPO_ROOT/bin/lib/detect_packs.py" "$CF_C3" --json)"
 
+# Fixture D (pnpm) & Fixture E (bun): verify non-npm package manager Wrangler build wiring
+CF_PNPM="$TMP_BASE/cf_pnpm"
+init_git_repo "$CF_PNPM" "https://github.com/example/cf-pnpm.git" 8
+printf 'name = "cf-pnpm"\n' > "$CF_PNPM/wrangler.toml"
+printf 'lockfileVersion: "9.0"\n' > "$CF_PNPM/pnpm-lock.yaml"
+printf '{"name":"cf-pnpm","dependencies":{"hono":"^4.0.0"}}\n' > "$CF_PNPM/package.json"
+HOME="$ISO_HOME" "$AI_WF" init "$CF_PNPM" --yes </dev/null >/dev/null
+
+CF_BUN="$TMP_BASE/cf_bun"
+init_git_repo "$CF_BUN" "https://github.com/example/cf-bun.git" 8
+printf '{"name":"cf-bun"}\n' > "$CF_BUN/wrangler.json"
+printf 'lockfile\n' > "$CF_BUN/bun.lock"
+printf '{"name":"cf-bun","dependencies":{"hono":"^4.0.0"}}\n' > "$CF_BUN/package.json"
+HOME="$ISO_HOME" "$AI_WF" init "$CF_BUN" --yes </dev/null >/dev/null
+
 if printf '%s' "$cfa_json" | grep -Fq '"file:migrations/*.sql"' \
     && printf '%s' "$cfa_json" | grep -Fq '"serverless"' \
     && printf '%s' "$cfa_init" | grep -Fq "Selected packs: [core,lang-ts,api,data]" \
     && [ "$cfa_cnt" -le 10 ] \
     && grep -Fq "npx --no-install wrangler deploy --dry-run --outdir .wrangler/dry-run" "$CF_A/justfile" \
+    && grep -Fq "pnpm exec wrangler deploy --dry-run --outdir .wrangler/dry-run" "$CF_PNPM/justfile" \
+    && grep -Fq "bun run wrangler deploy --dry-run --outdir .wrangler/dry-run" "$CF_BUN/justfile" \
     && printf '%s' "$cfb_json" | grep -Fq '"file:src/db/schema.sql"' \
     && grep -Fq "npm run build" "$CF_B/justfile" \
     && ! printf '%s' "$c1_json" | grep -Fq '"data"' \
     && ! printf '%s' "$c2_json" | grep -Fq '"data"' \
     && ! printf '%s' "$c3_json" | grep -Fq '"data"'; then
-    pass "S19.2: raw SQL/D1 detection (migrations + schema.sql), symlink traps C1-C3 rejected, and Wrangler dry-run build wiring verified"
+    pass "S19.2: raw SQL/D1 detection (migrations + schema.sql), symlink traps C1-C3 rejected, and Wrangler dry-run build wiring (npm/pnpm/bun) verified"
 else
     fail "S19.2: raw SQL/D1 detection or Wrangler wiring failed (cfa_cnt=$cfa_cnt)"
 fi
