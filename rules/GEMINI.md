@@ -1,4 +1,4 @@
-# Antigravity Global Environment — AI-Workflow v2.5
+# Antigravity Global Environment — AI-Workflow
 
 > Canonical contract: `~/.config/ai-workflow/GLOBAL_RULES.md`
 

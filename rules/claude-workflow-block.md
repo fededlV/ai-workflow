@@ -1,5 +1,5 @@
 <!-- ai-workflow:start -->
-# Claude Code Global Environment — AI-Workflow v2.5
+# Claude Code Global Environment — AI-Workflow
 
 > Canonical contract: `~/.config/ai-workflow/GLOBAL_RULES.md`
 
