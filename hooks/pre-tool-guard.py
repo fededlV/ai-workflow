@@ -517,7 +517,7 @@ def strict_first_positional(
 
 def _has_force_flag(tokens: list[str]) -> bool:
     for t in tokens:
-        if t in ("-f", "--force"):
+        if t in ("-f", "--force", "--force=true", "--force=1"):
             return True
         if t.startswith("-") and not t.startswith("--") and "f" in t[1:]:
             return True
@@ -535,16 +535,15 @@ def check_cloud_ops_segment(prog: str, seg: list[str]) -> tuple[str, str]:
                 return ("allow_cloud", "")
             return ("deny", "CLOUD_MUTATION_FORBIDDEN: missing kubectl subcommand")
         rest = seg[sub_idx + 1 :]
+        all_args = seg[1:]
         if sub in ("get", "describe"):
-            for tok in rest:
-                if tok in ("-f", "--filename", "-k", "--kustomize", "-R", "--recursive") or tok.startswith(
-                    ("-f=", "--filename=", "-k=", "--kustomize=", "-R=", "--recursive=")
-                ):
+            for tok in all_args:
+                if tok.startswith(("-f", "-k", "-R", "--filename", "--kustomize", "--recursive")):
                     return ("deny", f"CLOUD_SECRET_READ_FORBIDDEN: 'kubectl {sub}' with -f/-k/-R can read live Secrets")
                 if sub == "get" and (tok == "--raw" or tok.startswith("--raw=")):
                     return ("deny", "CLOUD_SECRET_READ_FORBIDDEN: 'kubectl get --raw' is forbidden")
                 for part in tok.lower().split(","):
-                    res = part.split("/", 1)[0]
+                    res = part.split("/", 1)[0].split(".", 1)[0]
                     if res in ("secret", "secrets"):
                         return ("deny", "CLOUD_SECRET_READ_FORBIDDEN: reading Kubernetes Secrets is forbidden")
             return ("allow_cloud", "")
@@ -553,7 +552,7 @@ def check_cloud_ops_segment(prog: str, seg: list[str]) -> tuple[str, str]:
             if not ok2:
                 return ("deny", f"CLOUD_MUTATION_FORBIDDEN: unknown flag '{sub2}' on kubectl config")
             if sub2 == "view":
-                if any(t in ("--raw", "--flatten") or t.startswith(("--raw=", "--flatten=")) for t in rest):
+                if any(t in ("--raw", "--flatten") or t.startswith(("--raw=", "--flatten=")) for t in all_args):
                     return ("deny", "CLOUD_SECRET_READ_FORBIDDEN: 'kubectl config view --raw|--flatten' is forbidden")
                 return ("allow_cloud", "")
             if sub2 in ("current-context", "get-contexts", "get-clusters"):
@@ -570,9 +569,14 @@ def check_cloud_ops_segment(prog: str, seg: list[str]) -> tuple[str, str]:
                 return ("allow_cloud", "")
             return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'kubectl rollout {sub2}' is forbidden")
         if sub in ("apply", "create"):
-            dry_runs = [t for t in rest if t == "--dry-run" or t.startswith("--dry-run=")]
-            if dry_runs and dry_runs[-1] in ("--dry-run=client", "--dry-run=server"):
-                return ("allow_cloud", "")
+            dry_run_idxs = [i for i, t in enumerate(rest) if t == "--dry-run" or t.startswith("--dry-run=")]
+            if dry_run_idxs:
+                last_i = dry_run_idxs[-1]
+                prev = rest[last_i - 1] if last_i > 0 else ""
+                if prev.startswith("-") and "=" not in prev and prev not in KUBECTL_BOOL_FLAGS:
+                    return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{rest[last_i]}' may be consumed as value of '{prev}'")
+                if rest[last_i] in ("--dry-run=client", "--dry-run=server"):
+                    return ("allow_cloud", "")
             return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'kubectl {sub}' requires final --dry-run=client|server")
         if sub in (
             "logs", "explain", "diff", "kustomize", "events", "wait",
@@ -582,14 +586,21 @@ def check_cloud_ops_segment(prog: str, seg: list[str]) -> tuple[str, str]:
         return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'kubectl {sub}' is forbidden")
 
     if prog == "helm":
+        if any(t == "--post-renderer" or t.startswith("--post-renderer=") for t in seg[1:]):
+            return ("deny", "CLOUD_MUTATION_FORBIDDEN: 'helm --post-renderer' executes an arbitrary binary")
         sub_idx, sub, ok = strict_first_positional(seg, HELM_VALUE_FLAGS, HELM_BOOL_FLAGS)
         if not ok:
             return ("deny", f"CLOUD_MUTATION_FORBIDDEN: unknown pre-subcommand flag '{sub}' on helm")
         if sub in ("install", "upgrade"):
             rest = seg[sub_idx + 1 :]
-            dry_runs = [t for t in rest if t == "--dry-run" or t.startswith("--dry-run=")]
-            if dry_runs and dry_runs[-1] in ("--dry-run", "--dry-run=true", "--dry-run=client", "--dry-run=server"):
-                return ("allow_cloud", "")
+            dry_run_idxs = [i for i, t in enumerate(rest) if t == "--dry-run" or t.startswith("--dry-run=")]
+            if dry_run_idxs:
+                last_i = dry_run_idxs[-1]
+                prev = rest[last_i - 1] if last_i > 0 else ""
+                if prev.startswith("-") and "=" not in prev and prev not in HELM_BOOL_FLAGS:
+                    return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{rest[last_i]}' may be consumed as value of '{prev}'")
+                if rest[last_i] in ("--dry-run", "--dry-run=true", "--dry-run=client", "--dry-run=server"):
+                    return ("allow_cloud", "")
             return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'helm {sub}' requires final --dry-run")
         if sub in (
             "template", "lint", "show", "list", "ls", "status", "get",
@@ -619,14 +630,18 @@ def check_cloud_ops_segment(prog: str, seg: list[str]) -> tuple[str, str]:
         idx = 1
         while idx < len(seg):
             t = seg[idx]
+            if t.startswith(("-M", "--module-path")):
+                return ("deny", "CLOUD_MUTATION_FORBIDDEN: ad-hoc 'ansible' custom module path (-M/--module-path) is forbidden")
+            if t.startswith("--module-") and not (t == "--module-name" or t.startswith("--module-name=")):
+                return ("deny", f"CLOUD_MUTATION_FORBIDDEN: ambiguous flag '{t}' on ad-hoc ansible")
             if t in ("-m", "--module-name") and idx + 1 < len(seg):
                 mod = seg[idx + 1]
                 idx += 2
                 continue
             if t.startswith("--module-name="):
                 mod = t.split("=", 1)[1]
-            elif t.startswith("-m") and len(t) > 2:
-                mod = t[2:]
+            elif t.startswith("-") and not t.startswith("--") and len(t) > 2 and "m" in t[1:]:
+                return ("deny", f"CLOUD_MUTATION_FORBIDDEN: bundled module flag '{t}' on ad-hoc ansible is forbidden")
             idx += 1
         mod_base = mod.rsplit(".", 1)[-1].lower() if mod else ""
         if mod_base not in ("ping", "setup", "debug", "stat"):
@@ -645,9 +660,19 @@ def check_cloud_ops_segment(prog: str, seg: list[str]) -> tuple[str, str]:
         if not ok2 or not act:
             return ("deny", f"CLOUD_MUTATION_FORBIDDEN: invalid aws {svc} invocation '{act}'")
         act_l = act.lower()
-        if (svc == "s3api" and act_l == "get-object") or any(
-            k in act_l for k in ("token", "credential", "password", "secret")
-        ) or any(t == "--with-decryption" or t.startswith("--with-decryption=") for t in seg[1:]):
+        if (
+            (svc == "s3api" and act_l == "get-object")
+            or any(k in act_l for k in ("token", "credential", "password", "secret"))
+            or any(t == "--with-decryption" or t.startswith("--with-decryption=") for t in seg[1:])
+            or (
+                svc == "ssm"
+                and any(
+                    t in ("--cli-input-json", "--cli-input-yaml")
+                    or t.startswith(("--cli-input-json=", "--cli-input-yaml="))
+                    for t in seg[1:]
+                )
+            )
+        ):
             return ("deny", f"CLOUD_SECRET_READ_FORBIDDEN: 'aws {svc} {act}' is forbidden")
         if (
             (svc == "configure" and act_l == "list")
@@ -697,8 +722,8 @@ def check_cloud_ops_segment(prog: str, seg: list[str]) -> tuple[str, str]:
             return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{prog} volume {sub2}' is forbidden")
         if sub in ("rm", "rmi") and _has_force_flag(rest):
             return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{prog} {sub} -f/--force' is forbidden")
-        if sub == "container" and sub2 == "rm" and _has_force_flag(rest):
-            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{prog} container rm -f/--force' is forbidden")
+        if sub in ("container", "image") and sub2 in ("rm", "remove") and _has_force_flag(rest):
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{prog} {sub} {sub2} -f/--force' is forbidden")
         return ("allow_cloud", "")
 
     return ("none", "")
@@ -739,6 +764,7 @@ def is_safe_git_commit(seg: list[str]) -> bool:
 
 
 def is_segment_backstop_safe(seg: list[str]) -> bool:
+    """Return True ONLY when safe to skip IAC raw backstop (never includes allow_cloud)."""
     if not seg:
         return True
     prog = os.path.basename(seg[0])
@@ -746,8 +772,13 @@ def is_segment_backstop_safe(seg: list[str]) -> bool:
         return True
     if is_safe_git_commit(seg):
         return True
-    if check_iac_segment(prog, seg)[0] == "allow_iac":
+    return check_iac_segment(prog, seg)[0] == "allow_iac"
+
+
+def is_segment_cloud_backstop_safe(seg: list[str]) -> bool:
+    if is_segment_backstop_safe(seg):
         return True
+    prog = os.path.basename(seg[0])
     return check_cloud_ops_segment(prog, seg)[0] == "allow_cloud"
 
 
@@ -856,7 +887,7 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
                 continue
             if rx.search(seg_str):
                 return ("deny", f"{code}: hard safety rule matched")
-        if not is_segment_backstop_safe(seg):
+        if not is_segment_cloud_backstop_safe(seg):
             for rx, code in CLOUD_RAW_BACKSTOP_PATTERNS:
                 if rx.search(seg_str):
                     return ("deny", f"{code}: hard safety rule matched")

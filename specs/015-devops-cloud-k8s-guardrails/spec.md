@@ -138,7 +138,7 @@ While `v3.1.0` enforces a strong plan-only boundary for OpenTofu/Terraform/Terra
 ## 5. Risks, Rollback & Tests
 
 - **Risks:**
-  - `Risk: security (Ansible tasks marked check_mode: false still execute under --check; aws lambda get-function returns a presigned code URL; shell variable indirection such as k=kubectl; $k delete cannot be closed via static regex — same accepted boundary as IaC backstop; uncovered wrappers such as oc/argocd/flux/docker run bitnami/kubectl are out of scope)`. Mitigated by least-privilege read-only IAM/OIDC roles, human/CI-only production credentials, and documented scope boundary.
+  - `Risk: security (Ansible tasks marked check_mode: false still execute under --check; helm get manifest|values can display rendered Secrets; aws lambda get-function returns a presigned code URL; shell variable indirection such as k=kubectl; $k delete cannot be closed via static regex — same accepted boundary as IaC backstop; uncovered wrappers such as oc/argocd/flux/docker run bitnami/kubectl are out of scope)`. Mitigated by least-privilege read-only IAM/OIDC roles, human/CI-only production credentials, and documented scope boundary.
   - `Risk: usability (whole-command backstop intentionally fails closed on mixed interpreter pipes containing mutating keywords, e.g. echo 'kubectl delete' | python3 x.py)`. Accepted fail-closed tradeoff.
   - `Risk: availability (a syntax error in hooks/pre-tool-guard.py fails open on Claude Code)`. Mitigated by mandatory `python3 -m py_compile` + `AI_WORKFLOW_GUARD_PATH=<candidate> bash tests/test_devops_cloud_guardrails.sh` gate before human `git apply` of `specs/015-devops-cloud-k8s-guardrails/hook.patch`.
 - **Rollback:**

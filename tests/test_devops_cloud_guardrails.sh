@@ -279,15 +279,21 @@ mutations = [
     "kubectl apply -f x.yaml",
     "kubectl apply -f x.yaml --dry-run=none",
     "kubectl apply -f x.yaml --dry-run=client --dry-run=none",
+    "kubectl apply -f x.yaml --field-manager --dry-run=client",
     "kubectl apply -f x.yaml --dry-run server",
     "helm upgrade app ./chart",
     "helm upgrade app ./chart --dry-run=false",
     "helm upgrade app ./chart --dry-run --dry-run=false",
+    "helm upgrade app ./chart --description --dry-run",
+    "helm template app ./chart --post-renderer /tmp/evil.sh",
     "helm --kube-context prod uninstall app",
     "ansible-playbook site.yml",
     "ansible all -a id --check",
     "ansible all -m ansible.builtin.shell -a id --check",
     "ansible all -mshell -a id --check",
+    "ansible all -m ping -Cmshell --check",
+    "ansible all --module-n shell -a id --check",
+    "ansible all -M /tmp/mods -m ping --check",
     "ansible-pull -U repo",
     "aws s3 rm s3://b/k",
     "aws --profile prod s3 rm s3://b/k",
@@ -301,7 +307,11 @@ mutations = [
     "docker system prune -af",
     "docker volume remove v1",
     "docker rm -f c1",
+    "docker rm --force=true c1",
     "docker container rm -f c1",
+    "docker container remove -f c1",
+    "docker image rm -f img",
+    "docker image remove -f img",
     "docker rmi -f img",
     "podman system reset",
     "watch -n 9999 kubectl delete ns prod",
@@ -321,13 +331,19 @@ secret_reads = [
     "kubectl get -o yaml secret db",
     "kubectl get pods,secrets",
     "kubectl get -f db-secret.yaml -o yaml",
+    "kubectl get -fdb-secret.yaml -o yaml",
     "kubectl get -k k8s/base",
+    "kubectl get -kk8s/base",
+    "kubectl get secrets.v1. -o yaml",
+    "kubectl --raw=/api/v1/namespaces/x/secrets/y get",
+    "kubectl --filename=s.yaml get",
     "kubectl get --raw /api/v1/namespaces/default/secrets/y",
     "kubectl config view --raw",
     "kubectl config view --flatten",
     "aws s3api get-object --bucket b --key terraform.tfstate out",
     "aws secretsmanager get-secret-value --secret-id x",
     "aws ssm get-parameter --name /a --with-decryption",
+    "aws ssm get-parameter --cli-input-json '{\"Name\":\"/a\",\"WithDecryption\":true}'",
     "aws ssm get-parameter-history --name /a --with-decryption",
     "aws ecr get-login-password",
     "aws ecr get-authorization-token",
@@ -380,11 +396,26 @@ for agent in ("claude", "antigravity"):
             f"[{agent}] expected allow for {cmd!r}, got dec={dec!r} rsn={rsn!r}"
         )
 
-# Default warn mode: hard-deny cloud mutations still return deny
+# B1 regression guard: container-wrapped IaC MUST still be denied with IAC_APPLY_FORBIDDEN
+for agent in ("claude", "antigravity"):
+    for cmd in (
+        "docker run --gpus all hashicorp/terraform apply",
+        "docker -l debug run hashicorp/terraform apply",
+    ):
+        dec, rsn, _ = invoke(cmd, agent, "block")
+        assert dec == "deny" and "IAC_APPLY_FORBIDDEN" in rsn, (
+            f"[{agent} B1] expected deny(IAC_APPLY_FORBIDDEN) for {cmd!r}, got dec={dec!r} rsn={rsn!r}"
+        )
+
+# Default warn mode: hard-deny cloud mutations and secret reads still return deny
 for agent in ("claude", "antigravity"):
     dec, rsn, _ = invoke("kubectl delete pod x", agent, None)
     assert dec == "deny" and "CLOUD_MUTATION_FORBIDDEN" in rsn, (
         f"[{agent} warn] expected deny(CLOUD_MUTATION_FORBIDDEN), got dec={dec!r} rsn={rsn!r}"
+    )
+    dec, rsn, _ = invoke("kubectl get secret db -o yaml", agent, None)
+    assert dec == "deny" and "CLOUD_SECRET_READ_FORBIDDEN" in rsn, (
+        f"[{agent} warn] expected deny(CLOUD_SECRET_READ_FORBIDDEN), got dec={dec!r} rsn={rsn!r}"
     )
 
 # Latency NFR: median <= 100ms over 20 invocations
