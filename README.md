@@ -1,0 +1,109 @@
+# AI-Workflow
+
+Spec-driven, multi-agent SDLC workflow for **Antigravity** and **Claude Code**. Provides profile-aware project scaffolding, 11 language/domain packs, on-demand modules, versioned prompts, context-budget enforcement, and opt-in `PreToolUse` safety guardrails.
+
+---
+
+## Prerequisites
+
+- **OS:** Linux or macOS (**Bash >= 4** required; on macOS install via `brew install bash`)
+- **Required:** `git`, `python3 >= 3.10`, and `PyYAML` (`python3 -m pip install --user pyyaml`)
+- **Optional:** `just`, `make`, `jq`
+
+---
+
+## Quickstart
+
+```bash
+git clone <repo-url> ~/.config/ai-workflow
+cd ~/.config/ai-workflow
+
+# Preview planned symlinks and rule updates (zero writes)
+./install.sh --dry-run
+
+# Install CLI symlinks, skills, and rule blocks into $HOME
+./install.sh
+
+# Optional: also enable PreToolUse safety guardrails (IaC/Cloud/K8s/secret boundaries)
+./install.sh --with-hooks
+```
+
+Ensure `~/.local/bin` is on your `PATH` (add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` or `~/.zshrc` if prompted), then initialize any repository:
+
+```bash
+# Preview what will be scaffolded (zero writes)
+ai-workflow init /path/to/repo --dry-run
+
+# Apply non-destructively (defaults to minimal on existing repos, standard on greenfield)
+ai-workflow init /path/to/repo
+```
+
+---
+
+## Profiles & Entry Modes
+
+`ai-workflow init` auto-detects the repository's entry mode (`greenfield`, `in-progress`, or `legacy`) and selects a noise-free profile by default:
+
+| Profile | Default For | What Gets Scaffolded |
+| :--- | :--- | :--- |
+| `minimal` | `in-progress`, `legacy` | `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `GLOSSARY.md`, single task runner (`justfile` or `Makefile`, auto-wired), entry-mode doc, `.ai-workflow.yml`, and domain pack skills (`<= 10` files on single-domain repos). |
+| `standard` | `greenfield` | `minimal` + `README.md`, ADR template, `.editorconfig`, single auto-detected CI workflow, core domain checklists, non-conflicting linter config, and language Dockerfiles (skipped on `mobile`/`serverless`). |
+| `full` | Opt-in (`--profile full`) | `standard` + SRE docs, Diátaxis docs, `release-please*`, `.devcontainer/*`, `perf/*`, `specs/_template/*`, and all pack exports. |
+
+---
+
+## Packs & On-Demand Modules
+
+### Auto-Detected Packs (11)
+
+| Pack | Trigger / Scope |
+| :--- | :--- |
+| `core` | Always enabled (task runner, CI, security/SRE/lifecycle bases) |
+| `lang-ts`, `lang-python`, `lang-go`, `lang-java` | Language lockfiles/manifests (`package.json`, `pyproject.toml`, `go.mod`, `pom.xml`/`build.gradle*`) |
+| `api`, `web`, `mobile` | Backend APIs, web frameworks, and React Native / Expo apps |
+| `data`, `infra`, `ai-app` | DB/ORM migrations, Terraform/OpenTofu/K8s/Ansible IaC, and LLM/GenAI SDKs |
+
+### On-Demand Scaffolding (`ai-workflow add <module>`)
+
+Start lean with `minimal` and add capabilities anytime without overwriting existing files:
+
+```bash
+ai-workflow add <module> [path] [--dry-run] [--force]
+```
+
+Supported modules (15): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-contracts`, `data-docs`, `release`, `templates`, `k8s-gitops`, `cloud-aws`, `cloud-gcp`, `toolchain`, `ai-app`, `mobile`.
+
+---
+
+## Core CLI Commands
+
+| Command | Purpose |
+| :--- | :--- |
+| `ai-workflow init [path] [--dry-run] [--profile ...] [--task-runner just\|make] [--ci-provider auto\|...]` | Non-destructive, profile-aware project bootstrap |
+| `ai-workflow add <module> [path] [--dry-run] [--force]` | Add any of the 15 optional modules on demand |
+| `ai-workflow upgrade [path] [--dry-run] [--packs <csv>]` | Non-destructively upgrade `.ai-workflow.yml` and additive pack files |
+| `ai-workflow new-spec <slug> [--type feature\|refactor\|audit\|migration\|incident\|deprecation]` | Scaffold `specs/<slug>/{spec.md,tasks.md,handoff.md}` |
+| `ai-workflow status [path]` | Inspect manifest, packs, and active specifications |
+| `ai-workflow doctor (--global\|--project [path]) [--json]` | Read-only health, secret-hygiene, and context-budget check |
+| `ai-workflow metrics [--project <path>] [--since <N>d] [--json]` | Local workflow telemetry and DORA summary |
+| `ai-workflow prompts <resolve\|review\|eval\|check-boundary>` | Manage versioned prompts under `prompts/` |
+| `ai-workflow sync-links [--dry-run] [--force-backup] [--backup-dir <dir>] [--with-hooks]` | Sync repo binaries, skills, rule blocks, and hooks into `$HOME` |
+| `ai-workflow version` / `ai-workflow help` | Print installed version (`--version`/`-v`) or full CLI usage |
+
+---
+
+## Guardrails, Rollback & Verification
+
+- **Opt-in `PreToolUse` guardrails:** Run `./install.sh --with-hooks` to register `hooks/pre-tool-guard.py` for Claude Code and Antigravity (blocks destructive `terraform`/`tofu`/`kubectl`/`helm`/`ansible`/`aws`/`gcloud`/`az` mutations and secret reads while allowing read-only/plan commands).
+- **Manual `$HOME` rollback:** When running `./install.sh --force-backup`, replaced items are backed up under `~/.ai-setup-backup/sync-links-<timestamp>/` (or `--backup-dir`). To restore manually, remove the managed symlink at `<dst>` and restore by item type:
+  - **Regular files:** `cp -P <backup>/<name> <dst>`
+  - **Directories (e.g., skill folders):** `cp -RP <backup>/<name> <dst>`
+  - **Symlinks (saved as target-path text):** `ln -s "$(cat <backup>/<name>)" <dst>`
+  - **Hooks (`--with-hooks`):** restore `antigravity-hooks.json` → `~/.gemini/config/hooks.json` and `claude-settings.json` → `~/.claude/settings.json`.
+- **Verification suite:** Run the full offline test suite (zero side effects on repo or host `$HOME`):
+
+```bash
+bash tests/run_all.sh
+```
+
+See [GLOBAL_RULES.md](GLOBAL_RULES.md), [AGENTS.md](AGENTS.md), [GLOSSARY.md](GLOSSARY.md), and [CHANGELOG.md](CHANGELOG.md) for governance and release history.

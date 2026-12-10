@@ -97,6 +97,33 @@ else
     fail "S17.3(f): symlinked prompts resolve failed (out=$prompt_out)"
 fi
 
+# --- S17.1: Root README.md completeness, line budget & secret hygiene ---
+README_FILE="$REPO_ROOT/README.md"
+readme_lines="$(wc -l < "$README_FILE" | tr -d ' ')"
+readme_ok=1
+if [ ! -f "$README_FILE" ] || [ "$readme_lines" -gt 220 ]; then
+    readme_ok=0
+    fail "S17.1(a): README.md missing or exceeds 220 lines ($readme_lines)"
+fi
+for tok in "Bash >= 4" "brew install bash" "python3" "PyYAML" "./install.sh" "--with-hooks" \
+    "minimal" "standard" "full" \
+    "core" "lang-ts" "lang-python" "lang-go" "lang-java" "api" "web" "mobile" "data" "infra" "ai-app" \
+    "ci" "docker" "devcontainer" "sre" "docs" "api-contracts" "data-docs" "release" "templates" \
+    "k8s-gitops" "cloud-aws" "cloud-gcp" "toolchain" \
+    "~/.ai-setup-backup/" "antigravity-hooks.json" "claude-settings.json" "bash tests/run_all.sh"; do
+    if ! grep -Fq -- "$tok" "$README_FILE"; then
+        readme_ok=0
+        fail "S17.1(b): README.md missing required token '$tok'"
+    fi
+done
+if ! python3 -B -c "import sys; sys.path.insert(0, '$REPO_ROOT/bin/lib'); import secret_scan; from pathlib import Path; f = secret_scan.scan_file(Path('$README_FILE')); assert not f, f" 2>/dev/null; then
+    readme_ok=0
+    fail "S17.1(c): README.md failed secret_scan.scan_file()"
+fi
+if [ "$readme_ok" -eq 1 ]; then
+    pass "S17.1: root README.md ($readme_lines <= 220 lines) has all required sections and 0 secret findings"
+fi
+
 # --- S17.2: Portable install.sh behavior, idempotency, conflict guard & prerequisite checks ---
 INSTALL_SH="$REPO_ROOT/install.sh"
 if bash -n "$INSTALL_SH" && [ "$( (grep -cE 'readlink -[fm]|sha256sum|sed -i|stat -c' "$INSTALL_SH" || true) )" -eq 0 ]; then
