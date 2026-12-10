@@ -80,7 +80,7 @@ Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
 | Command | Purpose |
 | :--- | :--- |
 | `ai-workflow init [path] [--dry-run] [--profile ...] [--task-runner just\|make] [--ci-provider auto\|...]` | Non-destructive, profile-aware project bootstrap |
-| `ai-workflow add <module> [path] [--dry-run] [--force]` | Add any of the 15 optional modules on demand |
+| `ai-workflow add <module> [path] [--dry-run] [--force]` | Add any of the 16 optional modules on demand |
 | `ai-workflow upgrade [path] [--dry-run] [--packs <csv>]` | Non-destructively upgrade `.ai-workflow.yml` and additive pack files |
 | `ai-workflow new-spec <slug> [--type feature\|refactor\|audit\|migration\|incident\|deprecation]` | Scaffold `specs/<slug>/{spec.md,tasks.md,handoff.md}` |
 | `ai-workflow status [path]` | Inspect manifest, packs, and active specifications |

@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/018-v3.2-release-and-coauthor-policy/spec.md`
 - **Tasks:** `specs/018-v3.2-release-and-coauthor-policy/tasks.md`
-- **Current Phase:** `Verification (T1–T3 implemented — pending Adversarial Diff Review)`
+- **Current Phase:** `Completed (Adversarial Diff Review APPROVED)`
 - **Created:** `2026-12-09`
 
 ---
@@ -10,13 +10,15 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved` (human approved 2026-12-09 after Spec-Challenge Round 5 `READY FOR APPROVAL`; human applied 5-line removal in `hooks/commit-guard.sh`)
-- **Completed Tasks:** `T1 (5e9f175)`, `T2a (bb1c3ed)`, `T2b (22856d6)`, `T3 (904615e)`
-- **Pending Tasks:** `Adversarial Diff Review`
+- **Completed Tasks:** `T1 (5e9f175)`, `T2a (bb1c3ed)`, `T2b (22856d6)`, `T3 (904615e)`, `Spec/Handoff (7761c81)`, `S16.4 range fix (ad8af73)`, `Adversarial Diff Review (APPROVE)`
+- **Pending Tasks:** `None`
 - **Global Context Budget (`verify_budgets.py`):** Baseline `1c9261c` Antigravity `4666 B` / Claude `4823 B` → Post-T3 Antigravity `4569 B` (`-97 B`) / Claude `4741 B` (`-82 B`).
 
 ---
 
 ## 2. Spec-Challenge & Review Notes
+
+- **2026-12-09 (`claude/opus`, `reviewer/adversarial-diff-review@v2`, Round 1):** Final Verdict **`APPROVE`** — `S18.1 PASS`, `S18.2 PASS`, `S18.3 PASS`, `S18.4 PASS`, `WITH_HOOKS` rollback hint `PASS`, Security/Boundaries `PASS` (`0 Blocking`, `6` non-blocking notes; fixed `N1` stale `15` → `16` in `README.md:83` before final commit). Verified with `bash tests/run_all.sh` (`ALL SUITES PASSED T0–T5`, `S13.4` zero side effects) and `verify_budgets.py` (`4569 B` Antigravity / `4741 B` Claude).
 
 - **2026-12-09 (`claude/opus`, `architect/spec-challenge@v1`, Round 5):** Final Verdict **`READY FOR APPROVAL`** — `0 Blocking`, `0 Important`, `0 Minor` (all Round 4 findings `R4-I1`, `R4-I2`, `R4-m1`–`R4-m3` resolved; slice order `T1 → T2a → T2b → T3` verified).
 - **2026-12-09 (`antigravity`):** Resolved Round 4 findings (`R4-I1`, `R4-I2`, `R4-m2`, `R4-m3`): added `### Changed` CHANGELOG note for `ai-workflow upgrade` adding `docs/error-log.md` on `full`/profile-less legacy manifests, moved `S18.4` tests into `T2a`, corrected `GLOBAL_RULES.md` section to `## 4. Universal Engineering Standards`, and pinned `S18.4` behavioral checks to `grep -Fq 'docs/error-log.md'` and `'ERRORES.md'`.
@@ -36,6 +38,7 @@
 | Task | Agent | Model | Session ID | Worktree | Updated |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Spec-Challenge | claude | opus | 9ada4b7f-7b81-4a97-9878-a7095f01995c | - | 2026-12-09 |
+| Adversarial-Review | claude | opus | adf14b13-9562-492f-9115-42a60f070e6f | - | 2026-12-09 |
 
 ---
 
@@ -48,6 +51,7 @@
 | Spec-Challenge | architect/spec-challenge@v1 | - | opus | - | - |
 | Spec-Challenge | architect/spec-challenge@v1 | - | opus | - | - |
 | Spec-Challenge | architect/spec-challenge@v1 | - | opus | - | - |
+| Adversarial-Review | reviewer/adversarial-diff-review@v2 | - | opus | - | - |
 
 ---
 
