@@ -4,6 +4,9 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **DevOps, Cloud & Kubernetes Guardrails (`specs/015`):**
+  - Fail-closed read-only/dry-run `PreToolUse` guardrails in `hooks/pre-tool-guard.py` for `kubectl`, `helm`, `ansible`/`ansible-playbook`/`ansible-pull`/`ansible-vault`, `aws`, `gcloud`, and `az`, plus secret-read denials (`CLOUD_SECRET_READ_FORBIDDEN`), targeted destructive `docker`/`podman` denylist, and lookaround `CLOUD_RAW_BACKSTOP_PATTERNS` for wrappers and interpreters.
+  - Strictly opt-in scaffolding via `ai-workflow add k8s-gitops|cloud-aws|cloud-gcp|toolchain`: hardened K8s base manifests (`packs/infra/files/k8s/base/`), OPA v1 `k8s_security.rego` + fixtures, AWS/GCP OIDC remote-state overlays, SOPS/External Secrets guide, and exact semver-pinned `packs/core/files/mise.toml` (`+0` B global budget impact).
 - **Smart Bootstrap, Profiles & On-Demand Scaffolding (`specs/014`):**
   - `--profile minimal|standard|full` in `bin/project-bootstrap` / `ai-workflow init` (recorded as `profile` in `.ai-workflow.yml`).
   - `ai-workflow add <module> [path] [--dry-run] [--force]` (`bin/lib/add_module.py`) for opt-in scaffolding (`ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-contracts`, `data-docs`, `release`, `templates`) with symlink/path-escape preflight (`exit 6`).

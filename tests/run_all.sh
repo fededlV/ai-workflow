@@ -95,6 +95,7 @@ bash tests/test_sre_perf.sh
 bash tests/test_lifecycle_templates.sh
 bash tests/test_telemetry_budgets.sh
 bash tests/test_smart_bootstrap.sh
+bash tests/test_devops_cloud_guardrails.sh
 
 echo ""
 echo "ALL SUITES PASSED (T0–T5)"

@@ -53,6 +53,119 @@ DOCKER_RUN_VALUE_FLAGS = {
     "--shm-size", "--stop-signal", "--tmpfs", "-u", "--user", "--ulimit", "-v",
     "--volume", "--volumes-from", "-w", "--workdir",
 }
+CLOUD_RAW_BACKSTOP_PATTERNS = (
+    (
+        re.compile(
+            r"""(?:^|(?<=[\s'"(\[,/`]))kubectl(?=[\s'",\])`])[^\n]*?(?<=[\s'"(\[,])(?:delete|patch|replace|edit|exec|drain|cordon|taint|scale|apply|create)(?=$|[\s'",\]])"""
+        ),
+        "CLOUD_MUTATION_FORBIDDEN",
+    ),
+    (
+        re.compile(
+            r"""(?:^|(?<=[\s'"(\[,/`]))helm(?=[\s'",\])`])[^\n]*?(?<=[\s'"(\[,])(?:uninstall|delete|rollback|install|upgrade)(?=$|[\s'",\]])"""
+        ),
+        "CLOUD_MUTATION_FORBIDDEN",
+    ),
+    (
+        re.compile(
+            r"""(?:^|(?<=[\s'"(\[,/`]))ansible-(?:playbook|pull)(?=$|[\s'",\])`])"""
+        ),
+        "CLOUD_MUTATION_FORBIDDEN",
+    ),
+    (
+        re.compile(
+            r"""(?:^|(?<=[\s'"(\[,/`]))aws(?=[\s'",\])`])[^\n]*?(?<=[\s'"(\[,])(?:s3[\s'",\]]+(?:rm|rb|mv|sync)|delete-|terminate-|run-instances)"""
+        ),
+        "CLOUD_MUTATION_FORBIDDEN",
+    ),
+    (
+        re.compile(
+            r"""(?:^|(?<=[\s'"(\[,/`]))gcloud(?=[\s'",\])`])[^\n]*?(?<=[\s'"(\[,])(?:delete|deploy|ssh|reset)(?=$|[\s'",\]])"""
+        ),
+        "CLOUD_MUTATION_FORBIDDEN",
+    ),
+    (
+        re.compile(
+            r"""(?:^|(?<=[\s'"(\[,/`]))az(?=[\s'",\])`])[^\n]*?(?<=[\s'"(\[,])(?:delete|create|run-command)(?=$|[\s'",\]])"""
+        ),
+        "CLOUD_MUTATION_FORBIDDEN",
+    ),
+    (
+        re.compile(
+            r"""(?:^|(?<=[\s'"(\[,/`]))(?:docker|podman)(?=[\s'",\])`])[^\n]*?(?<=[\s'"(\[,])(?:(?:system|image|container|network|builder)[\s'",\]]+(?:prune|reset)|volume[\s'",\]]+(?:prune|rm|remove)|(?:(?:container[\s'",\]]+)?rm|rmi)[\s'",\]]+[^\n]*?(?<=[\s'"(\[,])(?:-f|--force)(?=$|[\s'",\]]))"""
+        ),
+        "CLOUD_MUTATION_FORBIDDEN",
+    ),
+)
+KUBECTL_VALUE_FLAGS = {
+    "-n", "--namespace", "--context", "--kubeconfig", "--kuberc", "-s", "--server",
+    "--cluster", "--user", "--as", "--as-group", "--as-uid", "--as-user-extra",
+    "--cache-dir", "--certificate-authority", "--client-certificate", "--client-key",
+    "--token", "--username", "--password", "--profile", "--profile-output",
+    "--proxy-url", "--request-timeout", "--tls-server-name", "-v", "--v",
+    "--vmodule", "--log-flush-frequency",
+}
+KUBECTL_BOOL_FLAGS = {
+    "--disable-compression", "--insecure-skip-tls-verify",
+    "--match-server-version", "--warnings-as-errors",
+}
+HELM_VALUE_FLAGS = {
+    "-n", "--namespace", "--kube-context", "--kubeconfig", "--kube-apiserver",
+    "--kube-as-user", "--kube-as-group", "--kube-ca-file", "--kube-token",
+    "--kube-tls-server-name", "--burst-limit", "--qps", "--registry-config",
+    "--repository-cache", "--repository-config", "--content-cache",
+}
+HELM_BOOL_FLAGS = {"--debug", "--kube-insecure-skip-tls-verify"}
+AWS_VALUE_FLAGS = {
+    "--profile", "--region", "--endpoint-url", "--output", "--color",
+    "--ca-bundle", "--cli-connect-timeout", "--cli-read-timeout", "--query",
+}
+AWS_BOOL_FLAGS = {"--no-paginate", "--no-cli-pager", "--no-sign-request", "--debug", "--version"}
+GCLOUD_VALUE_FLAGS = {
+    "--project", "--account", "--configuration", "--impersonate-service-account",
+    "--format", "--verbosity", "--billing-project", "--universe-domain",
+}
+AZ_VALUE_FLAGS = {"--subscription", "--output", "-o", "--query"}
+CLOUD_COMMON_BOOL_FLAGS = {"--quiet", "-q", "--help", "-h", "--version"}
+DOCKER_GLOBAL_VALUE_FLAGS = {"-H", "--host", "--context", "--config", "-l", "--log-level"}
+DOCKER_GLOBAL_BOOL_FLAGS = {"-D", "--debug", "--tls", "--tlsverify"}
+GCLOUD_SECRET_PREFIXES = (
+    ("secrets", "versions", "access"),
+    ("auth", "print-access-token"),
+    ("auth", "print-identity-token"),
+)
+GCLOUD_ALLOW_PREFIXES = (
+    ("info",), ("version",), ("help",),
+    ("projects", "list"), ("projects", "describe"),
+    ("config", "list"), ("config", "get-value"), ("config", "configurations", "list"),
+    ("auth", "list"),
+    ("compute", "instances", "list"), ("compute", "instances", "describe"),
+    ("compute", "zones", "list"), ("compute", "regions", "list"),
+    ("container", "clusters", "list"), ("container", "clusters", "describe"),
+    ("run", "services", "list"), ("run", "services", "describe"),
+    ("iam", "service-accounts", "list"), ("iam", "service-accounts", "describe"),
+    ("storage", "ls"), ("artifacts", "repositories", "list"), ("logging", "read"),
+)
+AZ_SECRET_PREFIXES = (
+    ("keyvault", "secret", "show"),
+    ("keyvault", "secret", "download"),
+    ("account", "get-access-token"),
+    ("storage", "account", "keys", "list"),
+    ("acr", "credential", "show"),
+)
+AZ_ALLOW_PREFIXES = (
+    ("version",),
+    ("account", "show"), ("account", "list"),
+    ("group", "list"), ("group", "show"),
+    ("vm", "list"), ("vm", "show"),
+    ("aks", "list"), ("aks", "show"),
+    ("resource", "list"), ("resource", "show"),
+    ("role", "assignment", "list"),
+    ("storage", "account", "list"), ("storage", "account", "show"),
+    ("acr", "list"), ("acr", "show"),
+    ("network", "vnet", "list"), ("network", "vnet", "show"),
+)
+
 SUBSHELL_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
 
 
@@ -372,6 +485,225 @@ def check_iac_segment(prog: str, seg: list[str]) -> tuple[str, str]:
     return ("none", "")
 
 
+def strict_first_positional(
+    seg: list[str],
+    value_flags: set[str],
+    bool_flags: set[str],
+    start: int = 1,
+) -> tuple[int, str, bool]:
+    """Fail-closed positional finder: denies unknown separate-token flags before subcommand."""
+    idx = start
+    while idx < len(seg):
+        a = seg[idx]
+        if a == "--":
+            idx += 1
+            return (idx, seg[idx], True) if idx < len(seg) else (-1, "", True)
+        if a in value_flags:
+            if idx + 1 < len(seg):
+                idx += 2
+                continue
+            return (-1, a, False)
+        if a in bool_flags:
+            idx += 1
+            continue
+        if a.startswith("--") and "=" in a:
+            idx += 1
+            continue
+        if a.startswith("-"):
+            return (-1, a, False)
+        return (idx, a, True)
+    return (-1, "", True)
+
+
+def _has_force_flag(tokens: list[str]) -> bool:
+    for t in tokens:
+        if t in ("-f", "--force"):
+            return True
+        if t.startswith("-") and not t.startswith("--") and "f" in t[1:]:
+            return True
+    return False
+
+
+def check_cloud_ops_segment(prog: str, seg: list[str]) -> tuple[str, str]:
+    """Fail-closed read-only/dry-run guard for Kubernetes, Helm, Ansible, Cloud CLIs, and Docker prune."""
+    if prog == "kubectl":
+        sub_idx, sub, ok = strict_first_positional(seg, KUBECTL_VALUE_FLAGS, KUBECTL_BOOL_FLAGS)
+        if not ok:
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: unknown pre-subcommand flag '{sub}' on kubectl")
+        if not sub:
+            if any(t in ("--help", "-h", "--version") for t in seg[1:]):
+                return ("allow_cloud", "")
+            return ("deny", "CLOUD_MUTATION_FORBIDDEN: missing kubectl subcommand")
+        rest = seg[sub_idx + 1 :]
+        if sub in ("get", "describe"):
+            for tok in rest:
+                if tok in ("-f", "--filename", "-k", "--kustomize", "-R", "--recursive") or tok.startswith(
+                    ("-f=", "--filename=", "-k=", "--kustomize=", "-R=", "--recursive=")
+                ):
+                    return ("deny", f"CLOUD_SECRET_READ_FORBIDDEN: 'kubectl {sub}' with -f/-k/-R can read live Secrets")
+                if sub == "get" and (tok == "--raw" or tok.startswith("--raw=")):
+                    return ("deny", "CLOUD_SECRET_READ_FORBIDDEN: 'kubectl get --raw' is forbidden")
+                for part in tok.lower().split(","):
+                    res = part.split("/", 1)[0]
+                    if res in ("secret", "secrets"):
+                        return ("deny", "CLOUD_SECRET_READ_FORBIDDEN: reading Kubernetes Secrets is forbidden")
+            return ("allow_cloud", "")
+        if sub == "config":
+            _, sub2, ok2 = strict_first_positional(seg, KUBECTL_VALUE_FLAGS, KUBECTL_BOOL_FLAGS, start=sub_idx + 1)
+            if not ok2:
+                return ("deny", f"CLOUD_MUTATION_FORBIDDEN: unknown flag '{sub2}' on kubectl config")
+            if sub2 == "view":
+                if any(t in ("--raw", "--flatten") or t.startswith(("--raw=", "--flatten=")) for t in rest):
+                    return ("deny", "CLOUD_SECRET_READ_FORBIDDEN: 'kubectl config view --raw|--flatten' is forbidden")
+                return ("allow_cloud", "")
+            if sub2 in ("current-context", "get-contexts", "get-clusters"):
+                return ("allow_cloud", "")
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'kubectl config {sub2}' is forbidden")
+        if sub == "auth":
+            _, sub2, ok2 = strict_first_positional(seg, KUBECTL_VALUE_FLAGS, KUBECTL_BOOL_FLAGS, start=sub_idx + 1)
+            if ok2 and sub2 in ("can-i", "whoami"):
+                return ("allow_cloud", "")
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'kubectl auth {sub2}' is forbidden")
+        if sub == "rollout":
+            _, sub2, ok2 = strict_first_positional(seg, KUBECTL_VALUE_FLAGS, KUBECTL_BOOL_FLAGS, start=sub_idx + 1)
+            if ok2 and sub2 in ("status", "history"):
+                return ("allow_cloud", "")
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'kubectl rollout {sub2}' is forbidden")
+        if sub in ("apply", "create"):
+            dry_runs = [t for t in rest if t == "--dry-run" or t.startswith("--dry-run=")]
+            if dry_runs and dry_runs[-1] in ("--dry-run=client", "--dry-run=server"):
+                return ("allow_cloud", "")
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'kubectl {sub}' requires final --dry-run=client|server")
+        if sub in (
+            "logs", "explain", "diff", "kustomize", "events", "wait",
+            "api-resources", "api-versions", "version", "cluster-info", "top",
+        ):
+            return ("allow_cloud", "")
+        return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'kubectl {sub}' is forbidden")
+
+    if prog == "helm":
+        sub_idx, sub, ok = strict_first_positional(seg, HELM_VALUE_FLAGS, HELM_BOOL_FLAGS)
+        if not ok:
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: unknown pre-subcommand flag '{sub}' on helm")
+        if sub in ("install", "upgrade"):
+            rest = seg[sub_idx + 1 :]
+            dry_runs = [t for t in rest if t == "--dry-run" or t.startswith("--dry-run=")]
+            if dry_runs and dry_runs[-1] in ("--dry-run", "--dry-run=true", "--dry-run=client", "--dry-run=server"):
+                return ("allow_cloud", "")
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'helm {sub}' requires final --dry-run")
+        if sub in (
+            "template", "lint", "show", "list", "ls", "status", "get",
+            "history", "search", "repo", "version", "diff", "env", "verify",
+        ):
+            return ("allow_cloud", "")
+        return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'helm {sub}' is forbidden")
+
+    if prog == "ansible-pull":
+        return ("deny", "CLOUD_MUTATION_FORBIDDEN: 'ansible-pull' is forbidden")
+
+    if prog == "ansible-vault":
+        if len(seg) >= 2 and seg[1] in ("--version", "--help", "-h"):
+            return ("allow_cloud", "")
+        _, sub = first_positional(seg, set())
+        if sub in ("view", "decrypt", "edit", "rekey"):
+            return ("deny", f"CLOUD_SECRET_READ_FORBIDDEN: 'ansible-vault {sub}' is forbidden")
+        return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'ansible-vault {sub}' is forbidden")
+
+    if prog == "ansible-playbook":
+        if any(t in ("--check", "-C", "--syntax-check", "--list-tasks", "--list-hosts") for t in seg[1:]):
+            return ("allow_cloud", "")
+        return ("deny", "CLOUD_MUTATION_FORBIDDEN: 'ansible-playbook' requires --check/-C/--syntax-check/--list-tasks/--list-hosts")
+
+    if prog == "ansible":
+        mod = ""
+        idx = 1
+        while idx < len(seg):
+            t = seg[idx]
+            if t in ("-m", "--module-name") and idx + 1 < len(seg):
+                mod = seg[idx + 1]
+                idx += 2
+                continue
+            if t.startswith("--module-name="):
+                mod = t.split("=", 1)[1]
+            elif t.startswith("-m") and len(t) > 2:
+                mod = t[2:]
+            idx += 1
+        mod_base = mod.rsplit(".", 1)[-1].lower() if mod else ""
+        if mod_base not in ("ping", "setup", "debug", "stat"):
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: ad-hoc 'ansible' module '{mod_base or 'command'}' is forbidden")
+        if any(t in ("--check", "-C", "--list-hosts") for t in seg[1:]):
+            return ("allow_cloud", "")
+        return ("deny", "CLOUD_MUTATION_FORBIDDEN: ad-hoc 'ansible' requires --check/-C/--list-hosts")
+
+    if prog == "aws":
+        if seg[1:] == ["--version"]:
+            return ("allow_cloud", "")
+        svc_idx, svc, ok1 = strict_first_positional(seg, AWS_VALUE_FLAGS, AWS_BOOL_FLAGS)
+        if not ok1 or not svc:
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: invalid aws invocation '{svc}'")
+        _, act, ok2 = strict_first_positional(seg, AWS_VALUE_FLAGS, AWS_BOOL_FLAGS, start=svc_idx + 1)
+        if not ok2 or not act:
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: invalid aws {svc} invocation '{act}'")
+        act_l = act.lower()
+        if (svc == "s3api" and act_l == "get-object") or any(
+            k in act_l for k in ("token", "credential", "password", "secret")
+        ) or any(t == "--with-decryption" or t.startswith("--with-decryption=") for t in seg[1:]):
+            return ("deny", f"CLOUD_SECRET_READ_FORBIDDEN: 'aws {svc} {act}' is forbidden")
+        if (
+            (svc == "configure" and act_l == "list")
+            or (svc == "sts" and act_l == "get-caller-identity")
+            or (svc == "s3" and act_l == "ls")
+            or act_l.startswith(("describe-", "list-", "get-", "head-"))
+        ):
+            return ("allow_cloud", "")
+        return ("deny", f"CLOUD_MUTATION_FORBIDDEN: 'aws {svc} {act}' is forbidden")
+
+    if prog in ("gcloud", "az"):
+        vflags = GCLOUD_VALUE_FLAGS if prog == "gcloud" else AZ_VALUE_FLAGS
+        start_idx, first_tok, ok = strict_first_positional(seg, vflags, CLOUD_COMMON_BOOL_FLAGS)
+        if not ok:
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: unknown global flag '{first_tok}' on {prog}")
+        if not first_tok:
+            if any(t in ("--version", "--help", "-h") for t in seg[1:]):
+                return ("allow_cloud", "")
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: missing {prog} subcommand")
+        cmd_tokens: list[str] = []
+        idx = start_idx
+        while idx < len(seg) and not seg[idx].startswith("-"):
+            cmd_tokens.append(seg[idx])
+            idx += 1
+        cmd_path = tuple(cmd_tokens)
+        secret_prefixes = GCLOUD_SECRET_PREFIXES if prog == "gcloud" else AZ_SECRET_PREFIXES
+        allow_prefixes = GCLOUD_ALLOW_PREFIXES if prog == "gcloud" else AZ_ALLOW_PREFIXES
+        if any(cmd_path[: len(p)] == p for p in secret_prefixes):
+            return ("deny", f"CLOUD_SECRET_READ_FORBIDDEN: '{prog} {' '.join(cmd_path)}' is forbidden")
+        if any(cmd_path[: len(p)] == p for p in allow_prefixes):
+            return ("allow_cloud", "")
+        return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{prog} {' '.join(cmd_path)}' is forbidden")
+
+    if prog in ("docker", "podman"):
+        sub_idx, sub, ok = strict_first_positional(seg, DOCKER_GLOBAL_VALUE_FLAGS, DOCKER_GLOBAL_BOOL_FLAGS)
+        if not ok:
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: unknown global flag '{sub}' on {prog}")
+        if not sub:
+            return ("allow_cloud", "")
+        rest = seg[sub_idx + 1 :]
+        _, sub2 = first_positional(seg, set(), start=sub_idx + 1)
+        if sub in ("system", "image", "container", "network", "builder") and sub2 == "prune":
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{prog} {sub} prune' is forbidden")
+        if prog == "podman" and sub == "system" and sub2 == "reset":
+            return ("deny", "CLOUD_MUTATION_FORBIDDEN: 'podman system reset' is forbidden")
+        if sub == "volume" and sub2 in ("prune", "rm", "remove"):
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{prog} volume {sub2}' is forbidden")
+        if sub in ("rm", "rmi") and _has_force_flag(rest):
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{prog} {sub} -f/--force' is forbidden")
+        if sub == "container" and sub2 == "rm" and _has_force_flag(rest):
+            return ("deny", f"CLOUD_MUTATION_FORBIDDEN: '{prog} container rm -f/--force' is forbidden")
+        return ("allow_cloud", "")
+
+    return ("none", "")
+
+
 def extract_redirect_targets(seg: list[str]) -> list[str]:
     targets: list[str] = []
     i = 0
@@ -414,7 +746,9 @@ def is_segment_backstop_safe(seg: list[str]) -> bool:
         return True
     if is_safe_git_commit(seg):
         return True
-    return check_iac_segment(prog, seg)[0] == "allow_iac"
+    if check_iac_segment(prog, seg)[0] == "allow_iac":
+        return True
+    return check_cloud_ops_segment(prog, seg)[0] == "allow_cloud"
 
 
 def evaluate_command(cmd: str) -> tuple[str, str]:
@@ -435,6 +769,10 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
         and not has_redirect
         and all_segments_safe
     )
+    if has_interpreter or has_subshell_syntax or not parse_ok:
+        for rx, code in CLOUD_RAW_BACKSTOP_PATTERNS:
+            if rx.search(cmd):
+                return ("deny", f"{code}: hard safety rule matched")
     ask_reason = ""
     current_dir = ""
 
@@ -482,6 +820,11 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
             return ("deny", iac_reason)
         is_safe_iac = iac_status == "allow_iac"
 
+        # 2b. Fail-closed Cloud/K8s/Helm/Ansible/Docker-prune guardrails (Spec 015)
+        cloud_status, cloud_reason = check_cloud_ops_segment(prog, seg)
+        if cloud_status == "deny":
+            return ("deny", cloud_reason)
+
         # 3. Human-owned gentle-ai review mode switch
         if prog == "gentle-ai":
             sub_idx, sub = first_positional(seg, set())
@@ -513,6 +856,10 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
                 continue
             if rx.search(seg_str):
                 return ("deny", f"{code}: hard safety rule matched")
+        if not is_segment_backstop_safe(seg):
+            for rx, code in CLOUD_RAW_BACKSTOP_PATTERNS:
+                if rx.search(seg_str):
+                    return ("deny", f"{code}: hard safety rule matched")
 
     if ask_reason:
         return ("ask", ask_reason)
@@ -604,7 +951,7 @@ def main(argv: list[str]) -> int:
             raise ValueError("root not object")
     except (json.JSONDecodeError, ValueError):
         # Fail-closed for hard safety patterns even on malformed JSON
-        for rx, code in RAW_HARD_DENY_PATTERNS:
+        for rx, code in (*RAW_HARD_DENY_PATTERNS, *CLOUD_RAW_BACKSTOP_PATTERNS):
             if rx.search(raw):
                 return emit(agent, "deny", f"{code}: hard safety rule matched in malformed payload")
         print("WARN: malformed hook JSON payload; failing open for non-hard rules", file=sys.stderr)
