@@ -4,6 +4,11 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **Portability, Root Onboarding & Real-Fixture E2E Validation (`specs/017`):**
+  - Added scannable root `README.md` (`<= 220` lines) covering prerequisites (Linux & macOS with `Bash >= 4`), quickstart, profiles, packs, 15 `ai-workflow add` modules, guardrails, and manual `$HOME` backup rollback.
+  - Added portable, idempotent root `install.sh` (`--dry-run`, `--with-hooks`, `--force-backup`, `--backup-dir`, `--skip-doctor`) with `Bash >= 4`/`git`/`python3 >= 3.10`/`PyYAML` preflight checks, non-invasive `PATH` guidance, and `doctor --global` validation; registered `install.sh` as a High-Risk Surface in `AGENTS.md`.
+  - Replaced GNU-only `readlink -f/-m` calls across `bin/ai-workflow`, `bin/project-bootstrap` (with batched single-process boundary validation), and `bin/ai-delegate`; added `ai-workflow version` (`--version`/`-v`), unified clone-path `resolve_root()`, and updated `ai-workflow help` with `PROFILES:`, `PACKS:`, and `INSTALL:`.
+  - Added offline E2E validation suite `tests/test_e2e_fixtures.sh` (`S17.1`–`S17.5`) exercising `install.sh` and four realistic project fixtures (API Serverless, React Native/Expo, Monorepo, and IaC/Cloud/K8s with `pre-tool-guard.py` JSON verification) in `< 30s` with `+0` B global rule footprint.
 - **Real `ai-app` & `mobile` Domain Packs (`specs/016`):**
   - Populated `packs/ai-app` with `docs/ai-app-checklist.md`, `docs/ai-owasp-llm-threat-model.md` (`LLM01`–`LLM10`), `docs/ai-observability-finops.md` (OTel `gen_ai.*`, TTFT/TPOT, FinOps budgets), `docs/ai-streaming-error-patterns.md` (SSE/`ReadableStream`, `AbortController`, RFC 9457), `evals/product/golden-dataset.jsonl`, `evals/product/eval-config.json` (date-stamped pinned model IDs), and `pack-ai-app` skill (`<= 40` lines).
   - Populated `packs/mobile` (React Native / Expo) with `docs/mobile-quality-checklist.md`, `docs/mobile-security-permissions.md` (`expo-secure-store`/Keychain/Keystore, `AsyncStorage`/`EXPO_PUBLIC_*` guardrails, `PrivacyInfo.xcprivacy`), `docs/mobile-deep-links.md` (`apple-app-site-association`, `assetlinks.json`), `docs/mobile-testing-release.md` (RNTL, Maestro/Detox, EAS/`runtimeVersion`), `eas.json.example`, `e2e/maestro/smoke.yaml`, and `pack-mobile-rn` skill (`<= 40` lines).

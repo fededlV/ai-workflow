@@ -420,6 +420,132 @@ else
     fail "S17.4(2): RN/Expo E2E lifecycle failed (created=$rn_created st=$rn_st)"
 fi
 
+# --- S17.4 Fixture 3: Monorepo (in-progress, GitLab remote) ---
+MONO_REPO="$TMP_BASE/fixture_monorepo"
+init_git_repo "$MONO_REPO" "https://gitlab.com/acme/platform.git" 8
+mkdir -p "$MONO_REPO/apps/web" "$MONO_REPO/services/api" "$MONO_REPO/packages/shared"
+printf 'packages:\n  - "apps/*"\n  - "packages/*"\n' > "$MONO_REPO/pnpm-workspace.yaml"
+printf '{"name":"platform","private":true,"workspaces":["apps/*","packages/*"]}\n' > "$MONO_REPO/package.json"
+printf '{"name":"@acme/web","dependencies":{"next":"^15.0.0","react":"^19.0.0"}}\n' > "$MONO_REPO/apps/web/package.json"
+cat > "$MONO_REPO/services/api/pyproject.toml" << 'EOF'
+[project]
+name = "acme-api"
+version = "0.1.0"
+dependencies = ["fastapi>=0.115", "sqlalchemy>=2.0"]
+EOF
+printf '{"name":"@acme/shared","devDependencies":{"typescript":"^5.6.0"}}\n' > "$MONO_REPO/packages/shared/package.json"
+
+mono_det="$(python3 -B "$REPO_ROOT/bin/lib/detect_packs.py" "$MONO_REPO" --ci-provider auto --json)"
+mono_init="$(run_wf init "$MONO_REPO" --profile standard --yes </dev/null 2>&1)"
+docker_hash_before="$(python3 -B - "$MONO_REPO" << 'PYEOF'
+import hashlib, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+rels = ["docker/python.Dockerfile", "docker/python.dockerignore", "docker/ts.Dockerfile", "docker/ts.dockerignore"]
+print(" ".join(hashlib.sha256((root / r).read_bytes()).hexdigest() if (root / r).is_file() else "MISSING" for r in rels))
+PYEOF
+)"
+mono_docker="$(run_wf add docker "$MONO_REPO" 2>&1)"
+docker_hash_after="$(python3 -B - "$MONO_REPO" << 'PYEOF'
+import hashlib, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+rels = ["docker/python.Dockerfile", "docker/python.dockerignore", "docker/ts.Dockerfile", "docker/ts.dockerignore"]
+print(" ".join(hashlib.sha256((root / r).read_bytes()).hexdigest() if (root / r).is_file() else "MISSING" for r in rels))
+PYEOF
+)"
+run_wf add sre "$MONO_REPO" >/dev/null 2>&1
+mono_st=0; run_wf status "$MONO_REPO" >/dev/null 2>&1 || mono_st=$?
+
+if printf '%s' "$mono_det" | grep -Fq '"monorepo"' \
+    && printf '%s' "$mono_init" | grep -Fq "Selected packs: [core,lang-python,lang-ts,api,data,web]" \
+    && [ -f "$MONO_REPO/.gitlab-ci.yml" ] \
+    && [ ! -e "$MONO_REPO/.github/workflows/ci.yml" ] \
+    && [ ! -e "$MONO_REPO/Makefile" ] \
+    && ! printf '%s' "$docker_hash_before" | grep -Fq "MISSING" \
+    && printf '%s' "$mono_docker" | grep -Fq "Done: 0 created, 0 overwritten, 4 preserved." \
+    && [ "$docker_hash_before" = "$docker_hash_after" ] \
+    && [ -f "$MONO_REPO/docs/sre/slo-spec.md" ] \
+    && [ "$mono_st" -eq 0 ] \
+    && check_doctor_zero_fail "$MONO_REPO"; then
+    pass "S17.4(3): Monorepo E2E lifecycle passed (GitLab CI only, 4 Docker files preserved on add docker, SRE, doctor=0 fail)"
+else
+    fail "S17.4(3): Monorepo E2E lifecycle failed (st=$mono_st docker_out=$mono_docker)"
+fi
+
+# --- S17.4 Fixture 4: IaC / Cloud / K8s (legacy via k8s/, GitHub remote) ---
+IAC_REPO="$TMP_BASE/fixture_iac_k8s"
+init_git_repo "$IAC_REPO" "https://github.com/example/platform-infra.git" 6
+mkdir -p "$IAC_REPO/infra" "$IAC_REPO/k8s"
+printf '# custom-user-main-tf\nterraform {}\n' > "$IAC_REPO/infra/main.tf"
+printf 'variable "env" { type = string }\n' > "$IAC_REPO/infra/variables.tf"
+printf 'apiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\nresources: []\n' > "$IAC_REPO/k8s/kustomization.yaml"
+printf '[defaults]\ninventory = inventory.ini\n' > "$IAC_REPO/ansible.cfg"
+iac_main_before="$(cat "$IAC_REPO/infra/main.tf")"
+
+iac_init="$(run_wf init "$IAC_REPO" --profile standard --task-runner make --yes </dev/null 2>&1)"
+iac_main_after="$(cat "$IAC_REPO/infra/main.tf")"
+run_wf add k8s-gitops "$IAC_REPO" >/dev/null 2>&1
+run_wf add cloud-aws "$IAC_REPO" >/dev/null 2>&1
+run_wf add toolchain "$IAC_REPO" >/dev/null 2>&1
+iac_st=0; run_wf status "$IAC_REPO" >/dev/null 2>&1 || iac_st=$?
+
+guard_ok=1
+if ! env -u AI_WORKFLOW_ENFORCE python3 -B - "$REPO_ROOT/hooks/pre-tool-guard.py" << 'PYEOF'
+import json, subprocess, sys
+
+guard = sys.argv[1]
+cases = [
+    ("tofu apply -auto-approve", "deny", "IAC_APPLY_FORBIDDEN"),
+    ("kubectl apply -f k8s/", "deny", "CLOUD_MUTATION_FORBIDDEN"),
+    ("tofu plan", "allow", ""),
+    ("kubectl get pods", "allow", ""),
+]
+for cmd, expected_decision, expected_code in cases:
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+    proc = subprocess.run(
+        ["python3", "-B", guard, "--agent", "claude"],
+        input=payload,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"{cmd}: rc={proc.returncode} stderr={proc.stderr}"
+    data = json.loads(proc.stdout)
+    out = data.get("hookSpecificOutput", {})
+    assert out.get("permissionDecision") == expected_decision, f"{cmd}: got {out}"
+    if expected_code:
+        assert expected_code in out.get("permissionDecisionReason", ""), f"{cmd}: missing {expected_code} in {out}"
+PYEOF
+then
+    guard_ok=0
+fi
+
+if printf '%s' "$iac_init" | grep -Fq "Detected entry mode: legacy" \
+    && printf '%s' "$iac_init" | grep -Fq "Selected packs: [core,infra]" \
+    && [ "$iac_main_before" = "$iac_main_after" ] \
+    && [ -f "$IAC_REPO/Makefile" ] \
+    && [ ! -e "$IAC_REPO/justfile" ] \
+    && grep -Fq "tofu" "$IAC_REPO/Makefile" \
+    && [ -f "$IAC_REPO/k8s/base/deployment.yaml" ] \
+    && [ -f "$IAC_REPO/k8s/policy/k8s_security.rego" ] \
+    && [ -f "$IAC_REPO/infra/overlays/aws/backend.tf.example" ] \
+    && [ -f "$IAC_REPO/mise.toml" ] \
+    && [ "$guard_ok" -eq 1 ] \
+    && [ "$iac_st" -eq 0 ] \
+    && check_doctor_zero_fail "$IAC_REPO"; then
+    pass "S17.4(4): IaC/Cloud/K8s E2E lifecycle passed (legacy, infra/main.tf preserved, Makefile+tofu, guard JSON, doctor=0 fail)"
+else
+    fail "S17.4(4): IaC/Cloud/K8s E2E lifecycle failed (st=$iac_st guard_ok=$guard_ok)"
+fi
+
+# --- S17.5: Runtime budget (< 30s) ---
+if [ "$SECONDS" -lt 30 ]; then
+    pass "S17.5: E2E suite completed within runtime budget (${SECONDS}s < 30s)"
+else
+    fail "S17.5: E2E suite exceeded 30s runtime budget (${SECONDS}s)"
+fi
+
 echo ""
 printf 'Summary: %d passed, %d failed (elapsed: %ds)\n' "$PASS_COUNT" "$FAIL_COUNT" "$SECONDS"
 [ "$FAIL_COUNT" -eq 0 ]
