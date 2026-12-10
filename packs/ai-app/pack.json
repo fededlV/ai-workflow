@@ -2,9 +2,18 @@
   "name": "ai-app",
   "version": "3.0.0",
   "kind": "domain",
-  "description": "AI/LLM application domain pack (prompt injection defenses, golden-set evals, structured outputs, and latency/cost guardrails).",
+  "description": "AI/LLM application domain pack (OWASP LLM Top 10 defenses, golden-set product evals, GenAI observability/FinOps, and streaming/error resilience).",
   "requires": ["core"],
-  "exports": [],
-  "skills": [],
-  "commands": {}
+  "exports": [
+    "docs/ai-app-checklist.md",
+    "docs/ai-owasp-llm-threat-model.md",
+    "docs/ai-observability-finops.md",
+    "docs/ai-streaming-error-patterns.md",
+    "evals/product/golden-dataset.jsonl",
+    "evals/product/eval-config.json"
+  ],
+  "skills": ["pack-ai-app"],
+  "commands": {
+    "eval": "npx promptfoo eval"
+  }
 }
