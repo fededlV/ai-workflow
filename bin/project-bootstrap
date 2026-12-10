@@ -16,7 +16,7 @@ DETECT_SCRIPT="$REPO_ROOT/bin/lib/detect_mode.py"
 DETECT_PACKS_SCRIPT="$REPO_ROOT/bin/lib/detect_packs.py"
 WIRE_TASKS_SCRIPT="$REPO_ROOT/bin/lib/wire_tasks.py"
 VERSION_FILE="$REPO_ROOT/VERSION"
-INSTALLED_VERSION="$( [ -f "$VERSION_FILE" ] && tr -d '[:space:]' < "$VERSION_FILE" || echo "3.1.0" )"
+INSTALLED_VERSION="$( [ -f "$VERSION_FILE" ] && tr -d '[:space:]' < "$VERSION_FILE" || echo "3.2.0" )"
 
 TARGET_DIR=""
 DRY_RUN=false

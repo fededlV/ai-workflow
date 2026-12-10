@@ -97,8 +97,8 @@ def main(argv: list[str] | None = None) -> int:
     default_root = SCRIPT_DIR.parent.parent
     root = Path(os.environ.get("AI_WORKFLOW_ROOT", str(default_root)))
     version_file = root / "VERSION"
-    installed_ver = version_file.read_text(encoding="utf-8").strip() if version_file.is_file() else "3.0.0"
-    installed_tuple = parse_semver(installed_ver) or (3, 0, 0)
+    installed_ver = version_file.read_text(encoding="utf-8").strip() if version_file.is_file() else "3.2.0"
+    installed_tuple = parse_semver(installed_ver) or (3, 2, 0)
 
     packs_dir = Path(os.environ.get("AI_WORKFLOW_PACKS_DIR", str(root / "packs")))
     templates_dir = root / "templates"

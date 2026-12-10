@@ -3,7 +3,12 @@
 All notable changes to `ai-workflow` are documented in this file following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [3.2.0] - 2026-12-09
 ### Added
+- **Opt-In Error & Resolution Log & Portability Polish (`specs/018`):**
+  - Added `packs/core/files/docs/error-log.md` (`<= 45` lines, secret-scan clean) and opt-in `ai-workflow add error-log` (16 modules total), plus behavioral guidance in `GLOBAL_RULES.md`, `templates/AGENTS.md`, and `sdlc-tdd-builder/SKILL.md` to record non-trivial development, pipeline, infra, and runtime errors with root cause, resolution, and prevention (redacting secrets/PII).
+  - Replaced hardcoded user paths in `bin/ai-delegate` (preferring executable `$HOME/.local/bin/<bin>` over `PATH`), added `local CDPATH=` and decoupled `--with-hooks` rollback guidance in `install.sh`/`README.md`, and hardened `tests/test_e2e_fixtures.sh` (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`).
 - **Portability, Root Onboarding & Real-Fixture E2E Validation (`specs/017`):**
   - Added scannable root `README.md` (`<= 220` lines) covering prerequisites (Linux & macOS with `Bash >= 4`), quickstart, profiles, packs, 15 `ai-workflow add` modules, guardrails, and manual `$HOME` backup rollback.
   - Added portable, idempotent root `install.sh` (`--dry-run`, `--with-hooks`, `--force-backup`, `--backup-dir`, `--skip-doctor`) with `Bash >= 4`/`git`/`python3 >= 3.10`/`PyYAML` preflight checks, non-invasive `PATH` guidance, and `doctor --global` validation; registered `install.sh` as a High-Risk Surface in `AGENTS.md`.
@@ -23,6 +28,8 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
   - Trait, monorepo (`apps/*`, `services/*`, `packages/*`), serverless, `data`, `infra`, and `ai-app` auto-detection in `bin/lib/detect_packs.py`, plus `mobile -> web` false-positive fix and `[SKIP-CONFLICT]` guard for `biome.json` when ESLint/Prettier config is present.
 
 ### Changed
+- **Allow agent `Co-Authored-By` trailers (`specs/018`):** Removed the AI `Co-Authored-By` trailer rejection from `hooks/commit-guard.sh` (invoked directly by `templates-optional/lefthook.yml`) and global/template rules, amended ADR 0004 (`2026-12-09`), and updated `docs/enforcement-matrix.md`. Conventional Commits (with `Merge`/`Revert`/`fixup!`/`squash!` exemptions) and the `<= 400` authored changed lines cap remain enforced.
+- **Additive `docs/error-log.md` on `full` / legacy upgrades (`specs/018`):** `ai-workflow upgrade` on `full` or profile-less legacy (`v3.0`/`v3.1`) manifests adds `docs/error-log.md` non-destructively (existing files preserved).
 - **Additive `ai-app` & `mobile` pack upgrades and Maestro E2E default (`specs/016`):** Existing repositories whose `.ai-workflow.yml` enables `ai-app` or `mobile` will receive the new pack-scoped skill copies (`minimal`), master checklist + skill (`standard`), or all 6 pack exports + skill (legacy `v3.0`/`v3.1` manifests without `profile`, defaulting to `full`) non-destructively on `ai-workflow upgrade`. `packs/mobile/pack.json` updates `commands.e2e` from `npx detox test` to `maestro test e2e/maestro/smoke.yaml` (scaffolded under `--profile full` or `ai-workflow add mobile`).
 - **Breaking CLI defaults (`specs/014`):** `ai-workflow init` now defaults to `--profile minimal` on `in-progress`/`legacy` repositories (`standard` on `greenfield`), emits a single task runner matching `--task-runner` (`justfile` or `Makefile`), and defaults `--ci-provider` from `both` to `auto` (inferred locally from `.git/config`). Pass `--profile full --ci-provider both` for legacy `v3.1.0` output.
 
