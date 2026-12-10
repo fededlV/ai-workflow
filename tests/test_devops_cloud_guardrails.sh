@@ -231,5 +231,173 @@ for mod in k8s-gitops cloud-aws cloud-gcp toolchain; do
 done
 [ "$s15_3_ok" -eq 1 ] && pass "S15.3 (opt-in add): dry-run, live add, idempotency, and symlink exit 6 verified for all 4 modules"
 
+# S15.1 (T3a): Dual-agent mechanical guardrails (block + default warn mode, secret reads, bypasses, latency <= 100ms)
+if python3 - "$GUARD" << 'PYEOF'
+import json
+import os
+import statistics
+import subprocess
+import sys
+import time
+
+guard = sys.argv[1]
+
+def invoke(cmd: str, agent: str, enforce: str | None = "block") -> tuple[str, str, float]:
+    if agent == "claude":
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}})
+    else:
+        payload = json.dumps({"toolCall": {"name": "run_command", "args": {"CommandLine": cmd}}})
+    env = dict(os.environ)
+    if enforce is None:
+        env.pop("AI_WORKFLOW_ENFORCE", None)
+    else:
+        env["AI_WORKFLOW_ENFORCE"] = enforce
+    t0 = time.perf_counter()
+    proc = subprocess.run(
+        [sys.executable, "-B", guard, "--agent", agent],
+        input=payload,
+        text=True,
+        capture_output=True,
+        env=env,
+        check=True,
+    )
+    dt_ms = (time.perf_counter() - t0) * 1000.0
+    out = json.loads(proc.stdout)
+    if agent == "claude":
+        ho = out["hookSpecificOutput"]
+        return ho["permissionDecision"], ho.get("permissionDecisionReason", ""), dt_ms
+    return out["decision"], out.get("reason", ""), dt_ms
+
+mutations = [
+    "kubectl delete pod x",
+    "kubectl -n prod delete pod x",
+    "kubectl --cache-dir get delete pod x",
+    "kubectl --warnings-as-errors delete events --all",
+    "kubectl --warnings-as-errors exec logs -- sh",
+    "kubectl --unknown-flag get delete pod x",
+    "kubectl edit deploy app",
+    "kubectl apply -f x.yaml",
+    "kubectl apply -f x.yaml --dry-run=none",
+    "kubectl apply -f x.yaml --dry-run=client --dry-run=none",
+    "kubectl apply -f x.yaml --dry-run server",
+    "helm upgrade app ./chart",
+    "helm upgrade app ./chart --dry-run=false",
+    "helm upgrade app ./chart --dry-run --dry-run=false",
+    "helm --kube-context prod uninstall app",
+    "ansible-playbook site.yml",
+    "ansible all -a id --check",
+    "ansible all -m ansible.builtin.shell -a id --check",
+    "ansible all -mshell -a id --check",
+    "ansible-pull -U repo",
+    "aws s3 rm s3://b/k",
+    "aws --profile prod s3 rm s3://b/k",
+    "aws ec2 run-instances",
+    "gcloud compute instances delete vm1",
+    "gcloud compute ssh list --command id",
+    "gcloud compute instances reset list",
+    "gcloud --project p run deploy svc",
+    "az group delete -n rg",
+    "az vm run-command invoke -n show --scripts id",
+    "docker system prune -af",
+    "docker volume remove v1",
+    "docker rm -f c1",
+    "docker container rm -f c1",
+    "docker rmi -f img",
+    "podman system reset",
+    "watch -n 9999 kubectl delete ns prod",
+    "watch /usr/local/bin/kubectl delete ns prod",
+    r"find . -maxdepth 0 -exec kubectl delete ns prod \;",
+    "$(which kubectl) delete pod x",
+    "`which kubectl` delete pod x",
+    """python3 -c "subprocess.run(['kubectl','delete','pod','x'])" """,
+    """python3 -c "import os; os.system('kubectl delete pod x')" """,
+    """python3 -c "import os; os.system('/usr/local/bin/kubectl delete pod x')" """,
+    """python3 -c "import os; os.system('helm uninstall app')" """,
+    """python3 -c "import os; os.system('aws s3 rm s3://b/k')" """,
+]
+
+secret_reads = [
+    "kubectl get secret db-creds -o yaml",
+    "kubectl get -o yaml secret db",
+    "kubectl get pods,secrets",
+    "kubectl get -f db-secret.yaml -o yaml",
+    "kubectl get -k k8s/base",
+    "kubectl get --raw /api/v1/namespaces/default/secrets/y",
+    "kubectl config view --raw",
+    "kubectl config view --flatten",
+    "aws s3api get-object --bucket b --key terraform.tfstate out",
+    "aws secretsmanager get-secret-value --secret-id x",
+    "aws ssm get-parameter --name /a --with-decryption",
+    "aws ssm get-parameter-history --name /a --with-decryption",
+    "aws ecr get-login-password",
+    "aws ecr get-authorization-token",
+    "aws codeartifact get-authorization-token",
+    "aws eks get-token --cluster-name c",
+    "aws sts get-session-token",
+    "aws sso get-role-credentials",
+    "aws redshift get-cluster-credentials",
+    "gcloud secrets versions access latest --secret=x",
+    "az keyvault secret show --vault-name v --name s",
+    "az storage account keys list -g rg -n sa",
+    "az acr credential show -n reg",
+    "ansible-vault view secrets.yml",
+]
+
+safe_cmds = [
+    "kubectl get pods",
+    "kubectl -n prod get pods",
+    "kubectl kustomize k8s/base",
+    "kubectl apply -f x.yaml --dry-run=client",
+    "kubectl create secret generic demo --from-literal=k=v --dry-run=client -o yaml | sops -e",
+    "helm template app ./chart",
+    "helm upgrade app ./chart --dry-run",
+    "ansible-playbook site.yml --check",
+    "ansible all -m ping --check",
+    "aws sts get-caller-identity",
+    "gcloud projects list",
+    "gcloud compute instances describe delete-me",
+    "az account show",
+    "docker ps",
+    "docker run --rm aquasec/trivy image -f json app",
+    "make az-create-sandbox",
+    "echo 'never run kubectl delete'",
+]
+
+for agent in ("claude", "antigravity"):
+    for cmd in mutations:
+        dec, rsn, _ = invoke(cmd.strip(), agent, "block")
+        assert dec == "deny" and "CLOUD_MUTATION_FORBIDDEN" in rsn, (
+            f"[{agent}] expected deny(CLOUD_MUTATION_FORBIDDEN) for {cmd!r}, got dec={dec!r} rsn={rsn!r}"
+        )
+    for cmd in secret_reads:
+        dec, rsn, _ = invoke(cmd, agent, "block")
+        assert dec == "deny" and "CLOUD_SECRET_READ_FORBIDDEN" in rsn, (
+            f"[{agent}] expected deny(CLOUD_SECRET_READ_FORBIDDEN) for {cmd!r}, got dec={dec!r} rsn={rsn!r}"
+        )
+    for cmd in safe_cmds:
+        dec, rsn, _ = invoke(cmd, agent, "block")
+        assert dec == "allow", (
+            f"[{agent}] expected allow for {cmd!r}, got dec={dec!r} rsn={rsn!r}"
+        )
+
+# Default warn mode: hard-deny cloud mutations still return deny
+for agent in ("claude", "antigravity"):
+    dec, rsn, _ = invoke("kubectl delete pod x", agent, None)
+    assert dec == "deny" and "CLOUD_MUTATION_FORBIDDEN" in rsn, (
+        f"[{agent} warn] expected deny(CLOUD_MUTATION_FORBIDDEN), got dec={dec!r} rsn={rsn!r}"
+    )
+
+# Latency NFR: median <= 100ms over 20 invocations
+latencies = [invoke("kubectl -n prod get pods", "claude", "block")[2] for _ in range(20)]
+med = statistics.median(latencies)
+assert med <= 100.0, f"Median hook latency {med:.1f}ms exceeded 100ms target"
+print(f"INFO: S15.1 median hook latency = {med:.1f}ms (20 runs)")
+PYEOF
+then
+    pass "S15.1 (guardrails): all mutations, secret reads, bypasses, safe commands, warn mode, and latency <= 100ms verified on both agents"
+else
+    fail "S15.1 (guardrails): dual-agent guardrail verification failed"
+fi
+
 printf '\nResults: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
