@@ -26,6 +26,10 @@ VALID_MODULES = (
     "data-docs",
     "release",
     "templates",
+    "k8s-gitops",
+    "cloud-aws",
+    "cloud-gcp",
+    "toolchain",
 )
 
 
@@ -153,6 +157,36 @@ def collect_module_files(
             src = templates_dir / rel
             if src.is_file() and not src.is_symlink():
                 planned.append((src.resolve(), rel))
+    elif module == "k8s-gitops":
+        add_pack_rels(
+            "infra",
+            [
+                "k8s/base/deployment.yaml",
+                "k8s/base/service.yaml",
+                "k8s/base/networkpolicy.yaml",
+                "k8s/base/pdb.yaml",
+                "k8s/base/kustomization.yaml",
+                "k8s/policy/k8s_security.rego",
+                "docs/sops-secrets-guide.md",
+            ],
+        )
+    elif module == "cloud-aws":
+        add_pack_rels(
+            "infra",
+            [
+                "infra/overlays/aws/backend.tf.example",
+                "infra/overlays/aws/oidc-provider.tf.example",
+            ],
+        )
+    elif module == "cloud-gcp":
+        add_pack_rels(
+            "infra",
+            [
+                "infra/overlays/gcp/backend.tf.example",
+            ],
+        )
+    elif module == "toolchain":
+        add_pack_rels("core", ["mise.toml"])
 
     return planned
 

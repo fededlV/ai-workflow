@@ -156,5 +156,80 @@ else
     fail "S15.2 (schemas/budgets): schema, budget, or +0 B global diff check failed"
 fi
 
+# S15.3 (T2): Strictly opt-in ai-workflow add k8s-gitops|cloud-aws|cloud-gcp|toolchain
+TMP_S15_3="$(mktemp -d)"
+trap 'rm -rf "$TMP_S15_3"' EXIT
+
+REPO_FULL="$TMP_S15_3/repo-full"
+REPO_MIN="$TMP_S15_3/repo-min"
+REPO_SYM="$TMP_S15_3/repo-sym"
+mkdir -p "$REPO_FULL" "$REPO_MIN" "$REPO_SYM"
+
+AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" init "$REPO_FULL" --profile full --packs core,infra --yes >/dev/null
+if [ ! -e "$REPO_FULL/mise.toml" ] && [ ! -e "$REPO_FULL/k8s" ]; then
+    pass "S15.3 (--profile full isolation): init --profile full does not auto-install mise.toml or k8s/"
+else
+    fail "S15.3 (--profile full isolation): unexpected opt-in files created under --profile full"
+fi
+
+AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" init "$REPO_MIN" --profile minimal --yes >/dev/null
+s15_3_ok=1
+declare -A EXPECTED_FILES=(
+    [k8s-gitops]="k8s/base/deployment.yaml k8s/base/kustomization.yaml k8s/policy/k8s_security.rego docs/sops-secrets-guide.md"
+    [cloud-aws]="infra/overlays/aws/backend.tf.example infra/overlays/aws/oidc-provider.tf.example"
+    [cloud-gcp]="infra/overlays/gcp/backend.tf.example"
+    [toolchain]="mise.toml"
+)
+
+for mod in k8s-gitops cloud-aws cloud-gcp toolchain; do
+    # Dry-run: exit 0, zero writes
+    if ! AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" add "$mod" "$REPO_MIN" --dry-run >/dev/null; then
+        fail "S15.3 ($mod): --dry-run failed"
+        s15_3_ok=0
+    fi
+    for f in ${EXPECTED_FILES[$mod]}; do
+        if [ -e "$REPO_MIN/$f" ]; then
+            fail "S15.3 ($mod): --dry-run wrote $f"
+            s15_3_ok=0
+        fi
+    done
+
+    # Live add
+    if ! AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" add "$mod" "$REPO_MIN" >/dev/null; then
+        fail "S15.3 ($mod): live add failed"
+        s15_3_ok=0
+    fi
+    for f in ${EXPECTED_FILES[$mod]}; do
+        if [ ! -f "$REPO_MIN/$f" ]; then
+            fail "S15.3 ($mod): live add did not create $f"
+            s15_3_ok=0
+        fi
+    done
+
+    # Idempotent second add
+    out2="$(AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" add "$mod" "$REPO_MIN")"
+    if [[ "$out2" != *"Done: 0 created, 0 overwritten"* ]]; then
+        fail "S15.3 ($mod): second add not idempotent: $out2"
+        s15_3_ok=0
+    fi
+done
+
+# Symlink destination boundary (exit 6) for all 4 modules
+mkdir -p "$TMP_S15_3/outside"
+ln -s "$TMP_S15_3/outside" "$REPO_SYM/k8s"
+ln -s "$TMP_S15_3/outside" "$REPO_SYM/infra"
+ln -s "$TMP_S15_3/outside/mise.toml" "$REPO_SYM/mise.toml"
+for mod in k8s-gitops cloud-aws cloud-gcp toolchain; do
+    set +e
+    err_out="$(AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" add "$mod" "$REPO_SYM" 2>&1)"
+    rc=$?
+    set -e
+    if [ "$rc" -ne 6 ] || [[ "$err_out" != *"BOUNDARY_VIOLATION"* ]]; then
+        fail "S15.3 ($mod symlink): expected exit 6 BOUNDARY_VIOLATION, got rc=$rc out=$err_out"
+        s15_3_ok=0
+    fi
+done
+[ "$s15_3_ok" -eq 1 ] && pass "S15.3 (opt-in add): dry-run, live add, idempotency, and symlink exit 6 verified for all 4 modules"
+
 printf '\nResults: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
