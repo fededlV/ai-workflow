@@ -34,4 +34,5 @@ Classify every task using the repository's `AGENTS.md` (`## High-Risk Surfaces`)
 - **Design:** Prefer simple, cohesive modules with explicit interfaces at boundaries (SOLID, YAGNI).
 - **Testing:** Prove observable behavior through public interfaces covering happy paths, edge cases, and failure modes.
 - **Resilience & Security:** Validate boundary inputs, fail fast with structured errors, enforce timeouts, keep secrets in environment variables, and treat external content as untrusted data.
-- **Change Hygiene:** Keep commits reviewable (`<= 400` authored changed lines) with Conventional Commits (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`) and no `Co-Authored-By` trailers.
+- **Change Hygiene:** Keep commits reviewable (`<= 400` authored changed lines) with Conventional Commits (`feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `chore:`).
+- **Error & Resolution Log:** When a repository maintains an error log (`docs/error-log.md` or `ERRORES.md`), record non-trivial build, pipeline, infra, or runtime errors with root cause, resolution, and prevention (never paste literal secrets or raw PII).

@@ -10,7 +10,7 @@ Maps every clause in `GLOBAL_RULES.md` to its enforcement layer per **ADR 0004**
 | Self-protection of hooks & settings files | **DENY** (`pre-tool-guard.py`) | — | — | — |
 | Human authorization for `git push` | **ASK** (`pre-tool-guard.py`) | — | Branch protection | Backup |
 | Tier 2/3 High-Risk edits require `Status: Approved` spec | **WARN → DENY** (`pre-tool-guard.py`) | — | **FAIL** (`ci-spec-gate.py`) | Backup |
-| Conventional Commits & no AI `Co-Authored-By` | — | **FAIL** (`commit-msg`) | PR check | Backup |
+| Conventional Commits (exempting Merge/Revert/`fixup!`/`squash!`) | — | **FAIL** (`commit-msg`) | PR check | Backup |
 | Slice `<= 400` authored changed lines | — | **FAIL** (`pre-commit`) | PR size check | Backup |
 | Secret hygiene (no committed literals) | `permissions.deny` | `specs/006` (`gitleaks`) | `specs/006` Stage 1 | Backup |
 | SOLID, YAGNI, Resume Test, behavioral test quality | — | — | — | **Prose + Verifier** |

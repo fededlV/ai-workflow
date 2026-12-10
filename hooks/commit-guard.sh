@@ -13,11 +13,6 @@ case "$mode" in
             exit 2
         fi
         first_line="$(head -n 1 "$msg_file")"
-        # Reject AI Co-Authored-By trailers (word-bounded AI to avoid false positives on Kai/Michael/@gmail.com)
-        if grep -qiE '^Co-Authored-By:.*(Claude|Gemini|Antigravity|OpenAI|Copilot|noreply@anthropic\.com|(^|[^a-zA-Z0-9])AI([^a-zA-Z0-9]|$))' "$msg_file"; then
-            echo "COMMIT_REJECTED: AI Co-Authored-By trailer is forbidden." >&2
-            exit 1
-        fi
         # Exempt Merge, Revert, fixup!, squash! commits
         if printf '%s\n' "$first_line" | grep -qE '^(Merge |Revert "|fixup! |squash! )'; then
             exit 0

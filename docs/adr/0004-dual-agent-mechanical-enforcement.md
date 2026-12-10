@@ -44,3 +44,8 @@ Implement a **4-layer defense-in-depth enforcement stack** backed by **shared, a
 
 - **Positive:** Eliminates reliance on LLM compliance for hard safety boundaries across **both** agents; enables trimming redundant prose from `GLOBAL_RULES.md`.
 - **Negative / Tradeoffs:** Hook scripts must be fast (`< 150ms`), strictly fail-safe (hard safety rules fail-closed on raw command text even on malformed JSON; spec/size gates fail-open with stderr warning), and thoroughly tested in `tests/` for both Claude Code and Antigravity payload schemas (exact Antigravity `PreToolUse` stdin JSON schema verified in `003:T1`).
+
+## Amendment (`2026-12-09` — `specs/018-v3.2-release-and-coauthor-policy`)
+
+- **Change:** Removed the AI `Co-Authored-By` trailer rejection from `hooks/commit-guard.sh` (`commit-msg`) and the corresponding prose clauses in `GLOBAL_RULES.md`, `rules/*`, `templates/AGENTS.md`, `sdlc-tdd-builder/SKILL.md`, and `docs/enforcement-matrix.md`.
+- **Retained:** `commit-guard.sh` continues to enforce Conventional Commits (with `Merge`, `Revert`, `fixup!`, and `squash!` exemptions) and the `<= 400` authored changed lines `pre-commit` cap.

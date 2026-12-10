@@ -15,5 +15,5 @@
 - **Read-Only Verification:** Enforce Author/Auditor separation via `~/.claude/agents/adversarial-verifier.md` (`disallowedTools: Write, Edit, MultiEdit, Bash`) or `ai-delegate gemini --prompt-id reviewer/adversarial-diff-review` (`--mode plan`). Run verification commands as Parent and supply outputs with the diff.
 - **Prompt Library:** Resolve prompts from `~/.config/ai-workflow/prompts/` via `ai-workflow prompts resolve`; enforce write boundaries with `ai-workflow prompts check-boundary`.
 - **Human-Owned Switches:** Never invoke `gentle-ai review mode enable|disable` (status inspection only). Never pass `--dangerously-skip-permissions` or `--yolo`.
-- **Commit Hygiene:** Conventional Commits (`<= 400` authored changed lines per work unit), no `Co-Authored-By` trailers.
+- **Commit Hygiene:** Conventional Commits (`<= 400` authored changed lines per work unit).
 <!-- ai-workflow:end -->

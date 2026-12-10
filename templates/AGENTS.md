@@ -53,7 +53,8 @@ helm/**
 - **Always:**
   - Triage every change into `Tier 1 | Tier 2 | Tier 3` using `## High-Risk Surfaces`.
   - Require `specs/<change>/spec.md` with `Status: Approved` before executing Tier 2/3 implementation tasks.
-  - Keep work-unit commits reviewable (`<= 400` authored changed lines) with Conventional Commits and no `Co-Authored-By` lines.
+  - Keep work-unit commits reviewable (`<= 400` authored changed lines) with Conventional Commits.
+  - When this repo tracks `docs/error-log.md` (or `ERRORES.md`), append an entry after resolving any non-trivial build, pipeline, infra, or runtime failure (root cause, fix, prevention; omit secrets/PII).
 - **Ask First:**
   - Destructive database operations, production deployments, or external publishing (`git push`, PR creation, releases).
   - Modifying security/permission configs or shared environment state.

@@ -193,7 +193,7 @@ else
     fail "S3.2: spec gate mismatch (c_draft=$c_draft a_draft=$a_draft c_dot_draft=$c_dot_draft c_appr=$c_appr a_appr=$a_appr c_dot_appr=$c_dot_appr)"
 fi
 
-# S3.3: Direct commit-guard.sh tests (exemptions, Co-Authored-By, authored-line count excluding lockfiles)
+# S3.3: Direct commit-guard.sh tests (exemptions, allows Co-Authored-By, authored-line count excluding lockfiles)
 git -C "$TMP_REPO" init -q -b main
 git -C "$TMP_REPO" config user.email "test@example.com"
 git -C "$TMP_REPO" config user.name "Tester"
@@ -207,9 +207,7 @@ printf 'fixup! feat: clean\n' > "$TMP_REPO/m_fixup"
 
 cg_ok=1
 bash "$COMMIT_GUARD" commit-msg "$TMP_REPO/m_bad" 2>/dev/null && cg_ok=0 || true
-bash "$COMMIT_GUARD" commit-msg "$TMP_REPO/m_co" 2>/dev/null && cg_ok=0 || true
-bash "$COMMIT_GUARD" commit-msg "$TMP_REPO/m_co_ai" 2>/dev/null && cg_ok=0 || true
-for f in m_ok m_merge m_rev m_fixup; do
+for f in m_co m_co_ai m_ok m_merge m_rev m_fixup; do
     bash "$COMMIT_GUARD" commit-msg "$TMP_REPO/$f" || cg_ok=0
 done
 seq 1 50 > "$TMP_REPO/app.py"
@@ -219,7 +217,7 @@ git -C "$TMP_REPO" add app.py package-lock.json
 seq 1 420 > "$TMP_REPO/app.py"
 git -C "$TMP_REPO" add app.py
 (cd "$TMP_REPO" && bash "$COMMIT_GUARD" pre-commit 2>/dev/null) && cg_ok=0 || true
-[ "$cg_ok" -eq 1 ] && pass "S3.3: commit-guard enforces Conventional Commits, exemptions, no Co-Authored-By, and authored-line cap" || fail "S3.3: commit-guard failed"
+[ "$cg_ok" -eq 1 ] && pass "S3.3: commit-guard enforces Conventional Commits, exemptions, allows Co-Authored-By, and authored-line cap" || fail "S3.3: commit-guard failed"
 
 # S3.4 + S10.1: Malformed JSON fail-closed (hard) vs fail-open (benign), missing AGENTS.md fail-open, & latency < 150ms
 mal_hard="$(printf '{broken "tofu apply"' | AI_WORKFLOW_ENFORCE=block python3 -B "$GUARD" --agent claude | jq -r '.hookSpecificOutput.permissionDecision')"

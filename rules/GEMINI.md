@@ -14,4 +14,4 @@
 - **Read-Only Verification:** For high-risk or Tier 2/3 verification, run tests/probes as Parent and hand evidence + diff to `adversarial-verifier` (`EnableWriteTools: false` / `jd-judge-*`) or `ai-delegate claude --prompt-id reviewer/adversarial-diff-review` (`--permission-mode plan`).
 - **Prompt Library:** Resolve versioned prompts from `~/.config/ai-workflow/prompts/` (`ai-workflow prompts resolve`). Never edit outside `prompts/**` during Prompt Retro.
 - **Human-Owned Switches:** Never run `gentle-ai review mode enable|disable` (only inspect `gentle-ai review mode status`). Never pass `--dangerously-skip-permissions` or `--yolo`.
-- **Commit Hygiene:** Conventional Commits only (`<= 400` authored changed lines per slice), no `Co-Authored-By` or AI attribution lines.
+- **Commit Hygiene:** Conventional Commits only (`<= 400` authored changed lines per slice).
