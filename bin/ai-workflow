@@ -4,7 +4,19 @@
 
 set -euo pipefail
 
-TEMPLATES_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/ai-workflow/templates"
+resolve_script_dir() {
+    python3 -B -c 'import os, sys; print(os.path.dirname(os.path.realpath(sys.argv[1])))' "${BASH_SOURCE[0]}"
+}
+
+resolve_root() {
+    if [ -n "${AI_WORKFLOW_ROOT:-}" ]; then
+        printf '%s\n' "$AI_WORKFLOW_ROOT"
+    else
+        local sdir
+        sdir="$(resolve_script_dir)"
+        (cd "$sdir/.." && pwd -P)
+    fi
+}
 
 color_green="\033[0;32m"
 color_blue="\033[0;34m"
@@ -57,22 +69,52 @@ COMMANDS:
     prompts check-boundary <base-ref>     Verify git diff touches only prompts/**
     sync-links [--dry-run] [--force-backup] [--backup-dir <dir>] [--with-hooks]
                                           Idempotently sync repo binaries, skills, rule blocks, and (opt-in) PreToolUse hooks into $HOME
-    help                                  Display this help message
+    version | --version | -v              Print the installed ai-workflow version
+    help | --help | -h                    Display this help message
+
+PROFILES:
+    minimal                               Operational essentials + domain skills (default for in-progress/legacy)
+    standard                              minimal + README, ADR template, single CI, core checklists (default for greenfield)
+    full                                  standard + SRE, Diataxis docs, release-please, devcontainer, perf, templates
+
+PACKS:
+    core, lang-ts, lang-python, lang-go, lang-java, api, web, mobile, data, infra, ai-app
+
+INSTALL:
+    ./install.sh [--dry-run] [--with-hooks] [--force-backup] [--backup-dir <dir>] [--skip-doctor]
 
 WORKFLOW LIFECYCLE:
-    1. ai-workflow init                  Initialize repo (minimal by default on in-progress/legacy)
-    2. ai-workflow add <module>          Opt in to optional scaffolding (ci, docker, sre, docs, etc.)
-    3. ai-workflow new-spec <feature>    Scaffold specs/<feature>/ (Tier 2/3)
-    4. Antigravity / Claude Code         Full-SDLC spec, TDD implementation, QA, and cross-vendor verification
-    5. Human Approval                    Set 'Status: Approved' in spec.md before Tier 2/3 implementation
+    1. ./install.sh                      Install CLI symlinks, skills, and rule blocks into $HOME
+    2. ai-workflow init                  Initialize repo (minimal by default on in-progress/legacy)
+    3. ai-workflow add <module>          Opt in to optional scaffolding (ci, docker, sre, ai-app, mobile, etc.)
+    4. ai-workflow new-spec <feature>    Scaffold specs/<feature>/ (Tier 2/3)
+    5. Antigravity / Claude Code         Full-SDLC spec, TDD implementation, QA, and cross-vendor verification
+    6. Human Approval                    Set 'Status: Approved' in spec.md before Tier 2/3 implementation
 
 EOF
 }
 
+cmd_version() {
+    local root
+    root="$(resolve_root)"
+    local version_file="$root/VERSION"
+    if [ ! -f "$version_file" ]; then
+        printf 'VERSION_ERROR: VERSION file not found: %s\n' "$version_file" >&2
+        exit 1
+    fi
+    local ver
+    ver="$(tr -d '[:space:]' < "$version_file")"
+    if [ -z "$ver" ]; then
+        printf 'VERSION_ERROR: VERSION file is empty: %s\n' "$version_file" >&2
+        exit 1
+    fi
+    printf 'ai-workflow %s\n' "$ver"
+}
+
 cmd_init() {
-    local script_dir
-    script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-    local root="${AI_WORKFLOW_ROOT:-$(cd "$script_dir/.." && pwd)}"
+    local script_dir root
+    script_dir="$(resolve_script_dir)"
+    root="$(resolve_root)"
     AI_WORKFLOW_ROOT="$root" "$script_dir/project-bootstrap" "$@"
 }
 
@@ -136,9 +178,9 @@ cmd_new_spec() {
     fi
 
     local repo_root
-    repo_root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-    local global_templates="${AI_WORKFLOW_ROOT:-$repo_root}/templates"
-    local global_variants="${AI_WORKFLOW_ROOT:-$repo_root}/templates-optional/spec-variants"
+    repo_root="$(resolve_root)"
+    local global_templates="$repo_root/templates"
+    local global_variants="$repo_root/templates-optional/spec-variants"
 
     local template_source=""
     if [ -d "specs/_template" ]; then
@@ -269,7 +311,8 @@ cmd_prompts() {
     fi
     shift || true
 
-    local root="${AI_WORKFLOW_ROOT:-$HOME/.config/ai-workflow}"
+    local root
+    root="$(resolve_root)"
     local prompts_dir="${AI_WORKFLOW_PROMPTS_DIR:-$root/prompts}"
 
     case "$subcmd" in
@@ -480,7 +523,7 @@ PYEOF
 
         eval)
             local script_dir
-            script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+            script_dir="$(resolve_script_dir)"
             AI_WORKFLOW_ROOT="$root" AI_WORKFLOW_PROMPTS_DIR="$prompts_dir" \
                 python3 -B "$script_dir/lib/prompt_eval.py" "$@"
             ;;
@@ -552,7 +595,8 @@ cmd_sync_links() {
         esac
     done
 
-    local root="${AI_WORKFLOW_ROOT:-$HOME/.config/ai-workflow}"
+    local root
+    root="$(resolve_root)"
     if [ -z "$backup_dir" ]; then
         backup_dir="$HOME/.ai-setup-backup/sync-links-$(date +%Y%m%d-%H%M%S)"
     fi
@@ -762,27 +806,27 @@ PYEOF
 
 cmd_doctor() {
     local script_dir
-    script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+    script_dir="$(resolve_script_dir)"
     python3 -B "$script_dir/lib/doctor.py" "$@"
 }
 
 cmd_metrics() {
     local script_dir
-    script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+    script_dir="$(resolve_script_dir)"
     python3 -B "$script_dir/lib/metrics.py" "$@"
 }
 
 cmd_add() {
-    local script_dir
-    script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-    local root="${AI_WORKFLOW_ROOT:-$(cd "$script_dir/.." && pwd)}"
+    local script_dir root
+    script_dir="$(resolve_script_dir)"
+    root="$(resolve_root)"
     AI_WORKFLOW_ROOT="$root" python3 -B "$script_dir/lib/add_module.py" "$@"
 }
 
 cmd_upgrade() {
-    local script_dir
-    script_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-    local root="${AI_WORKFLOW_ROOT:-$(cd "$script_dir/.." && pwd)}"
+    local script_dir root
+    script_dir="$(resolve_script_dir)"
+    root="$(resolve_root)"
     AI_WORKFLOW_ROOT="$root" python3 -B "$script_dir/lib/upgrade.py" "$@"
 }
 
@@ -817,6 +861,9 @@ main() {
             ;;
         sync-links)
             cmd_sync_links "$@"
+            ;;
+        version|--version|-v)
+            cmd_version
             ;;
         help|--help|-h)
             cmd_help

@@ -6,8 +6,8 @@
 #   ai-delegate [claude|gemini|agy] --cleanup-worktree <name>
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-REPO_ROOT_DEFAULT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCRIPT_DIR="$(python3 -B -c 'import os, sys; print(os.path.dirname(os.path.realpath(sys.argv[1])))' "${BASH_SOURCE[0]}")"
+REPO_ROOT_DEFAULT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 AI_WF_ROOT="${AI_WORKFLOW_ROOT:-$REPO_ROOT_DEFAULT}"
 AI_WF_BIN="${AI_WORKFLOW_BIN:-$AI_WF_ROOT/bin/ai-workflow}"
 

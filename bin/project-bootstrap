@@ -5,7 +5,11 @@
 
 set -euo pipefail
 
-REPO_ROOT="${AI_WORKFLOW_ROOT:-$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)}"
+resolve_realpath() {
+  python3 -B -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"
+}
+
+REPO_ROOT="${AI_WORKFLOW_ROOT:-$(cd "$(dirname "$(resolve_realpath "${BASH_SOURCE[0]}")")/.." && pwd -P)}"
 TEMPLATE_DIR="$REPO_ROOT/templates"
 MODE_TEMPLATES_BASE="$REPO_ROOT/templates-optional/entry-modes"
 DETECT_SCRIPT="$REPO_ROOT/bin/lib/detect_mode.py"
@@ -187,11 +191,7 @@ if [ -z "$PROFILE" ]; then
 fi
 
 # Resolve target path without creating directories
-if [ -d "$TARGET_DIR" ]; then
-  RESOLVED_TARGET="$(readlink -f "$TARGET_DIR")"
-else
-  RESOLVED_TARGET="$(readlink -m "$TARGET_DIR")"
-fi
+RESOLVED_TARGET="$(resolve_realpath "$TARGET_DIR")"
 
 # Collect planned template files (base + optional mode-specific), filtered by task_runner and profile
 declare -a SRC_FILES=()
@@ -280,25 +280,26 @@ if [ -L "$TARGET_DIR/.ai-workflow.yml" ]; then
   exit 6
 fi
 
-for rel_path in "${REL_PATHS[@]}"; do
-  dest_file="$TARGET_DIR/$rel_path"
+if [ "${#REL_PATHS[@]}" -gt 0 ]; then
+  python3 -B - "$TARGET_DIR" "$RESOLVED_TARGET" "${REL_PATHS[@]}" << 'PYEOF'
+import os, sys
+from pathlib import Path
 
-  cur_path="$TARGET_DIR"
-  IFS='/' read -r -a parts <<< "$rel_path"
-  for part in "${parts[@]}"; do
-    cur_path="$cur_path/$part"
-    if [ -L "$cur_path" ]; then
-      echo "BOUNDARY_VIOLATION: symlink not allowed in destination path: $rel_path" >&2
-      exit 6
-    fi
-  done
-
-  resolved_parent="$(readlink -m "$(dirname "$dest_file")")"
-  if [ "$resolved_parent" != "$RESOLVED_TARGET" ] && [[ "$resolved_parent" != "$RESOLVED_TARGET/"* ]]; then
-    echo "BOUNDARY_VIOLATION: resolved destination escapes target directory: $rel_path" >&2
-    exit 6
-  fi
-done
+target_raw = Path(sys.argv[1])
+resolved_target = os.path.realpath(sys.argv[2])
+for rel_path in sys.argv[3:]:
+    cur = target_raw
+    for part in Path(rel_path).parts:
+        cur = cur / part
+        if cur.is_symlink():
+            print(f"BOUNDARY_VIOLATION: symlink not allowed in destination path: {rel_path}", file=sys.stderr)
+            sys.exit(6)
+    resolved_parent = os.path.realpath(str((target_raw / rel_path).parent))
+    if resolved_parent != resolved_target and not resolved_parent.startswith(resolved_target.rstrip("/") + "/"):
+        print(f"BOUNDARY_VIOLATION: resolved destination escapes target directory: {rel_path}", file=sys.stderr)
+        sys.exit(6)
+PYEOF
+fi
 
 echo "Bootstrapping AI workflow templates in: $RESOLVED_TARGET"
 echo "Detected entry mode: $MODE ($SIGNALS)"
