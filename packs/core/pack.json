@@ -15,7 +15,8 @@
     "docs/reference/index.md",
     "docs/explanation/index.md",
     "docs/maintenance-cadence.md",
-    "docs/decommission-checklist.md"
+    "docs/decommission-checklist.md",
+    "docs/error-log.md"
   ],
   "skills": ["sdlc-devops-and-ci"],
   "commands": {

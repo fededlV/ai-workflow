@@ -32,6 +32,7 @@ VALID_MODULES = (
     "toolchain",
     "ai-app",
     "mobile",
+    "error-log",
 )
 
 
@@ -189,6 +190,8 @@ def collect_module_files(
         )
     elif module == "toolchain":
         add_pack_rels("core", ["mise.toml"])
+    elif module == "error-log":
+        add_pack_rels("core", ["docs/error-log.md"])
     elif module in ("ai-app", "mobile"):
         pinfo = available.get(module)
         if pinfo:

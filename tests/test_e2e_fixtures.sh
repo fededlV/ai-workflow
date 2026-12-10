@@ -539,6 +539,33 @@ else
     fail "S17.4(4): IaC/Cloud/K8s E2E lifecycle failed (st=$iac_st guard_ok=$guard_ok)"
 fi
 
+# --- S18.4: Opt-in error-log template, add error-log module, and behavioral guidance ---
+ERR_LOG_TPL="$REPO_ROOT/packs/core/files/docs/error-log.md"
+err_lines="$(wc -l < "$ERR_LOG_TPL" | tr -d ' ')"
+err_dry="$(run_wf add error-log "$API_REPO" --dry-run 2>&1)"
+err_live="$(run_wf add error-log "$API_REPO" 2>&1)"
+err_idem="$(run_wf add error-log "$API_REPO" 2>&1)"
+err_behav_ok=1
+for bf in "$REPO_ROOT/GLOBAL_RULES.md" "$REPO_ROOT/templates/AGENTS.md" "$REPO_ROOT/plugins/sdlc-studio/skills/sdlc-tdd-builder/SKILL.md"; do
+    if ! grep -Fq 'docs/error-log.md' "$bf" || ! grep -Fq 'ERRORES.md' "$bf"; then
+        err_behav_ok=0
+    fi
+done
+if [ -f "$ERR_LOG_TPL" ] && [ "$err_lines" -le 45 ] \
+    && grep -Fq "Root Cause" "$ERR_LOG_TPL" \
+    && grep -Fq "Resolution" "$ERR_LOG_TPL" \
+    && grep -Fq "Prevention" "$ERR_LOG_TPL" \
+    && python3 -B -c "import sys; sys.path.insert(0, '$REPO_ROOT/bin/lib'); import secret_scan; from pathlib import Path; assert not secret_scan.scan_file(Path('$ERR_LOG_TPL'))" 2>/dev/null \
+    && printf '%s' "$err_dry" | grep -Fq "docs/error-log.md" \
+    && [ -f "$API_REPO/docs/error-log.md" ] \
+    && printf '%s' "$err_live" | grep -Fq "Done: 1 created, 0 overwritten, 0 preserved." \
+    && printf '%s' "$err_idem" | grep -Fq "Done: 0 created, 0 overwritten, 1 preserved." \
+    && [ "$err_behav_ok" -eq 1 ]; then
+    pass "S18.4: error-log template ($err_lines <= 45 lines, 0 secrets), add error-log idempotency, and behavioral guidance verified"
+else
+    fail "S18.4: error-log verification failed (lines=$err_lines behav=$err_behav_ok)"
+fi
+
 # --- S17.5: Runtime budget (< 30s) ---
 if [ "$SECONDS" -lt 30 ]; then
     pass "S17.5: E2E suite completed within runtime budget (${SECONDS}s < 30s)"
