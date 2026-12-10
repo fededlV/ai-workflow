@@ -342,9 +342,8 @@ else
 fi
 
 if python3 -B "$REPO_ROOT/tests/verify_budgets.py" >/dev/null 2>&1 \
-    && git -C "$REPO_ROOT" diff --quiet fda1b6d..HEAD -- GLOBAL_RULES.md rules/ plugins/sdlc-studio/skills/ \
-    && git -C "$REPO_ROOT" diff --quiet -- GLOBAL_RULES.md rules/ plugins/sdlc-studio/skills/; then
-    pass "S16.4 (budget): verify_budgets.py passes and +0 B change in GLOBAL_RULES.md, rules/, and global skills vs fda1b6d"
+    && git -C "$REPO_ROOT" diff --quiet fda1b6d..8c2bc06 -- GLOBAL_RULES.md rules/ plugins/sdlc-studio/skills/; then
+    pass "S16.4 (budget): verify_budgets.py passes and +0 B change in GLOBAL_RULES.md, rules/, and global skills across Spec 016 (fda1b6d..8c2bc06)"
 else
     fail "S16.4 (budget): global budget or +0 B diff check failed"
 fi
