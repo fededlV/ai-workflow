@@ -1,0 +1,28 @@
+# AWS S3 Remote State Backend (OIDC-authenticated — zero static keys).
+# Rename to backend.tf and configure bucket/region for your environment.
+# Authenticate in CI via OIDC AssumeRoleWithWebIdentity (see oidc-provider.tf.example)
+# and locally via `aws sso login` (short-lived credentials).
+
+terraform {
+  backend "s3" {
+    bucket       = "REPLACE_WITH_STATE_BUCKET"
+    key          = "env/dev/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+
+  encryption {
+    key_provider "aws_kms" "state" {
+      kms_key_id = "alias/opentofu-state"
+      region     = "us-east-1"
+    }
+    method "aes_gcm" "state" {
+      keys = key_provider.aws_kms.state
+    }
+    state {
+      method   = method.aes_gcm.state
+      enforced = true
+    }
+  }
+}

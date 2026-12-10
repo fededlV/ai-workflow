@@ -1,0 +1,10 @@
+# Opt-in pinned CLI toolchain for local dev and CI parity (https://mise.jdx.dev).
+# Install with: mise install
+# All versions are exact semver pins (never use `latest` or unpinned ranges).
+
+[tools]
+just = "1.40.0"
+opentofu = "1.9.1"
+kubectl = "1.32.3"
+helm = "3.17.2"
+trivy = "0.61.1"

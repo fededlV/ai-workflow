@@ -96,5 +96,65 @@ else
     skip "S15.2 (opa/conftest): conftest not installed — Rego policy execution skipped"
 fi
 
+# S15.2 (T1b): AWS/GCP OIDC overlays, SOPS guide, mise.toml, SKILL line cap, and +0 B global budget
+if python3 - "$INFRA_FILES" "$CORE_FILES" "$REPO_ROOT" << 'PYEOF'
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+infra_files = Path(sys.argv[1])
+core_files = Path(sys.argv[2])
+repo = Path(sys.argv[3])
+
+static_cred_rx = re.compile(
+    r"(?:\b(?:AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|GOOGLE_CREDENTIALS)\b|AKIA[0-9A-Z]{16}|\"private_key\")"
+)
+semver_rx = re.compile(r"^\d+\.\d+\.\d+$")
+
+overlays = (
+    infra_files / "infra" / "overlays" / "aws" / "backend.tf.example",
+    infra_files / "infra" / "overlays" / "aws" / "oidc-provider.tf.example",
+    infra_files / "infra" / "overlays" / "gcp" / "backend.tf.example",
+)
+for ov in overlays:
+    assert ov.is_file(), f"Missing overlay: {ov}"
+    txt = ov.read_text(encoding="utf-8")
+    assert not static_cred_rx.search(txt), f"Static cloud credential found in {ov}"
+assert "AssumeRoleWithWebIdentity" in overlays[1].read_text(encoding="utf-8"), "AWS OIDC overlay missing AssumeRoleWithWebIdentity"
+assert "enforced = true" in overlays[0].read_text(encoding="utf-8"), "AWS backend missing enforced state encryption"
+assert "enforced = true" in overlays[2].read_text(encoding="utf-8"), "GCP backend missing enforced state encryption"
+
+sops_guide = infra_files / "docs" / "sops-secrets-guide.md"
+assert sops_guide.is_file(), "Missing sops-secrets-guide.md"
+sops_txt = sops_guide.read_text(encoding="utf-8")
+for kw in ("SOPS", "External Secrets", "age", "KMS"):
+    assert kw in sops_txt, f"sops-secrets-guide.md missing {kw}"
+
+mise_path = core_files / "mise.toml"
+assert mise_path.is_file(), "Missing packs/core/files/mise.toml"
+mise_data = tomllib.loads(mise_path.read_text(encoding="utf-8"))
+tools = mise_data.get("tools", {})
+for tool in ("just", "opentofu", "kubectl", "helm", "trivy"):
+    ver = tools.get(tool)
+    assert isinstance(ver, str) and semver_rx.match(ver), f"mise.toml tool {tool!r} must be exact semver, got {ver!r}"
+
+skill_lines = (repo / "packs" / "infra" / "skills" / "sdlc-cloud-iac" / "SKILL.md").read_text(encoding="utf-8").splitlines()
+assert len(skill_lines) <= 40, f"sdlc-cloud-iac/SKILL.md exceeds 40 lines: {len(skill_lines)}"
+PYEOF
+then
+    pass "S15.2 (overlays/SOPS/mise/SKILL): zero static keys, exact semver pins, SKILL <= 40 lines"
+else
+    fail "S15.2 (overlays/SOPS/mise/SKILL): validation failed"
+fi
+
+if python3 -B "$REPO_ROOT/tests/validate_schemas.py" --packs >/dev/null \
+    && python3 -B "$REPO_ROOT/tests/verify_budgets.py" >/dev/null \
+    && git -C "$REPO_ROOT" diff --quiet -- GLOBAL_RULES.md rules/; then
+    pass "S15.2 (schemas/budgets): packs valid, budgets pass, +0 B in GLOBAL_RULES.md and rules/"
+else
+    fail "S15.2 (schemas/budgets): schema, budget, or +0 B global diff check failed"
+fi
+
 printf '\nResults: %d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

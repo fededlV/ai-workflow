@@ -9,9 +9,9 @@ Load this skill only when working on `infra/**`, `terraform/**`, `k8s/**`, or `h
 
 ## 1. Hard Plan-Only Agent Boundary
 
-- Allowed agent commands: `tofu fmt`, `tofu validate`, `tofu plan`, `checkov`, `conftest`, `infracost breakdown`.
-- Strictly forbidden (mechanically blocked by `PreToolUse`): `apply`, `destroy`, `import`, `force-unlock`, `taint`, `untaint`, `state rm|mv|push|replace-provider`, `workspace delete`, `terragrunt apply|destroy`, `pulumi up|destroy`, `cdktf deploy|destroy`, and container-wrapped mutations.
-- All live `apply` runs execute in protected CI environments with OIDC short-lived credentials and manual human approval.
+- Allowed agent commands: `tofu fmt`, `tofu validate`, `tofu plan`, `checkov`, `conftest`, `infracost breakdown`, read-only/dry-run `kubectl`/`helm`/`ansible-playbook --check`, and read-only `aws`/`gcloud`/`az` queries.
+- Strictly forbidden (mechanically blocked by `PreToolUse`): live IaC mutations (`apply`, `destroy`, `state rm|mv|push`, `workspace delete`), live `kubectl`/`helm`/`ansible*`/`aws`/`gcloud`/`az` mutations, destructive `docker`/`podman` prunes, and secret-read commands (`kubectl get secret`, `aws secretsmanager get-secret-value`, `ansible-vault view|decrypt`).
+- All live `apply` and cluster deployments execute in protected CI/GitOps environments with OIDC short-lived credentials and manual human approval; manage runtime secrets via SOPS (`docs/sops-secrets-guide.md`) or External Secrets Operator.
 
 ## 2. Policy-as-Code & FinOps Checklist
 

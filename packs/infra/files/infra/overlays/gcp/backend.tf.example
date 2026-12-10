@@ -1,0 +1,25 @@
+# GCP GCS Remote State Backend (Workload Identity Federation — zero JSON service account keys).
+# Rename to backend.tf and configure bucket/prefix for your environment.
+# Authenticate in CI via Workload Identity Federation (`google-github-actions/auth`)
+# and locally via `gcloud auth application-default login`.
+
+terraform {
+  backend "gcs" {
+    bucket = "REPLACE_WITH_GCS_STATE_BUCKET"
+    prefix = "env/dev"
+  }
+
+  encryption {
+    key_provider "gcp_kms" "state" {
+      kms_encryption_key = "projects/REPLACE_PROJECT/locations/global/keyRings/opentofu/cryptoKeys/state"
+      key_length         = 32
+    }
+    method "aes_gcm" "state" {
+      keys = key_provider.gcp_kms.state
+    }
+    state {
+      method   = method.aes_gcm.state
+      enforced = true
+    }
+  }
+}
