@@ -71,7 +71,7 @@ Start lean with `minimal` and add capabilities anytime without overwriting exist
 ai-workflow add <module> [path] [--dry-run] [--force]
 ```
 
-Supported modules (15): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-contracts`, `data-docs`, `release`, `templates`, `k8s-gitops`, `cloud-aws`, `cloud-gcp`, `toolchain`, `ai-app`, `mobile`.
+Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-contracts`, `data-docs`, `release`, `templates`, `k8s-gitops`, `cloud-aws`, `cloud-gcp`, `toolchain`, `ai-app`, `mobile`, `error-log`.
 
 ---
 
@@ -99,7 +99,7 @@ Supported modules (15): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
   - **Regular files:** `cp -P <backup>/<name> <dst>`
   - **Directories (e.g., skill folders):** `cp -RP <backup>/<name> <dst>`
   - **Symlinks (saved as target-path text):** `ln -s "$(cat <backup>/<name>)" <dst>`
-  - **Hooks (`--with-hooks`):** restore `antigravity-hooks.json` → `~/.gemini/config/hooks.json` and `claude-settings.json` → `~/.claude/settings.json`.
+- **Hooks rollback (`--with-hooks`):** `sync_hooks.py` always backs up modified hook configs under `~/.ai-setup-backup/sync-links-<timestamp>/` (or `--backup-dir`), even without `--force-backup`. Restore `antigravity-hooks.json` → `~/.gemini/config/hooks.json` and `claude-settings.json` → `~/.claude/settings.json`.
 - **Verification suite:** Run the full offline test suite (zero side effects on repo or host `$HOME`):
 
 ```bash

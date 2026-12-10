@@ -23,6 +23,7 @@ EOF
 
 # Pure-bash symlink-safe resolution of this script's repository root (POSIX readlink only, no python3)
 resolve_repo_root() {
+    local CDPATH=
     local src="${BASH_SOURCE[0]}"
     local dir target
     while [ -L "$src" ]; do
@@ -161,12 +162,12 @@ if [ "$SKIP_DOCTOR" = "0" ]; then
     AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" doctor --global || doc_rc=$?
     if [ "$doc_rc" -ne 0 ] && [ "$doc_rc" -ne 3 ]; then
         printf 'ERROR: post-install doctor --global failed (exit %d).\n' "$doc_rc" >&2
+        bak_hint="${BACKUP_DIR:-$HOME/.ai-setup-backup/sync-links-*}"
         if [ "$FORCE_BACKUP" = "1" ]; then
-            bak_hint="${BACKUP_DIR:-$HOME/.ai-setup-backup/sync-links-*}"
             printf 'ROLLBACK: remove managed symlinks and restore files from %s (cp -P for files, cp -RP for dirs, ln -s "$(cat <bak>/<name>)" <dst> for symlinks).\n' "$bak_hint" >&2
-            if [ "$WITH_HOOKS" = "1" ]; then
-                printf 'ROLLBACK (hooks): restore antigravity-hooks.json -> ~/.gemini/config/hooks.json and claude-settings.json -> ~/.claude/settings.json.\n' >&2
-            fi
+        fi
+        if [ "$WITH_HOOKS" = "1" ]; then
+            printf 'ROLLBACK (hooks): restore antigravity-hooks.json -> ~/.gemini/config/hooks.json and claude-settings.json -> ~/.claude/settings.json from %s.\n' "$bak_hint" >&2
         fi
         exit "$doc_rc"
     fi

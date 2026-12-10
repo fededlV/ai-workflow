@@ -11,8 +11,20 @@ REPO_ROOT_DEFAULT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 AI_WF_ROOT="${AI_WORKFLOW_ROOT:-$REPO_ROOT_DEFAULT}"
 AI_WF_BIN="${AI_WORKFLOW_BIN:-$AI_WF_ROOT/bin/ai-workflow}"
 
-CLAUDE_BIN="${AI_DELEGATE_CLAUDE_BIN:-/home/fede/.local/bin/claude}"
-AGY_BIN="${AI_DELEGATE_AGY_BIN:-/home/fede/.local/bin/agy}"
+resolve_agent_bin() {
+    local name="$1"
+    local override="$2"
+    if [ -n "$override" ]; then
+        printf '%s\n' "$override"
+    elif [ -x "$HOME/.local/bin/$name" ]; then
+        printf '%s/.local/bin/%s\n' "$HOME" "$name"
+    else
+        command -v "$name" 2>/dev/null || printf '%s/.local/bin/%s\n' "$HOME" "$name"
+    fi
+}
+
+CLAUDE_BIN="$(resolve_agent_bin claude "${AI_DELEGATE_CLAUDE_BIN:-}")"
+AGY_BIN="$(resolve_agent_bin agy "${AI_DELEGATE_AGY_BIN:-}")"
 
 usage_error() {
     printf 'USAGE_ERROR: %s\n' "$1" >&2

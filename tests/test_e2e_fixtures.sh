@@ -72,14 +72,14 @@ fi
 help_out="$(env -u AI_WORKFLOW_ROOT -u XDG_CONFIG_HOME HOME="$ISO_HOME" "$LINK_BIN_DIR/ai-workflow" help 2>&1)"
 help_ok=1
 for token in "version" "PROFILES:" "PACKS:" "INSTALL:" "./install.sh" \
-    "ci|docker|devcontainer|sre|docs|api-contracts|data-docs|release|templates|k8s-gitops|cloud-aws|cloud-gcp|toolchain|ai-app|mobile"; do
+    "ci|docker|devcontainer|sre|docs|api-contracts|data-docs|release|templates|k8s-gitops|cloud-aws|cloud-gcp|toolchain|ai-app|mobile|error-log"; do
     if ! printf '%s' "$help_out" | grep -Fq "$token"; then
         help_ok=0
         fail "S17.3(d): help output missing '$token'"
     fi
 done
 if [ "$help_ok" -eq 1 ]; then
-    pass "S17.3(d): help documents version, PROFILES, PACKS, INSTALL, and all 15 add modules"
+    pass "S17.3(d): help documents version, PROFILES, PACKS, INSTALL, and all 16 add modules"
 fi
 
 sync_dry="$(env -u AI_WORKFLOW_ROOT -u XDG_CONFIG_HOME HOME="$ISO_HOME" "$LINK_BIN_DIR/ai-workflow" sync-links --dry-run 2>&1)"
@@ -108,8 +108,7 @@ fi
 for tok in "Bash >= 4" "brew install bash" "python3" "PyYAML" "./install.sh" "--with-hooks" \
     "minimal" "standard" "full" \
     "core" "lang-ts" "lang-python" "lang-go" "lang-java" "api" "web" "mobile" "data" "infra" "ai-app" \
-    "ci" "docker" "devcontainer" "sre" "docs" "api-contracts" "data-docs" "release" "templates" \
-    "k8s-gitops" "cloud-aws" "cloud-gcp" "toolchain" \
+    'Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-contracts`, `data-docs`, `release`, `templates`, `k8s-gitops`, `cloud-aws`, `cloud-gcp`, `toolchain`, `ai-app`, `mobile`, `error-log`.' \
     "~/.ai-setup-backup/" "antigravity-hooks.json" "claude-settings.json" "bash tests/run_all.sh"; do
     if ! grep -Fq -- "$tok" "$README_FILE"; then
         readme_ok=0
@@ -273,6 +272,18 @@ else
     fail "S17.2(i): symlinked install.sh failed"
 fi
 
+# S18.2: Relative-path CDPATH decoy test + zero hardcoded /home/fede in distributed dirs
+CDPATH_DECOY="$TMP_BASE/cdpath_decoy"
+mkdir -p "$CDPATH_DECOY/$(basename "$REPO_ROOT")"
+cdpath_rc=0
+cdpath_out="$(cd "$(dirname "$REPO_ROOT")" && CDPATH="$CDPATH_DECOY" HOME="$SHIM_HOME" bash "$(basename "$REPO_ROOT")/install.sh" --dry-run 2>&1)" || cdpath_rc=$?
+hardcoded_hits="$( (grep -rn '/home/fede' "$REPO_ROOT/bin" "$REPO_ROOT/hooks" "$REPO_ROOT/scripts" "$REPO_ROOT/install.sh" "$REPO_ROOT/README.md" "$REPO_ROOT/templates" "$REPO_ROOT/packs" "$REPO_ROOT/plugins" 2>/dev/null || true) | wc -l | tr -d ' ')"
+if [ "$cdpath_rc" -eq 0 ] && ! printf '%s' "$cdpath_out" | grep -Fq "PREREQ_ERROR" && [ "$hardcoded_hits" -eq 0 ]; then
+    pass "S18.2: install.sh resists relative-path CDPATH decoy and 0 hardcoded /home/fede paths in distributed dirs"
+else
+    fail "S18.2: CDPATH or hardcoded-path check failed (cdpath_rc=$cdpath_rc hardcoded_hits=$hardcoded_hits)"
+fi
+
 # --- S17.4 Helpers (using LIVE_HOME installed via install.sh, env vars explicitly unset) ---
 run_wf() {
     env -u AI_WORKFLOW_ROOT -u XDG_CONFIG_HOME -u AI_WORKFLOW_ENFORCE \
@@ -284,14 +295,14 @@ init_git_repo() {
     local remote_url="$2"
     local commits="${3:-8}"
     mkdir -p "$dir"
-    git -C "$dir" init -q
-    git -C "$dir" config user.email "e2e@example.com"
-    git -C "$dir" config user.name "E2E Tester"
-    git -C "$dir" remote add origin "$remote_url"
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$dir" init -q
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$dir" config user.email "e2e@example.com"
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$dir" config user.name "E2E Tester"
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$dir" remote add origin "$remote_url"
     for n in $(seq 1 "$commits"); do
         printf 'c%d\n' "$n" >> "$dir/.history"
-        git -C "$dir" add .history
-        git -C "$dir" commit -q -m "chore: commit $n"
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$dir" add .history
+        GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$dir" commit -q -m "chore: commit $n"
     done
 }
 
@@ -523,6 +534,7 @@ fi
 
 if printf '%s' "$iac_init" | grep -Fq "Detected entry mode: legacy" \
     && printf '%s' "$iac_init" | grep -Fq "Selected packs: [core,infra]" \
+    && printf '%s' "$iac_init" | grep -qE '\[SKIP\][[:space:]]+infra/main\.tf' \
     && [ "$iac_main_before" = "$iac_main_after" ] \
     && [ -f "$IAC_REPO/Makefile" ] \
     && [ ! -e "$IAC_REPO/justfile" ] \

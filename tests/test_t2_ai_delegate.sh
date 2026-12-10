@@ -257,5 +257,32 @@ else
     fail "S4.3/S8.4: expected --permission-mode plan (rev='$rev_out', aud='$aud_out', dev='$dev_out')"
 fi
 
+# --- S18.2: Portable binary resolution (prefer $HOME/.local/bin over PATH, fallback to PATH) ---
+TMP_DEL_HOME="$TMP_BASE/del_home"
+TMP_PATH_BIN="$TMP_BASE/path_bin"
+mkdir -p "$TMP_DEL_HOME/.local/bin" "$TMP_PATH_BIN"
+cat > "$TMP_DEL_HOME/.local/bin/claude" << 'EOF'
+#!/usr/bin/env bash
+printf '{"session_id":"home-sess","result":"FROM_HOME_LOCAL_BIN"}\n'
+EOF
+cat > "$TMP_PATH_BIN/claude" << 'EOF'
+#!/usr/bin/env bash
+printf '{"session_id":"path-sess","result":"FROM_PATH_FALLBACK"}\n'
+EOF
+chmod +x "$TMP_DEL_HOME/.local/bin/claude" "$TMP_PATH_BIN/claude"
+
+home_win="$(env -u AI_DELEGATE_CLAUDE_BIN HOME="$TMP_DEL_HOME" PATH="$TMP_PATH_BIN:/usr/bin:/bin" \
+    "$DELEGATE" claude --prompt-id builder/tdd-slice --spec demo --task T9 --model sonnet "Check home precedence" 2>&1 || true)"
+rm -f "$TMP_DEL_HOME/.local/bin/claude"
+path_fb="$(env -u AI_DELEGATE_CLAUDE_BIN HOME="$TMP_DEL_HOME" PATH="$TMP_PATH_BIN:/usr/bin:/bin" \
+    "$DELEGATE" claude --prompt-id builder/tdd-slice --spec demo --task T9 --model sonnet "Check path fallback" 2>&1 || true)"
+
+if printf '%s' "$home_win" | grep -Fq "FROM_HOME_LOCAL_BIN" \
+    && printf '%s' "$path_fb" | grep -Fq "FROM_PATH_FALLBACK"; then
+    pass "S18.2: ai-delegate prefers \$HOME/.local/bin/claude over PATH and falls back to PATH when absent"
+else
+    fail "S18.2: portable binary lookup failed (home_win='$home_win' path_fb='$path_fb')"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
