@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/017-portability-and-e2e-validation/spec.md`
 - **Tasks:** `specs/017-portability-and-e2e-validation/tasks.md`
-- **Current Phase:** `Verification (T1–T3b implemented — pending Adversarial Diff Review)`
+- **Current Phase:** `Completed (Adversarial Diff Review APPROVED)`
 - **Created:** `2026-12-09`
 
 ---
@@ -10,13 +10,15 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved` (human approved 2026-12-09 after Spec-Challenge Round 3 `READY FOR APPROVAL`)
-- **Completed Tasks:** `T1 (3d1a1a7)`, `T2a (04f99d5)`, `T2b (5d6b751)`, `T3a (96a175f)`, `T3b (e6aa352)`
-- **Pending Tasks:** `Adversarial Diff Review`
-- **Global Context Budget (`verify_budgets.py`):** Baseline `8c2bc06` Antigravity `4666 B` / Claude `4823 B` (target `+0 B`).
+- **Completed Tasks:** `T1 (3d1a1a7)`, `T2a (04f99d5)`, `T2b (5d6b751)`, `T3a (96a175f)`, `T3b (e6aa352)`, `Spec/Handoff (b41aa22)`, `Adversarial Diff Review (APPROVE)`
+- **Pending Tasks:** `None`
+- **Global Context Budget (`verify_budgets.py`):** Baseline `8c2bc06` Antigravity `4666 B` / Claude `4823 B` → Post-T3b Antigravity `4666 B` / Claude `4823 B` (`+0 B`).
 
 ---
 
 ## 2. Spec-Challenge & Review Notes
+
+- **2026-12-09 (`claude/opus`, `reviewer/adversarial-diff-review@v2`, Round 1):** Final Verdict **`APPROVE`** — `S17.1 PASS`, `S17.2 PASS`, `S17.3 PASS`, `S17.4 PASS`, `S17.5 PASS`, Bash 3.2 parseability `PASS`, Path-escape/symlink boundaries `PASS`, Documentation DoD `PASS`, Slice sizes `PASS` (`0 Blocking`, `6` non-blocking polish notes: independent `WITH_HOOKS` rollback hint, `GIT_CONFIG_GLOBAL=/dev/null` in `init_git_repo`, exact module-list match in `S17.1`, explicit `[SKIP]` assertion on `infra/main.tf`, `CDPATH=` in `resolve_repo_root`, and follow-up ticket for hardcoded `/home/fede/.local/bin/{claude,agy}` in `bin/ai-delegate:14-15`). Verified with `bash tests/run_all.sh` (`ALL SUITES PASSED T0–T5`, `S13.4` zero side effects) and `verify_budgets.py` (`+0 B` vs `8c2bc06`).
 
 - **2026-12-09 (`claude/opus`, `architect/spec-challenge@v1`, Round 3):** Final Verdict **`READY FOR APPROVAL`** — `0 Blocking`, `0 Important`, `3 Minor` (`m3-1`: symlink backups saved as target-path text require `ln -s "$(cat <backup>/<name>)" <dst>`; `m3-2`: directory backups require `cp -RP`; `m3-3`: `--with-hooks` backup filenames are `antigravity-hooks.json` and `claude-settings.json` — all 3 to be folded into T2a/T2b).
 - **2026-12-09 (`antigravity`):** Revised `spec.md` and `tasks.md` to resolve all Round 2 findings (`B-new-1`, `I-new-1`–`I-new-3`, `m-new-1`–`m-new-6`): updated Monorepo `add docker` expectation to `4 preserved` (including both `.dockerignore`); brought `bin/ai-delegate` line 9 (`readlink -f`) into scope; replaced `scripts/restore-backup.sh` references with manual `cp -P` restore from `<backup-dir>/<name>`; split `T2` into `T2a` (`install.sh` + `AGENTS.md` + `S17.2`) and `T2b` (`README.md` + `S17.1`) to stay `<= 400` lines; required Bash 3.2-parseable pre-check in `install.sh`, batched Python boundary check in `bin/project-bootstrap`, `--exclude=.git` + `HOME="$ISO_HOME"` in `S17.3`, `infra/main.tf` `[SKIP]` preservation in IaC fixture, T1 `run_all.sh` registration, and `AGENTS.md` "governance file" wording.
@@ -32,6 +34,7 @@
 | Task | Agent | Model | Session ID | Worktree | Updated |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Spec-Challenge | claude | opus | 4d144411-88e1-4594-8f4b-5eb33386d014 | - | 2026-12-09 |
+| Adversarial-Review | claude | opus | d51bbf25-6c05-4652-999f-629f6d9eae18 | - | 2026-12-09 |
 
 ---
 
@@ -42,6 +45,7 @@
 | Spec-Challenge | architect/spec-challenge@v1 | - | opus | - | - |
 | Spec-Challenge | architect/spec-challenge@v1 | - | opus | - | - |
 | Spec-Challenge | architect/spec-challenge@v1 | - | opus | - | - |
+| Adversarial-Review | reviewer/adversarial-diff-review@v2 | - | opus | - | - |
 
 ---
 
