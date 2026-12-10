@@ -55,6 +55,7 @@ verify_zero_side_effects() {
 trap verify_zero_side_effects EXIT
 
 echo "=== Syntax Checks ==="
+bash -n install.sh
 bash -n bin/ai-workflow
 bash -n bin/ai-delegate
 bash -n bin/project-bootstrap

@@ -10,7 +10,7 @@ All verification commands below use tools verified on this machine (`bash` 5.3, 
 - **Test (All):** `bash tests/run_all.sh`
 - **Test (Single / Focused):** `bash <path-to-test-script.sh>`
 - **Typecheck / Schema Check:** `python3 tests/validate_schemas.py`
-- **Lint / Format Check:** `bash -n ~/.local/bin/ai-workflow && (test ! -f ~/.local/bin/ai-delegate || bash -n ~/.local/bin/ai-delegate)`
+- **Lint / Format Check:** `bash -n install.sh && bash -n ~/.local/bin/ai-workflow && (test ! -f ~/.local/bin/ai-delegate || bash -n ~/.local/bin/ai-delegate)`
 - **Build / Verify Budgets:** `python3 tests/verify_budgets.py`
 
 ## High-Risk Surfaces
@@ -18,6 +18,7 @@ All verification commands below use tools verified on this machine (`bash` 5.3, 
 Touching **any** path or domain below automatically classifies the change as **Tier 3 (Critical)**:
 
 - `GLOBAL_RULES.md`, `rules/GEMINI.md` (`~/.gemini/GEMINI.md`), `rules/claude-workflow-block.md` (`~/.claude/CLAUDE.md`) (Global agent behavioral contracts and security boundaries)
+- `install.sh` (Portable root installer writing managed symlinks and opt-in hooks into `$HOME`)
 - `bin/ai-delegate` (`~/.local/bin/ai-delegate`), `bin/ai-workflow` (`~/.local/bin/ai-workflow`), `bin/project-bootstrap` (`~/.local/bin/project-bootstrap`) (Executable CLI entrypoints and cross-agent delegation bridges)
 - `~/.gentle-ai/state.json` and Gentle-AI RDD runtime registration (`gentle-ai install` / `gentle-ai sync` / `gentle-ai review`)
 - `~/.gemini/config/mcp_config.json`, `~/.gemini/config/hooks.json`, `~/.claude/settings.json` (MCP server configurations, lifecycle hooks, permissions, and deny lists)
@@ -48,6 +49,7 @@ Touching **any** path or domain below automatically classifies the change as **T
   - Running `gentle-ai install` or `gentle-ai sync`, or modifying `~/.gentle-ai/state.json`.
   - Modifying `~/.claude/settings.json` or `~/.gemini/config/mcp_config.json`.
 - **Never:**
+  - Run live `install.sh` against the real `$HOME` from an agent (agents may only run `install.sh` with `--dry-run` or with `HOME` pointed at an isolated throwaway directory).
   - Run `gentle-ai review mode enable|disable` from an agent (the RDD switch is strictly human-owned).
   - Allow auto-optimization (`Prompt Retro`) to write outside `~/.config/ai-workflow/prompts/`.
   - Allow a reviewer/verifier subagent to mutate source files.
