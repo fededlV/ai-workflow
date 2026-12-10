@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -455,6 +456,75 @@ def run_project_checks(project_dir: Path) -> list[dict[str, str]]:
             )
         else:
             checks.append(make_check("PROJ-CONTRACT", "PASS", "All 10 Command Contract verbs declared in AGENTS.md"))
+
+    def _read_regular_bounded(path: Path, max_bytes: int = 65536) -> str | None:
+        if path.is_symlink() or not path.is_file():
+            return None
+        try:
+            with path.open("rb") as fh:
+                return fh.read(max_bytes).decode("utf-8", errors="ignore")
+        except OSError:
+            return None
+
+    def _select_task_runner(pdir: Path) -> tuple[str, str] | None:
+        manifest_txt = _read_regular_bounded(pdir / ".ai-workflow.yml")
+        preferred: str | None = None
+        if manifest_txt is not None:
+            m_tr = re.search(r"(?m)^task_runner:\s*['\"]?(just|make)['\"]?\s*$", manifest_txt)
+            if m_tr:
+                preferred = m_tr.group(1)
+        just_ok = not (pdir / "justfile").is_symlink() and (pdir / "justfile").is_file()
+        make_ok = not (pdir / "Makefile").is_symlink() and (pdir / "Makefile").is_file()
+        if preferred == "make" and make_ok:
+            return ("make", "Makefile")
+        if preferred == "just" and just_ok:
+            return ("just", "justfile")
+        if just_ok:
+            return ("just", "justfile")
+        if make_ok:
+            return ("make", "Makefile")
+        return None
+
+    active_runner = _select_task_runner(project_dir)
+    if active_runner is not None:
+        runner_bin, runner_file = active_runner
+        if shutil.which(runner_bin):
+            checks.append(make_check("PROJ-RUNNER", "PASS", f"Task runner '{runner_bin}' is installed"))
+        else:
+            fix_hint = (
+                "Install 'just' or bootstrap with --task-runner make"
+                if runner_bin == "just"
+                else "Install 'make'"
+            )
+            checks.append(
+                make_check(
+                    "PROJ-RUNNER",
+                    "WARN",
+                    f"Task runner '{runner_bin}' is not installed in PATH",
+                    fix_hint,
+                )
+            )
+        runner_txt = _read_regular_bounded(project_dir / runner_file)
+        if runner_txt is not None:
+            found_stubs = set(re.findall(r"TODO:\s*configure\s+'([a-z0-9-]+)'", runner_txt))
+            stub_verbs = [v for v in REQUIRED_VERBS if v in found_stubs]
+            if not stub_verbs:
+                checks.append(
+                    make_check(
+                        "PROJ-STUBS",
+                        "PASS",
+                        f"All 10 Command Contract verbs in {runner_file} are wired (0 TODO stubs)",
+                    )
+                )
+            else:
+                checks.append(
+                    make_check(
+                        "PROJ-STUBS",
+                        "WARN",
+                        f"{len(stub_verbs)}/10 Command Contract verbs in {runner_file} are still TODO stubs: {', '.join(stub_verbs)}",
+                        f"Replace TODO stubs in {runner_file} with real project commands",
+                    )
+                )
 
     if (project_dir / "GLOSSARY.md").is_file():
         checks.append(make_check("PROJ-GLOSSARY", "PASS", "GLOSSARY.md present"))

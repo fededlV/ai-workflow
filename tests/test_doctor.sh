@@ -41,6 +41,11 @@ make_clean_home "$CLEAN_HOME"
 PROJ_DIR="$TMP_BASE/proj"
 "$REPO_ROOT/bin/project-bootstrap" "$PROJ_DIR" >/dev/null
 printf '.env*\n*.pem\n*.key\n' > "$PROJ_DIR/.gitignore"
+# Authorized S19.3/B2 fixture update: wire justfile and provide mock 'just' so S2.1 verifies a truly clean exit-0 project
+python3 -B -c "from pathlib import Path; p=Path('$PROJ_DIR/justfile'); p.write_text('\n'.join(l if 'TODO: configure' not in l else '    @echo ok' for l in p.read_text().splitlines()) + '\n')"
+mkdir -p "$CLEAN_HOME/bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$CLEAN_HOME/bin/just"
+chmod +x "$CLEAN_HOME/bin/just"
 
 snapshot_tree() {
     local dir="$1"
@@ -143,6 +148,45 @@ if [ "$u_rc" -eq 2 ]; then
     pass "S2.3c: invalid doctor flag returns exit 2"
 else
     fail "S2.3c: expected exit 2 for invalid flag, got $u_rc"
+fi
+
+# S19.3: Honest PROJ-RUNNER and PROJ-STUBS checks (missing runner, unwired stubs, wired clean)
+STUB_PROJ="$TMP_BASE/stub_proj"
+"$REPO_ROOT/bin/project-bootstrap" "$STUB_PROJ" --yes </dev/null >/dev/null
+NO_JUST_BIN="$TMP_BASE/no_just_bin"
+mkdir -p "$NO_JUST_BIN"
+for cmd in bash python3 git jq; do
+    p="$(command -v "$cmd" 2>/dev/null || true)"
+    [ -n "$p" ] && [ -x "$p" ] && ln -sf "$p" "$NO_JUST_BIN/$cmd"
+done
+if PATH="$NO_JUST_BIN" command -v just >/dev/null 2>&1; then
+    fail "S19.3(a): NO_JUST_BIN unexpectedly resolved 'just'"
+fi
+set +e
+s19a_out="$(HOME="$CLEAN_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$NO_JUST_BIN" "$AI_WF_LINK" doctor --project "$STUB_PROJ" --json 2>&1)"
+s19a_rc=$?
+MOCK_JUST_BIN="$TMP_BASE/mock_just_bin"
+mkdir -p "$MOCK_JUST_BIN"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$MOCK_JUST_BIN/just"
+chmod +x "$MOCK_JUST_BIN/just"
+s19b_out="$(HOME="$CLEAN_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$MOCK_JUST_BIN:$NO_JUST_BIN" "$AI_WF_LINK" doctor --project "$STUB_PROJ" --json 2>&1)"
+s19b_rc=$?
+printf '.env*\n*.pem\n*.key\n' > "$STUB_PROJ/.gitignore"
+python3 -B -c "from pathlib import Path; p=Path('$STUB_PROJ/justfile'); p.write_text('\n'.join(l if 'TODO: configure' not in l else '    @echo ok' for l in p.read_text().splitlines()) + '\n')"
+s19c_out="$(HOME="$CLEAN_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$MOCK_JUST_BIN:$NO_JUST_BIN" "$AI_WF_LINK" doctor --project "$STUB_PROJ" --json 2>&1)"
+s19c_rc=$?
+set -e
+
+if [ "$s19a_rc" -eq 3 ] \
+    && printf '%s\n' "$s19a_out" | jq -e '.summary.fail == 0' >/dev/null \
+    && printf '%s\n' "$s19a_out" | jq -e '.checks[] | select(.id=="PROJ-RUNNER" and .status=="WARN")' >/dev/null \
+    && printf '%s\n' "$s19a_out" | jq -e '.checks[] | select(.id=="PROJ-STUBS" and .status=="WARN" and (.message | contains("/10")) and ((.message | contains("fmt-fix")) | not))' >/dev/null \
+    && printf '%s\n' "$s19b_out" | jq -e '.checks[] | select(.id=="PROJ-RUNNER" and .status=="PASS")' >/dev/null \
+    && [ "$s19c_rc" -eq 0 ] \
+    && printf '%s\n' "$s19c_out" | jq -e '.checks[] | select(.id=="PROJ-STUBS" and .status=="PASS" and (.message | contains("0 TODO stubs")))' >/dev/null; then
+    pass "S19.3: doctor --project warns on missing runner & TODO stubs (exit 3, 0 fail) and passes when wired (exit 0)"
+else
+    fail "S19.3: honest doctor checks failed (rc=$s19a_rc/$s19b_rc/$s19c_rc)"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

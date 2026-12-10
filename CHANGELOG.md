@@ -4,6 +4,18 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-10
+### Added
+- **Serverless/D1 Guardrails, Honest Doctor Checks & Version-Agnostic Headers (`specs/019`):**
+  - Expanded `templates/AGENTS.md` `## High-Risk Surfaces` with `**/`-prefixed serverless and raw SQL globs (`**/wrangler.toml`, `**/wrangler.json`, `**/wrangler.jsonc`, `**/serverless.*`, `**/vercel.json`, `**/sst.config.*`, `**/samconfig.toml`, `**/db/*.sql`, `**/db/schema.*`, `**/*schema*.sql`, `**/seed.sql`) so both root and monorepo subpackages trigger Tier 3 governance.
+  - Added raw SQL / Cloudflare D1 `data` pack detection (`migrations/*.sql`, `schema.sql`, `db/schema.sql`, `src/db/schema.sql`, rejecting symlinks) and `wrangler.json` serverless detection in `bin/lib/detect_packs.py`.
+  - Added local-only Wrangler dry-run `build` auto-wiring (`npx --no-install` / `<pm> exec` / `bun run wrangler deploy --dry-run --outdir .wrangler/dry-run`) in `bin/lib/wire_tasks.py` when no explicit `package.json` `build` script exists (add `.wrangler/` to project `.gitignore` if not already ignored).
+  - Added read-only, symlink-safe `PROJ-RUNNER` and `PROJ-STUBS` checks in `bin/lib/doctor.py` to warn when the configured task runner (`just`/`make`) is missing from `PATH` or Command Contract verbs remain TODO stubs.
+  - Removed stale hardcoded `v2.5`/`v2.6` labels from `rules/{GEMINI,claude-workflow-block}.md` and `templates/{AGENTS,CLAUDE,GEMINI,GLOSSARY}.md`.
+
+### Changed
+- **Honest `doctor --project` exit code on freshly bootstrapped repos (`specs/019`):** `ai-workflow doctor --project` now exits `3` (`WARN`, `summary.fail == 0`) instead of `0` on freshly bootstrapped repositories when `just`/`make` is not installed in `PATH` or Command Contract verbs in `justfile`/`Makefile` remain TODO stubs. Existing repositories upgrading to `3.3.0` will see `[MANUAL-MERGE]` notices for updated base templates (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `GLOSSARY.md`).
+
 ## [3.2.0] - 2026-12-09
 ### Added
 - **Opt-In Error & Resolution Log & Portability Polish (`specs/018`):**
