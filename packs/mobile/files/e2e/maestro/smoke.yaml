@@ -1,0 +1,8 @@
+appId: com.example.app
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    text: ".*"
+- assertNotVisible:
+    text: "Unhandled JS Exception"

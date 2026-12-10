@@ -2,11 +2,18 @@
   "name": "mobile",
   "version": "3.0.0",
   "kind": "domain",
-  "description": "Mobile domain pack (React Native / Expo offline resilience, secure keychain storage, and store release gates).",
+  "description": "Mobile domain pack (React Native / Expo EAS builds, secure keychain storage, runtime permissions, deep links, and RNTL/Maestro testing).",
   "requires": ["core"],
-  "exports": [],
-  "skills": [],
+  "exports": [
+    "docs/mobile-quality-checklist.md",
+    "docs/mobile-security-permissions.md",
+    "docs/mobile-deep-links.md",
+    "docs/mobile-testing-release.md",
+    "eas.json.example",
+    "e2e/maestro/smoke.yaml"
+  ],
+  "skills": ["pack-mobile-rn"],
   "commands": {
-    "e2e": "npx detox test"
+    "e2e": "maestro test e2e/maestro/smoke.yaml"
   }
 }

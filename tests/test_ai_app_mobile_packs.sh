@@ -109,6 +109,88 @@ else
     fail "S16.1 (schema): validate_schemas.py --packs failed"
 fi
 
+# --- S16.2: packs/mobile content, schemas, EAS config, Maestro smoke, secret scan & skill ---
+if python3 -B - "$REPO_ROOT" << 'PYEOF'
+import json, re, sys
+from pathlib import Path
+import yaml
+
+repo = Path(sys.argv[1])
+sys.path.insert(0, str(repo / "bin" / "lib"))
+sys.path.insert(0, str(repo / "tests"))
+import secret_scan
+import validate_schemas as vs
+
+pack_dir = repo / "packs" / "mobile"
+manifest = json.loads((pack_dir / "pack.json").read_text(encoding="utf-8"))
+expected_exports = [
+    "docs/mobile-quality-checklist.md",
+    "docs/mobile-security-permissions.md",
+    "docs/mobile-deep-links.md",
+    "docs/mobile-testing-release.md",
+    "eas.json.example",
+    "e2e/maestro/smoke.yaml",
+]
+assert manifest["exports"] == expected_exports, manifest["exports"]
+assert manifest["skills"] == ["pack-mobile-rn"], manifest["skills"]
+assert manifest["commands"].get("e2e") == "maestro test e2e/maestro/smoke.yaml"
+
+# Secret scan across every file in packs/mobile/
+for f in sorted(pack_dir.rglob("*")):
+    if f.is_file():
+        findings = secret_scan.scan_file(f)
+        assert not findings, f"secret_scan findings in {f}: {findings}"
+
+# eas.json.example validation
+eas = json.loads((pack_dir / "files" / "eas.json.example").read_text(encoding="utf-8"))
+assert eas.get("cli", {}).get("appVersionSource") == "remote"
+build = eas.get("build", {})
+channels = set()
+secret_key_re = re.compile(r"(?i)(KEY|TOKEN|SECRET|PASSWORD)")
+for prof in ("development", "preview", "production"):
+    assert isinstance(build.get(prof), dict), f"missing build.{prof}"
+    ch = build[prof].get("channel")
+    assert isinstance(ch, str) and ch.strip(), f"missing channel in build.{prof}"
+    channels.add(ch)
+    for ek, ev in (build[prof].get("env") or {}).items():
+        if secret_key_re.search(str(ek)):
+            assert not str(ev).strip(), f"non-empty secret env {ek} in build.{prof}"
+assert len(channels) == 3, f"channels must be distinct: {channels}"
+assert build["production"].get("autoIncrement") is True
+
+# e2e/maestro/smoke.yaml validation (2-document Maestro flow)
+maestro_docs = list(yaml.safe_load_all((pack_dir / "files" / "e2e" / "maestro" / "smoke.yaml").read_text(encoding="utf-8")))
+assert len(maestro_docs) == 2, f"expected 2 YAML docs, got {len(maestro_docs)}"
+assert isinstance(maestro_docs[0], dict) and isinstance(maestro_docs[0].get("appId"), str) and maestro_docs[0]["appId"].strip()
+steps = maestro_docs[1]
+assert isinstance(steps, list) and len(steps) >= 2
+has_launch = any((s == "launchApp") or (isinstance(s, dict) and "launchApp" in s) for s in steps)
+has_assert = any((s == "assertVisible") or (isinstance(s, dict) and "assertVisible" in s) for s in steps)
+assert has_launch and has_assert, f"maestro steps missing launchApp/assertVisible: {steps}"
+
+# Doc content assertions
+sec = (pack_dir / "files" / "docs" / "mobile-security-permissions.md").read_text(encoding="utf-8")
+for tok in ("expo-secure-store", "Keychain", "Keystore", "AsyncStorage", "EXPO_PUBLIC_", "PrivacyInfo.xcprivacy"):
+    assert tok in sec, f"missing {tok} in mobile-security-permissions.md"
+dl = (pack_dir / "files" / "docs" / "mobile-deep-links.md").read_text(encoding="utf-8")
+assert "apple-app-site-association" in dl and "assetlinks.json" in dl
+tr = (pack_dir / "files" / "docs" / "mobile-testing-release.md").read_text(encoding="utf-8")
+for tok in ("runtimeVersion", "EAS", "Maestro", "Detox"):
+    assert tok in tr, f"missing {tok} in mobile-testing-release.md"
+
+# Skill <= 40 lines + valid frontmatter
+skill_path = pack_dir / "skills" / "pack-mobile-rn" / "SKILL.md"
+skill_txt = skill_path.read_text(encoding="utf-8")
+assert len(skill_txt.splitlines()) <= 40
+smeta, _ = vs.split_frontmatter(skill_txt)
+assert smeta.get("name") == "pack-mobile-rn"
+PYEOF
+then
+    pass "S16.2: packs/mobile manifest, docs, EAS config, Maestro flow, secret scan, and skill verified"
+else
+    fail "S16.2: packs/mobile verification failed"
+fi
+
 echo ""
 echo "Summary: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]
