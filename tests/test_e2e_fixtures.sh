@@ -273,6 +273,153 @@ else
     fail "S17.2(i): symlinked install.sh failed"
 fi
 
+# --- S17.4 Helpers (using LIVE_HOME installed via install.sh, env vars explicitly unset) ---
+run_wf() {
+    env -u AI_WORKFLOW_ROOT -u XDG_CONFIG_HOME -u AI_WORKFLOW_ENFORCE \
+        HOME="$LIVE_HOME" "$LIVE_HOME/.local/bin/ai-workflow" "$@"
+}
+
+init_git_repo() {
+    local dir="$1"
+    local remote_url="$2"
+    local commits="${3:-8}"
+    mkdir -p "$dir"
+    git -C "$dir" init -q
+    git -C "$dir" config user.email "e2e@example.com"
+    git -C "$dir" config user.name "E2E Tester"
+    git -C "$dir" remote add origin "$remote_url"
+    for n in $(seq 1 "$commits"); do
+        printf 'c%d\n' "$n" >> "$dir/.history"
+        git -C "$dir" add .history
+        git -C "$dir" commit -q -m "chore: commit $n"
+    done
+}
+
+check_doctor_zero_fail() {
+    local repo="$1"
+    local doc_rc=0
+    local doc_json
+    doc_json="$(run_wf doctor --project "$repo" --json 2>/dev/null)" || doc_rc=$?
+    if [ "$doc_rc" -ne 0 ] && [ "$doc_rc" -ne 3 ]; then
+        return 1
+    fi
+    python3 -B -c 'import json, sys; d = json.loads(sys.stdin.read()); assert d["summary"]["fail"] == 0, d["summary"]' <<< "$doc_json"
+}
+
+# --- S17.4 Fixture 1: API Serverless (in-progress, GitHub remote) ---
+API_REPO="$TMP_BASE/fixture_api_serverless"
+init_git_repo "$API_REPO" "https://github.com/example/finance-api.git" 8
+mkdir -p "$API_REPO/src"
+printf 'export default { fetch() { return new Response("ok"); } };\n' > "$API_REPO/src/index.ts"
+printf 'name = "finance-api"\n' > "$API_REPO/wrangler.toml"
+printf 'export default [];\n' > "$API_REPO/eslint.config.mjs"
+printf 'export default {};\n' > "$API_REPO/drizzle.config.ts"
+printf 'lockfileVersion: "9.0"\n' > "$API_REPO/pnpm-lock.yaml"
+cat > "$API_REPO/package.json" << 'EOF'
+{
+  "name": "finance-api",
+  "scripts": {
+    "lint": "eslint .",
+    "test": "vitest run",
+    "build": "tsc --noEmit"
+  },
+  "dependencies": {
+    "hono": "^4.6.0",
+    "drizzle-orm": "^0.36.0",
+    "openai": "^4.70.0"
+  }
+}
+EOF
+
+api_init="$(run_wf init "$API_REPO" --yes </dev/null 2>&1)"
+api_ci="$(run_wf add ci "$API_REPO" 2>&1)"
+api_ac1="$(run_wf add api-contracts "$API_REPO" 2>&1)"
+api_ac2="$(run_wf add api-contracts "$API_REPO" 2>&1)"
+api_ai1="$(run_wf add ai-app "$API_REPO" 2>&1)"
+api_ai2="$(run_wf add ai-app "$API_REPO" 2>&1)"
+(cd "$API_REPO" && run_wf new-spec add-webhooks >/dev/null 2>&1)
+api_st=0; run_wf status "$API_REPO" >/dev/null 2>&1 || api_st=$?
+api_up=0; run_wf upgrade "$API_REPO" --dry-run >/dev/null 2>&1 || api_up=$?
+
+if printf '%s' "$api_init" | grep -Fq "Profile: minimal" \
+    && printf '%s' "$api_init" | grep -Fq "Selected packs: [core,lang-ts,ai-app,api,data]" \
+    && grep -Fq "pnpm run lint" "$API_REPO/justfile" \
+    && grep -Fq "pnpm run test" "$API_REPO/justfile" \
+    && [ ! -e "$API_REPO/biome.json" ] \
+    && [ ! -e "$API_REPO/docker/ts.Dockerfile" ] \
+    && [ ! -e "$API_REPO/Makefile" ] \
+    && [ -f "$API_REPO/.github/workflows/ci.yml" ] \
+    && [ ! -e "$API_REPO/.gitlab-ci.yml" ] \
+    && [ -f "$API_REPO/docs/api-versioning-sunset.md" ] \
+    && printf '%s' "$api_ac2" | grep -Fq "0 created, 0 overwritten" \
+    && [ -f "$API_REPO/evals/product/golden-dataset.jsonl" ] \
+    && printf '%s' "$api_ai2" | grep -Fq "0 created, 0 overwritten" \
+    && grep -Fq '**Status:** `Draft`' "$API_REPO/specs/add-webhooks/spec.md" \
+    && [ "$api_st" -eq 0 ] \
+    && check_doctor_zero_fail "$API_REPO" \
+    && [ "$api_up" -eq 0 ]; then
+    pass "S17.4(1): API Serverless E2E lifecycle passed (init, add ci/api-contracts/ai-app, new-spec, status, doctor, upgrade)"
+else
+    fail "S17.4(1): API Serverless E2E lifecycle failed (st=$api_st up=$api_up)"
+fi
+
+# --- S17.4 Fixture 2: React Native / Expo (in-progress, GitHub remote) ---
+RN_REPO="$TMP_BASE/fixture_rn_expo"
+init_git_repo "$RN_REPO" "https://github.com/example/finance-app.git" 8
+mkdir -p "$RN_REPO/app"
+printf 'export default function Layout() { return null; }\n' > "$RN_REPO/app/_layout.tsx"
+printf '{"expo":{"name":"finance-app","slug":"finance-app"}}\n' > "$RN_REPO/app.json"
+printf 'module.exports = {};\n' > "$RN_REPO/babel.config.js"
+printf '{"rules":{}}\n' > "$RN_REPO/.eslintrc.json"
+printf '# yarn lockfile v1\n' > "$RN_REPO/yarn.lock"
+cat > "$RN_REPO/package.json" << 'EOF'
+{
+  "name": "finance-app",
+  "scripts": {
+    "lint": "eslint .",
+    "test": "jest"
+  },
+  "dependencies": {
+    "react": "18.3.1",
+    "react-native": "0.76.0",
+    "expo": "~52.0.0",
+    "expo-router": "~4.0.0",
+    "expo-secure-store": "~14.0.0"
+  }
+}
+EOF
+
+rn_init="$(run_wf init "$RN_REPO" --yes </dev/null 2>&1)"
+rn_created="$(printf '%s\n' "$rn_init" | grep -c '\[CREATE\]' || true)"
+run_wf add mobile "$RN_REPO" >/dev/null 2>&1
+rn_st=0; run_wf status "$RN_REPO" >/dev/null 2>&1 || rn_st=$?
+printf '\n# custom-user-marker\n' >> "$RN_REPO/AGENTS.md"
+rn_agents_before="$(cat "$RN_REPO/AGENTS.md")"
+run_wf upgrade "$RN_REPO" >/dev/null 2>&1
+rn_agents_after="$(cat "$RN_REPO/AGENTS.md")"
+
+if printf '%s' "$rn_init" | grep -Fq "Profile: minimal" \
+    && [ "$rn_created" -le 10 ] \
+    && printf '%s' "$rn_init" | grep -Fq "Selected packs: [core,lang-ts,mobile]" \
+    && grep -Fq "yarn run lint" "$RN_REPO/justfile" \
+    && grep -Fq "yarn run test" "$RN_REPO/justfile" \
+    && [ ! -e "$RN_REPO/perf/lighthouserc.json" ] \
+    && [ ! -e "$RN_REPO/docker/ts.Dockerfile" ] \
+    && [ ! -e "$RN_REPO/biome.json" ] \
+    && [ -f "$RN_REPO/docs/mobile-quality-checklist.md" ] \
+    && [ -f "$RN_REPO/docs/mobile-security-permissions.md" ] \
+    && [ -f "$RN_REPO/docs/mobile-deep-links.md" ] \
+    && [ -f "$RN_REPO/docs/mobile-testing-release.md" ] \
+    && [ -f "$RN_REPO/eas.json.example" ] \
+    && [ -f "$RN_REPO/e2e/maestro/smoke.yaml" ] \
+    && [ "$rn_st" -eq 0 ] \
+    && check_doctor_zero_fail "$RN_REPO" \
+    && [ "$rn_agents_before" = "$rn_agents_after" ]; then
+    pass "S17.4(2): RN/Expo E2E lifecycle passed ($rn_created files, 6 mobile exports, doctor=0 fail, AGENTS.md preserved)"
+else
+    fail "S17.4(2): RN/Expo E2E lifecycle failed (created=$rn_created st=$rn_st)"
+fi
+
 echo ""
 printf 'Summary: %d passed, %d failed (elapsed: %ds)\n' "$PASS_COUNT" "$FAIL_COUNT" "$SECONDS"
 [ "$FAIL_COUNT" -eq 0 ]
