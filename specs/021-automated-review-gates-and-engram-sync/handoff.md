@@ -44,13 +44,14 @@
 
 ## Gentle AI Review Disposition
 
-The full candidate exceeded the tool's context budget, so three slices were reviewed separately. All three were approved.
+The full candidate exceeded the tool's context budget, so three slices and the resulting fixes were reviewed separately. All four were approved.
 
 - **Slice 1, `509db1b` (`ai-delegate`):** fixed: edit mode no longer turns an empty response or a denied read into a retryable failure; the error names a denied read.
 - **Slice 2, `6762cc3`..`ea04343` (Engram, runner, gate):** one blocking finding, fixed in `d43e36f`: a spec in `Verify` whose diff cannot be built blocked every stop. Also fixed: one-hour pause after an attempt without a verdict, exit `2` for filesystem errors, linear commit pattern, isolated closure saves, and the reason behind a `stale` status.
 - **Slice 3, `c06ba18` (hooks):** fixed: a missing gate script blocked every stop (`python3` exits `2`), user handlers in a shared entry were dropped, and a final newline was added to existing files.
 - **Accepted:** naming and test-style suggestions, and the pre-existing `CLAUDE_MARKER` mismatch when the repository path needs shell quoting.
-- The human approved the resulting changes to `S21.2`, `S21.7` and `S21.10` on 2026-12-15. The fixes after `d43e36f` were not reviewed by Gentle AI.
+- The human approved the resulting changes to `S21.2`, `S21.7` and `S21.10` on 2026-12-15.
+- **Fixes, `9dafe20`:** approved with one warning and five suggestions, accepted as follow-ups. The warning: an `edit` delegation with an empty response or a denied read now exits `0` without a notice on stderr.
 
 ## Spec-Challenge Disposition
 
