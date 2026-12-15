@@ -170,5 +170,98 @@ check "S21.3: a concurrent review exits 2 (REVIEW_IN_PROGRESS)" lock_ok
 wait "$bg" || true
 reset
 
+# --- S21.4: audit ---
+EV="$TMP/evidence.txt"
+printf 'run_all: ok\n' > "$EV"
+base="$(git rev-parse HEAD)"
+set_field "$SPEC" Status Approved
+set_field "$SPEC" "Baseline Commit" "$base"
+git add -A && git commit -qm approve
+printf 'committed\n' >> app.txt && git commit -qam change
+printf 'uncommitted\n' >> app.txt
+printf 'staged\n' > staged.txt && git add staged.txt
+printf 'new\n' > "new file.txt"
+mkdir -p ignored && printf 'no\n' > ignored/x.txt
+git config diff.noprefix true
+index_before="$(git ls-files -s | sha256sum) $(git status --porcelain | sha256sum)"
+objects_before="$(git count-objects)"
+MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV"
+git checkout -q -- specs/demo/handoff.md
+index_after="$(git ls-files -s | sha256sum) $(git status --porcelain | sha256sum)"
+PATCH="$STATE/audit-r1.patch"
+audit_ok() {
+    [ "$RC" -eq 0 ] || return 1
+    local want
+    for want in +committed +uncommitted +staged +new; do grep -Fxq -- "$want" "$PATCH" || return 1; done
+    ! grep -Fq "ignored/x.txt" "$PATCH" && ! grep -Fq "specs/demo/handoff.md" "$PATCH" \
+        && cmp -s "$EV" "$STATE/audit-r1.evidence" \
+        && [ "$(python3 -c 'import os,sys; print(*(oct(os.stat(p).st_mode & 0o777) for p in sys.argv[1:]))' "$PATCH" "$STATE/audit-r1.evidence")" = "0o600 0o600" ] \
+        && tr '\0' '\n' < "$MOCK_ARGV" | grep -Fq "\"read_file($PATCH)\",\"read_file($STATE/audit-r1.evidence)\"" \
+        && jq -e '.verdict == "PASS" and .prompt == "reviewer/adversarial-diff-review@v3"' "$STATE/audit.json" >/dev/null
+}
+check "S21.4: audit sends committed, staged, unstaged and untracked changes as readable files" audit_ok
+check "S21.4d: the user's index, working tree and object store are unchanged" test "$index_before$objects_before" = "$index_after$(git count-objects)"
+
+run status demo
+check "S21.6: the audit receipt is current" grep -Fxq "audit: current verdict=PASS round=1 failed_rounds=0" <<< "$OUT"
+printf 'handoff note\n' >> "$HANDOFF"
+run status demo
+note_state="$(grep -c '^audit: current' <<< "$OUT" || true)"
+printf 'later\n' >> "new file.txt"
+run status demo
+check "S21.6: handoff.md edits keep the audit current; code edits make it stale" test "$note_state:$(grep -c '^audit: stale' <<< "$OUT")" = "1:1"
+git checkout -q -- "$HANDOFF"
+MOCK_RESPONSE="REVIEW_VERDICT: FAIL" run audit demo --evidence "$EV"
+check "S21.4: FAIL exits 1 and records a failed round" test "$RC:$(jq -r '.verdict, .failed_rounds' "$STATE/audit.json" | paste -sd,)" = "1:FAIL,1"
+git checkout -q -- "$HANDOFF"
+
+before="$(calls)"
+usage_ok=1
+run audit demo; expect_usage "no evidence flag"
+: > "$TMP/empty"; run audit demo --evidence "$TMP/empty"; expect_usage "empty evidence"
+run audit demo --evidence "$TMP"; expect_usage "directory evidence"
+ln -s "$EV" "$TMP/ev-link"; run audit demo --evidence "$TMP/ev-link"; expect_usage "symlink evidence"
+printf '\377\376' > "$TMP/bin"; run audit demo --evidence "$TMP/bin"; expect_usage "binary evidence"
+printf 'x\n' > inrepo.txt; run audit demo --evidence inrepo.txt; expect_usage "untracked evidence in the repository"; rm inrepo.txt
+for value in none "" deadbeef --all; do
+    set_field "$SPEC" "Baseline Commit" "$value"; run audit demo --evidence "$EV"; expect_usage "baseline '$value'"
+done
+set_field "$SPEC" "Baseline Commit" "$base"
+set_field "$SPEC" Status Draft; run audit demo --evidence "$EV"; expect_usage "draft"
+set_field "$SPEC" Status Approved
+check "S21.4b: invalid evidence, baseline or status exits 2 without calling Gemini" test "$usage_ok" -eq 1
+
+secret_bad=""
+key_name="API""_KEY"
+try_secret() { # try_secret <label> <expected rc>
+    before="$(calls)"
+    rm -f "$STATE"/audit-r*.patch
+    MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV" --force-round
+    if [ "$RC" -ne "$2" ] || { [ "$2" -eq 2 ] && { [ "$(calls)" != "$before" ] || ls "$STATE"/audit-r*.patch >/dev/null 2>&1 || ! grep -Fq REVIEW_SECRET_DETECTED <<< "$ERR"; }; } || grep -Fq hunter2hunter2 <<< "$ERR"; then
+        secret_bad="$secret_bad [$1 rc=$RC $ERR]"
+    fi
+    git checkout -q -- "$HANDOFF"
+}
+printf '%s="hunter2hunter2"\n' "$key_name" > leak.py
+try_secret "column 0 assignment" 2
+printf '%s="hunter2hunter2"  # secret-scan: allow-fixture\n' "$key_name" > leak.py
+try_secret "allow marker" 0
+rm leak.py
+mkdir -p tests/fixtures && printf '%s="hunter2hunter2"\n' "$key_name" > tests/fixtures/f.py
+try_secret "fixtures path" 0
+rm -r tests
+printf 'run %s="hunter2hunter2"\n' "$key_name" > "$EV"
+try_secret "evidence" 2
+printf 'ok\n' > "$EV"
+check "S21.3: secrets in the diff or evidence block the audit before anything is written${secret_bad}" test -z "$secret_bad"
+
+git stash -qu && set_field "$SPEC" "Baseline Commit" HEAD && git commit -qam rebase
+set_field "$SPEC" "Baseline Commit" "$(git rev-parse HEAD)"
+git commit -qam rebase2 && git tag empty-base
+set_field "$SPEC" "Baseline Commit" empty-base && git commit -qam rebase3 && git tag -f empty-base >/dev/null
+run audit demo --evidence "$EV"
+empty_ok() { [ "$RC" -eq 2 ] && grep -Fq "no changes" <<< "$ERR"; }
+check "S21.4b: an empty diff exits 2" empty_ok
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

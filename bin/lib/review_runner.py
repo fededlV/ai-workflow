@@ -9,6 +9,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -140,8 +142,39 @@ def challenge_hash(spec: Spec) -> str:
     return hashlib.sha256(f"{body}\0{spec.tasks_text}".encode()).hexdigest()
 
 
+def audit_hash(spec: Spec, diff: bytes) -> str:
+    return hashlib.sha256(diff + b"\0" + spec.spec_text.encode()).hexdigest()
+
+
+def build_diff(spec: Spec) -> bytes:
+    """Diff baseline against the current tree, untracked files included, without touching the real index."""
+    top = spec.repo.top
+    baseline = header_field(spec.spec_text, "Baseline Commit")
+    if not baseline or baseline == "none":
+        raise ReviewError("the spec has no Baseline Commit")
+    ref = run_git(top, "rev-parse", "--verify", "--end-of-options", f"{baseline}^{{commit}}").decode().strip()
+    index = Path(os.fsdecode(run_git(top, "rev-parse", "--path-format=absolute", "--git-path", "index")).rstrip("\n"))
+    objects = os.fsdecode(run_git(top, "rev-parse", "--path-format=absolute", "--git-path", "objects")).rstrip("\n")
+    with tempfile.TemporaryDirectory(prefix="ai-workflow-diff-") as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=f"{tmp}/index", GIT_OBJECT_DIRECTORY=f"{tmp}/objects")
+        inherited = os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES", "")
+        env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = f"{objects}:{inherited}" if inherited else objects
+        os.mkdir(f"{tmp}/objects")
+        if index.is_file():
+            shutil.copy2(index, f"{tmp}/index")  # keeps the stat cache, so unchanged files are not re-read
+        run_git(top, "-c", "core.fsmonitor=false", "add", "--all", "--", ".", env=env)
+        options = ("-c", "core.quotePath=off", "-c", "diff.orderFile=/dev/null", "-c", "diff.algorithm=myers")
+        flags = ("--cached", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--full-index")
+        prefixes = ("--unified=5", "--src-prefix=a/", "--dst-prefix=b/")
+        paths = ("--", ".", f":(exclude)specs/{spec.slug}/handoff.md")
+        diff = run_git(top, *options, "diff", *flags, *prefixes, ref, *paths, env=env)
+    if not diff:
+        raise ReviewError("there are no changes between Baseline Commit and the current tree")
+    return diff
+
+
 def content_hash(spec: Spec, kind: str) -> str:
-    return challenge_hash(spec)
+    return challenge_hash(spec) if kind == "challenge" else audit_hash(spec, build_diff(spec))
 
 
 @dataclass(frozen=True)
@@ -242,6 +275,38 @@ def scan_spec_files(spec: Spec) -> None:
     refuse_secrets(findings)
 
 
+def scan_diff(text: str) -> list[dict[str, object]]:
+    """Scan each file of a unified diff without its +/-/space markers, which hide column-0 assignments."""
+    findings: list[dict[str, object]] = []
+    for chunk in re.split(r"^(?=diff --git )", text, flags=re.MULTILINE):
+        path, body, in_hunk = "diff", [], False
+        for line in chunk.split("\n"):
+            if line.startswith("@@"):
+                in_hunk = True
+            elif not in_hunk and line.startswith(("--- a/", "+++ b/")):
+                path = line[6:].rstrip("\t")
+            body.append(line[1:] if in_hunk and line[:1] in ("+", "-", " ") else line)
+        findings += scan_text("\n".join(body), path)
+    return findings
+
+
+def read_evidence(repo: Repo, raw: str) -> str:
+    path = Path(raw).absolute()
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ReviewError("--evidence must be a regular file, not a symlink or directory")
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ReviewError(f"cannot read --evidence: {exc.__class__.__name__}") from None
+    if not text.strip():
+        raise ReviewError("--evidence is empty")
+    resolved = path.resolve()
+    if repo.top in resolved.parents and repo.common not in resolved.parents:
+        if run_git(repo.top, "ls-files", "--others", "--exclude-standard", "--", f":(literal){resolved}"):
+            raise ReviewError("--evidence is an untracked file in the repository and would enter the diff; use mktemp")
+    return text
+
+
 def parse_verdict(kind: str, text: str) -> str | None:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     for verdict in VERDICTS[kind]:
@@ -312,7 +377,22 @@ def prepare_challenge(spec: Spec, number: int) -> tuple[str, list[Path], str]:
     return prompt, [], challenge_hash(spec)
 
 
-def cmd_review(slug: str, kind: str, required_status: str, force: bool) -> int:
+def prepare_audit(spec: Spec, number: int, evidence: str) -> tuple[str, list[Path], str]:
+    diff = build_diff(spec)
+    refuse_secrets(scan_diff(diff.decode("utf-8", errors="replace")) + scan_text(evidence, "evidence"))
+    patch, proof = (spec.state / f"audit-r{number}.{suffix}" for suffix in ("patch", "evidence"))
+    atomic_write(patch, diff)
+    atomic_write(proof, evidence.encode())
+    prompt = (
+        f"Adversarial audit attempt {number} of the change specified in {spec.directory}/spec.md and "
+        f"{spec.directory}/tasks.md. Project rules: {spec.repo.top}/AGENTS.md. "
+        f"Read both files in full: the complete diff from the baseline commit, {patch}, and the output of the "
+        f"verification commands run by the parent, {proof}. Inspect the surrounding code in {spec.repo.top} as needed."
+    )
+    return prompt, [patch, proof], audit_hash(spec, diff)
+
+
+def cmd_review(slug: str, kind: str, required_status: str, force: bool, evidence_path: str = "") -> int:
     repo = Repo.find(Path.cwd())
     with review_lock(Spec.load(repo, slug), kind):
         spec = Spec.load(repo, slug)
@@ -332,7 +412,10 @@ def cmd_review(slug: str, kind: str, required_status: str, force: bool) -> int:
         number = max([0, previous.round if previous else 0, *attempts]) + 1
         task = f"{kind}-r{number}"
         scan_spec_files(spec)
-        prompt, allow_read, digest = prepare_challenge(spec, number)
+        if kind == "audit":
+            prompt, allow_read, digest = prepare_audit(spec, number, read_evidence(repo, evidence_path))
+        else:
+            prompt, allow_read, digest = prepare_challenge(spec, number)
         version = prompt_version(kind)
         text = delegate(spec, kind, task, prompt, allow_read)
         print(text, end="" if text.endswith("\n") else "\n")
@@ -369,10 +452,16 @@ def main(argv: list[str]) -> int:
     challenge = sub.add_parser("challenge", help="Run the Spec-Challenge of a Draft spec with Gemini")
     challenge.add_argument("slug")
     challenge.add_argument("--force-round", action="store_true", help="One round past the limit; only when the human asks")
+    audit = sub.add_parser("audit", help="Run the adversarial audit of an Approved spec with Gemini")
+    audit.add_argument("slug")
+    audit.add_argument("--evidence", required=True, help="Output of the verification commands")
+    audit.add_argument("--force-round", action="store_true", help="One round past the limit; only when the human asks")
     args = parser.parse_args(argv)
     try:
         if args.command == "challenge":
             return cmd_review(args.slug, "challenge", "Draft", args.force_round)
+        if args.command == "audit":
+            return cmd_review(args.slug, "audit", "Approved", args.force_round, args.evidence)
         spec = Spec.load(Repo.find(Path.cwd()), args.slug)
         return cmd_status(spec)
     except ReviewError as exc:
