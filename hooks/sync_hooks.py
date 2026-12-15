@@ -151,7 +151,7 @@ def find_entry(entries: list, marker: str) -> int | None:
 
 
 def upsert_claude_hook(raw: str, event: str, marker: str, entry: dict) -> str:
-    """Return raw with entry added to, or updated in, hooks[event]. Other bytes are preserved."""
+    """Return raw with entry added to, or updated in, hooks[event]. Other hooks are preserved."""
     root_entries, _ = scan_object(raw, 0)
     if "hooks" not in root_entries:
         return splice_object_key(raw, 0, "hooks", {event: [entry]}, "  ")
@@ -161,8 +161,13 @@ def upsert_claude_hook(raw: str, event: str, marker: str, entry: dict) -> str:
         return splice_object_key(raw, hooks_start, event, [entry], "    ")
     items = json.loads(raw)["hooks"][event]
     idx = find_entry(items, marker)
-    if idx is not None and items[idx] == entry:
-        return raw
+    if idx is not None:  # replace only our handler: the user may have added others to the same entry
+        handlers = list(items[idx]["hooks"])
+        ours = next(i for i, h in enumerate(handlers) if isinstance(h, dict) and marker in str(h.get("command", "")))
+        handlers[ours] = entry["hooks"][0]
+        entry = {**items[idx], **entry, "hooks": handlers}
+        if items[idx] == entry:
+            return raw
     return splice_array_item(raw, hook_entries[event][1], idx, entry, "      ")
 
 
@@ -202,7 +207,9 @@ def main(argv: list[str]) -> int:
 
     # 2. Claude Code: PreToolUse guard and Stop review gate
     guard = {"type": "command", "command": f"python3 -B {guard_cmd_path} --agent claude", "timeout": 5}
-    gate = {"type": "command", "command": f"python3 -B {gate_cmd_path}", "timeout": 10}
+    # A missing script makes python3 exit 2, which Claude Code reads as "keep working", so check for it first.
+    gate_cmd = f"test ! -f {gate_cmd_path} || python3 -B {gate_cmd_path}"
+    gate = {"type": "command", "command": gate_cmd, "timeout": 10}
     cl_new = upsert_claude_hook(
         cl_raw, "PreToolUse", CLAUDE_MARKER, {"matcher": "Bash|Edit|Write|MultiEdit", "hooks": [guard]}
     )
@@ -211,7 +218,7 @@ def main(argv: list[str]) -> int:
     changed = False
     for path, old, new, backup_name, label in (
         (ag_path, ag_raw, ag_new, "antigravity-hooks.json", f"'{AG_SET_NAME}'"),
-        (cl_path, cl_raw, cl_new, "claude-settings.json", "PreToolUse guard and Stop review gate"),
+        (cl_path, cl_raw, cl_new, "claude-settings.json", "ai-workflow hooks"),
     ):
         if new == old:
             continue
@@ -220,10 +227,12 @@ def main(argv: list[str]) -> int:
             print(f"MERGE_HOOKS [dry-run]: would update {label} in {path}")
             continue
         json.loads(new)  # verify the spliced text before writing
-        if path.is_file():
+        if not path.is_file():
+            new += "\n"
+        else:
             backup_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, backup_dir / backup_name)
-        atomic_write_text(path, new if new.endswith("\n") else new + "\n")
+        atomic_write_text(path, new)
         print(f"MERGE_HOOKS: updated {label} in {path}")
 
     if not changed:

@@ -417,7 +417,7 @@ mk_agy_json mock-agy-cmd-denied '{"conversation_id":"conv-cd","status":"SUCCESS"
 
 run_s20_mock "$MOCK_BIN/mock-agy-hollow" "T21A"
 if [ "$S20_RC" -eq 7 ] && [ ! -s "$S20_STDOUT_FILE" ] \
-    && grep -Fq "DELEGATE_STATUS_ERROR: status=EMPTY_RESPONSE" "$S20_STDERR_FILE"; then
+    && grep -Fq "DELEGATE_STATUS_ERROR: status=EMPTY_RESPONSE error=a file read was denied" "$S20_STDERR_FILE"; then
     pass "S21.2a: SUCCESS with empty response exits 7 (EMPTY_RESPONSE) with empty stdout"
 else
     fail "S21.2a: hollow SUCCESS failed (rc=$S20_RC out='$(cat "$S20_STDOUT_FILE")' err='$(cat "$S20_STDERR_FILE")')"
@@ -433,6 +433,16 @@ if [ "$s21_rd_rc" -eq 7 ] && [ "$s21_rd_ok" -eq 1 ] \
     pass "S21.2b: denied read_file exits 7 (READ_DENIED); denied command alone stays exit 0"
 else
     fail "S21.2b: denied_actions handling failed (read rc=$s21_rd_rc ok=$s21_rd_ok, command rc=$S20_RC)"
+fi
+
+s21_edit_ok=1
+for mock in hollow read-denied; do
+    AI_DELEGATE_AGY_BIN="$MOCK_BIN/mock-agy-$mock" "$DELEGATE" gemini --prompt-id builder/tdd-slice "Build" >/dev/null 2>&1 || s21_edit_ok=0
+done
+if [ "$s21_edit_ok" -eq 1 ]; then
+    pass "S21.2: edit delegations are not turned into retryable failures"
+else
+    fail "S21.2: an edit delegation with an empty response or a denied read failed"
 fi
 
 # --- S21.2c: --allow-read grants exact files only, inside <git-common-dir>/ai-workflow ---

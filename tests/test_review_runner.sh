@@ -256,6 +256,19 @@ try_secret "evidence" 2
 printf 'ok\n' > "$EV"
 check "S21.3: secrets in the diff or evidence block the audit before anything is written${secret_bad}" test -z "$secret_bad"
 
+# --- S21.3: exit 1 is reserved for verdicts ---
+mv "$STATE" "$TMP/state-backup" && : > "$STATE"
+MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV" --force-round
+rm "$STATE" && mv "$TMP/state-backup" "$STATE"
+os_error_ok() { [ "$RC" -eq 2 ] && grep -Fq "REVIEW_ERROR" <<< "$ERR" && ! grep -Fq Traceback <<< "$ERR"; }
+check "S21.3: a filesystem error exits 2, not the code of a FAIL verdict" os_error_ok
+cp "$SPEC" "$TMP/spec-backup"
+set_field "$SPEC" "Baseline Commit" none
+run status demo
+cp "$TMP/spec-backup" "$SPEC"
+reason_ok() { [ "$RC" -eq 0 ] && grep -Fq "audit: stale" <<< "$OUT" && grep -Fq "no Baseline Commit" <<< "$ERR"; }
+check "S21.6: status explains why the content cannot be computed" reason_ok
+
 # --- S21.8: completed reviews are saved to Engram; anything else is not ---
 mkdir -p "$TMP/ebin"
 cat > "$TMP/ebin/engram" << 'MOCK'

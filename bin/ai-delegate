@@ -614,6 +614,7 @@ fi
 
 # Real execution
 CLI_RC=0
+# AI_WORKFLOW_DELEGATED stops the Stop gate from asking a delegated CLI for another review.
 RAW_OUT="$(cd "$EXEC_CWD" && AI_WORKFLOW_DELEGATED=1 "${CMD[@]}")" || CLI_RC=$?
 
 EXTRACTED_ID="$(printf '%s' "$RAW_OUT" | jq -r '.session_id // .conversation_id // .conversationId // empty' 2>/dev/null || true)"
@@ -622,10 +623,12 @@ EXTRACTED_STATUS="$(printf '%s' "$RAW_OUT" | jq -r '.status // empty' 2>/dev/nul
 EXTRACTED_ERROR="$(printf '%s' "$RAW_OUT" | jq -r 'if .error == null or .error == "" then "none" elif (.error | type) == "string" then .error else (.error | tojson) end' 2>/dev/null | tr '\r\n' '  ' | tr -d '\000-\037' || true)"
 EXTRACTED_ERROR="${EXTRACTED_ERROR:-none}"
 
-# A SUCCESS envelope without a response, or with a denied file read, is not a completed review.
-if [ "$EXTRACTED_STATUS" = "SUCCESS" ]; then
+# In plan mode, a SUCCESS envelope without a response, or with a denied file read, is not a completed review.
+# Edit mode is excluded: its changes are already applied, so a retryable failure would repeat them.
+if [ "$EXTRACTED_STATUS" = "SUCCESS" ] && [ "$RESOLVED_ROLE_MODE" = "plan" ]; then
     if printf '%s' "$RAW_OUT" | jq -e 'any(.denied_actions[]?; .action == "read_file")' >/dev/null 2>&1; then
         EXTRACTED_STATUS="READ_DENIED"
+        [ "${EXTRACTED_ERROR% }" != "none" ] || EXTRACTED_ERROR="a file read was denied"
     fi
     if [ -z "${EXTRACTED_TEXT//[[:space:]]/}" ]; then
         EXTRACTED_STATUS="EMPTY_RESPONSE"

@@ -20,7 +20,9 @@ import engram_sync  # noqa: E402
 import review_runner as rr  # noqa: E402
 
 MARKER_DAYS = 30
-GIT_COMMIT_RE = re.compile(r"\bgit(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b")
+OUTAGE_PAUSE = 3600  # seconds without asking again after an attempt that ended without a verdict
+# Each option matches exactly one branch, so a long option list cannot backtrack exponentially.
+GIT_COMMIT_RE = re.compile(r"\bgit(?:\s+-[cC]\s+\S+|\s+--\w[\w-]*(?:=\S+)?|\s+-(?![cC]\s)\w+)*\s+commit\b")
 ENGRAM_SAVE_RE = re.compile(r"\bengram\s+save\b")
 
 
@@ -72,6 +74,9 @@ def block_reason(spec: rr.Spec) -> str:
         )
     if not review_due(spec, kind):
         return ""
+    failure = rr.failure_marker(spec, kind)
+    if failure.exists() and 0 <= time.time() - failure.stat().st_mtime < OUTAGE_PAUSE:
+        raise rr.ReviewError(f"the last {kind} attempt ended without a verdict; not asking again for up to one hour")
     if kind == "challenge":
         return (
             f"Spec {spec.slug} is ready for its Spec-Challenge and has no review of its current content. Run "
@@ -114,6 +119,18 @@ def save_closure(spec: rr.Spec, deadline: float) -> bool:
         return False
     marker.touch(mode=0o600)
     return True
+
+
+def save_closures(specs: list[rr.Spec]) -> bool:
+    """Save every pending closure within one budget. Returns whether any was saved."""
+    deadline = time.monotonic() + engram_sync.DEFAULT_BUDGET
+    saved = False
+    for spec in specs:
+        try:
+            saved = save_closure(spec, deadline) or saved
+        except Exception as exc:  # one broken spec must not hide the others
+            warn(f"closure of {spec.slug} skipped: {exc}")
+    return saved
 
 
 def unsaved_commit(transcript: Path) -> bool:
@@ -207,9 +224,7 @@ def evaluate(payload: dict[str, Any]) -> str:
             continue
         if reason:
             return reason
-    deadline = time.monotonic() + engram_sync.DEFAULT_BUDGET
-    saved = [save_closure(spec, deadline) for spec in specs]
-    return "" if any(saved) else memory_reminder(repo, payload)
+    return "" if save_closures(specs) else memory_reminder(repo, payload)
 
 
 def main() -> int:

@@ -1,6 +1,6 @@
 # Handoff Log: `021-automated-review-gates-and-engram-sync`
 
-- **Current Phase:** `Complete` (T1–T9 done; T10, the human `$HOME` installation, is pending)
+- **Current Phase:** `Verify` (re-audit after the Gentle AI review fixes; T10, the human `$HOME` installation, is pending)
 - **Risk Tier:** Tier 3 (Critical)
 - **Author Vendor:** Claude Code
 - **Reviewer:** Gemini (`architect/spec-challenge`, `reviewer/adversarial-diff-review`)
@@ -39,6 +39,16 @@
   - Accepted: a commit whose own command text contains `engram save` suppresses the `S21.9` reminder. It fails open, and the module is now human-edited.
 
 - **audit-r2 (Gemini): PASS, 0 blocking, 3 low-risk observations.** Accepted without changes.
+
+## Gentle AI Review Disposition
+
+The full candidate exceeded the tool's context budget, so three slices were reviewed separately. All three were approved.
+
+- **Slice 1, `509db1b` (`ai-delegate`):** fixed: edit mode no longer turns an empty response or a denied read into a retryable failure; the error names a denied read.
+- **Slice 2, `6762cc3`..`ea04343` (Engram, runner, gate):** one blocking finding, fixed in `d43e36f`: a spec in `Verify` whose diff cannot be built blocked every stop. Also fixed: one-hour pause after an attempt without a verdict, exit `2` for filesystem errors, linear commit pattern, isolated closure saves, and the reason behind a `stale` status.
+- **Slice 3, `c06ba18` (hooks):** fixed: a missing gate script blocked every stop (`python3` exits `2`), user handlers in a shared entry were dropped, and a final newline was added to existing files.
+- **Accepted:** naming and test-style suggestions, and the pre-existing `CLAUDE_MARKER` mismatch when the repository path needs shell quoting.
+- The human approved the resulting changes to `S21.2`, `S21.7` and `S21.10` on 2026-12-15. The fixes after `d43e36f` were not reviewed by Gentle AI.
 
 ## Spec-Challenge Disposition
 

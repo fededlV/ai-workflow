@@ -53,6 +53,7 @@ From the Claude Code hooks documentation: `Stop` input includes `stop_hook_activ
 - **Then:** `spec.md` contains `- **Review Gate:** \`auto\`` and `- **Baseline Commit:** \`<full HEAD SHA>\`` (`none` outside a Git repository or when it has no commit). Specs without `Review Gate: auto` never trigger the review gate, so existing specs are unaffected.
 
 ### `S21.2`: `ai-delegate` fails closed on reviews that did not happen
+- `S21.2a` and `S21.2b` apply to `plan` mode. An `edit` delegation may have changed files already, so its result is not turned into a retryable failure.
 - **`S21.2a`:** Given an `agy` mock returning `SUCCESS` with an empty `response`, then exit is `7`, stderr contains `DELEGATE_STATUS_ERROR: status=EMPTY_RESPONSE`, and stdout is empty.
 - **`S21.2b`:** Given a non-empty `response` and `denied_actions` containing an object with `"action": "read_file"`, then exit is `7`, stderr contains `DELEGATE_STATUS_ERROR: status=READ_DENIED`, and stdout is empty. Denied `command` actions alone, or no `denied_actions` key, stay exit `0`. Failures that `ai-delegate` already reported before this change keep their current stdout behavior.
 - **`S21.2c`:** `--allow-read <path>` is repeatable. Each use adds exactly `read_file(<resolved absolute path>)` to `permissions.allow` for `gemini` in `plan` mode; `deny: ["command(*)"]` is always kept. It exits `2`, before any delegation, when: the agent or mode differs; the execution directory is not in a Git repository; the path is not a regular file inside `<git-common-dir>/ai-workflow/` after resolving symlinks (a relative common dir is resolved against the execution directory); or the resolved path contains `(`, `)`, `*`, `?`, `[`, `]`, or a control character. The settings value is built with a JSON encoder.
@@ -97,6 +98,7 @@ Given `review_gate.py` receives a Claude `Stop` payload in a repository containi
 - In `Challenge` and `Verify`, a current receipt with any verdict satisfies the gate. Findings lead to an edit, which makes the receipt stale and the review due again. Claude can therefore stop to report a `FAIL`.
 - `Complete` never computes a diff or checks staleness. Later unrelated commits cannot reopen a finished spec, and a new clone relies on the verdict in `handoff.md`.
 - `Align/Specify` and `Build` never block.
+- After an attempt without a verdict (Gemini unavailable, out of quota, or unparseable output), the gate skips that review with one `WARN` for one hour instead of blocking. A completed review ends the pause.
 - The repository is resolved from the payload's `cwd`, or from the process directory when it is missing.
 - **Global exemptions** stop the whole hook, including `S21.9`, with no output and exit `0`: `stop_hook_active` is true, `AI_WORKFLOW_DELEGATED=1`, `AI_WORKFLOW_REVIEW_GATE=off`, the directory is not a Git repository, or the payload is malformed.
 - **Per-spec exemptions** skip only that spec and continue with the rest: its review lock is held (silent); or, with one `WARN` line on stderr, the round limit was reached, the tier is ambiguous, the baseline is `none` or unresolvable, the diff is empty, or evaluating the spec raised an error.
@@ -117,7 +119,7 @@ Given `review_gate.py` receives a Claude `Stop` payload in a repository containi
 - It does not block when `session_id` is missing, the transcript is unreadable or unknown, the marker cannot be written, `AI_WORKFLOW_ENGRAM=off`, or a global exemption from `S21.7` applies.
 
 ### `S21.10`: Hook installation and protection
-- `ai-workflow sync-links --with-hooks` adds one entry to `hooks.Stop`: `{"hooks":[{"type":"command","command":"python3 -B <root>/bin/lib/review_gate.py","timeout":10}]}`, found on later runs by the marker `bin/lib/review_gate.py`.
+- `ai-workflow sync-links --with-hooks` adds one entry to `hooks.Stop`: `{"hooks":[{"type":"command","command":"test ! -f <root>/bin/lib/review_gate.py || python3 -B <root>/bin/lib/review_gate.py","timeout":10}]}`, found on later runs by the marker `bin/lib/review_gate.py`. A missing script exits `0`: `python3` would exit `2`, which blocks every stop. An update replaces only this handler and keeps others in the same entry.
 - Other hooks stay byte-identical. Both the Antigravity and Claude files are parsed and validated before any backup or write. When `PreToolUse` and `Stop` both change, there is one backup, holding the original file, and one atomic write. A second run reports 0 changes. `--dry-run` writes nothing. A `hooks.Stop` that is not a list exits `1` with `HOOK_MERGE_ERROR`, and neither file changes.
 - `pre-tool-guard.py` denies agent edits to `bin/lib/review_gate.py` and to every repository module it imports (`bin/lib/review_runner.py`, `bin/lib/engram_sync.py`, `bin/lib/secret_scan.py`). `AGENTS.md` lists the same files as High-Risk Surfaces.
 - All tests use a throwaway `HOME`. The human performs the real installation.

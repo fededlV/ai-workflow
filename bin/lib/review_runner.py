@@ -251,6 +251,11 @@ def review_lock(spec: Spec, kind: str) -> Iterator[None]:
         yield
 
 
+def failure_marker(spec: Spec, kind: str) -> Path:
+    """File whose modification time is the last attempt that ended without a verdict."""
+    return spec.state / f"{kind}.unavailable"
+
+
 def is_locked(spec: Spec, kind: str) -> bool:
     try:
         with open(spec.state / f"{kind}.lock", encoding="utf-8") as fh:
@@ -417,11 +422,13 @@ def cmd_review(slug: str, kind: str, required_status: str, force: bool, evidence
         else:
             prompt, allow_read, digest = prepare_challenge(spec, number)
         version = prompt_version(kind)
+        failure_marker(spec, kind).touch(mode=0o600)  # removed below, once there is a verdict
         text = delegate(spec, kind, task, prompt, allow_read)
         print(text, end="" if text.endswith("\n") else "\n")
         verdict = parse_verdict(kind, text)
         if verdict is None:
             raise ReviewError("REVIEW_VERDICT_MISSING: the last line is not a valid REVIEW_VERDICT", 7)
+        failure_marker(spec, kind).unlink(missing_ok=True)
         passed = verdict == PASSING[kind]
         receipt = Receipt(verdict, digest, number, 0 if passed else failed + 1)
         write_receipt(spec, kind, receipt, version)
@@ -438,8 +445,9 @@ def cmd_status(spec: Spec) -> int:
             continue
         try:
             state = "current" if receipt.content_sha256 == content_hash(spec, kind) else "stale"
-        except ReviewError:
+        except ReviewError as exc:
             state = "stale"
+            print(f"WARN: cannot compute the current {kind} content: {exc}", file=sys.stderr)
         print(f"{kind}: {state} verdict={receipt.verdict} round={receipt.round} failed_rounds={receipt.failed_rounds}")
     return 0
 
@@ -468,6 +476,9 @@ def main(argv: list[str]) -> int:
         message = str(exc)
         print(message if re.match(r"REVIEW_[A-Z_]+: ", message) else f"REVIEW_ERROR: {message}", file=sys.stderr)
         return exc.code
+    except OSError as exc:  # exit 1 is reserved for a NOT_READY or FAIL verdict
+        print(f"REVIEW_ERROR: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

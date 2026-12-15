@@ -136,7 +136,17 @@ check "S21.7: a spec in Verify whose diff cannot be built is skipped with a warn
 rm -r specs/aab
 git branch -qD snapshot
 
+# --- S21.7: an outage pauses the requests for one hour ---
+PAUSE=.git/ai-workflow/reviews/demo/audit.unavailable
+MOCK_RESPONSE="no verdict" review audit demo --evidence "$TMP/ev"
+gate
+pause_ok() { silent && grep -Fq "WARN" <<< "$ERR" && grep -Fq "without a verdict" <<< "$ERR"; }
+check "S21.7: after an attempt without a verdict the gate warns instead of blocking" pause_ok
+touch -d '2 hours ago' "$PAUSE" 2>/dev/null || touch -t 202001010000 "$PAUSE"
+gate; check "S21.7: the review is requested again after the pause" blocks "audit demo"
+
 MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit demo --evidence "$TMP/ev"
+check "S21.7: a completed review ends the pause" test ! -e "$PAUSE"
 gate; check "S21.7: a current FAIL lets Claude report findings" silent
 set_field specs/demo/handoff.md "Current Phase" Complete
 gate; check "S21.7: Complete after FAIL blocks" blocks "Verify"
@@ -165,6 +175,17 @@ closure_ok() {
         && grep -Fq "Keep it simple" "$ENGRAM_CALLS" && [ -e .git/ai-workflow/reviews/demo/closure.saved ]
 }
 check "S21.8: the first Complete with PASS saves objective and decisions" closure_ok
+
+# One closure that cannot be recorded must not hide the others.
+mk_spec aac "Tier 2" Approved Complete
+AI_WORKFLOW_ENGRAM=off MOCK_RESPONSE="REVIEW_VERDICT: PASS" review audit aac --evidence "$TMP/ev"
+rm .git/ai-workflow/reviews/demo/closure.saved
+ln -s missing/target .git/ai-workflow/reviews/aac/closure.saved # exists() is false and touch() fails
+gate
+isolated_ok() { silent && grep -Fq "closure of aac skipped" <<< "$ERR" && [ -e .git/ai-workflow/reviews/demo/closure.saved ]; }
+check "S21.8: one failing closure does not hide the others" isolated_ok
+rm -r specs/aac .git/ai-workflow/reviews/aac
+
 git add -A && git commit -qm done && printf 'unrelated\n' >> app.txt
 : > "$ENGRAM_CALLS"
 gate
@@ -225,6 +246,19 @@ mv .git/ai-workflow/sessions "$TMP/sessions" && : > .git/ai-workflow/sessions
 sess q9; quiet "unwritable marker"
 rm .git/ai-workflow/sessions && mv "$TMP/sessions" .git/ai-workflow/sessions
 check "S21.9: saved, failed, unrelated, unknown, unwritable and disabled cases stay silent" test "$quiet_ok" -eq 1
+
+# Option lists must not make the commit pattern backtrack exponentially.
+match="$(timeout 10 python3 -B - "$REPO_ROOT" << 'PY'
+import sys
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+from review_gate import GIT_COMMIT_RE as r
+slow = ["git" + " --long-option" * 60 + " x", "git" + " -c -c" * 60 + " x", "git" + " -c --a" * 60 + " x"]
+yes = ["git commit", "git -C /r commit -m x", "git -c a.b=c --no-pager commit", "git --git-dir=/x/.git commit", "git -p commit"]
+no = ["git log --grep commit", "git status && echo commit", "gitcommit"]
+print(not any(r.search(s) for s in slow + no) and all(r.search(s) for s in yes))
+PY
+)" || true
+check "S21.9: the commit pattern is linear and keeps its matches" test "$match" = True
 
 : > "$T"; call mcp__engram__mem_save ""; call Bash "$commit_cmd"
 sess r1; check "S21.9: a save before the last commit does not count" blocks "mem_save"
