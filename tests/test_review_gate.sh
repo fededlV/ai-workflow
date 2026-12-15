@@ -171,5 +171,53 @@ PY
 check "S21.7: 50 specs are checked in under 1 second (${ms} ms)" test "$ms" -lt 1000
 rm -rf specs/perf-*
 
+# --- S21.9: reminder for commits without saved knowledge ---
+git checkout -q -- . && rm -rf .git/ai-workflow
+T="$TMP/transcript.jsonl"
+n=0
+call() { # call <tool> <command> [is_error]
+    n=$((n + 1))
+    jq -cn --arg id "t$n" --arg name "$1" --arg cmd "$2" '{type:"assistant",message:{content:[{type:"tool_use",id:$id,name:$name,input:{command:$cmd}}]}}' >> "$T"
+    jq -cn --arg id "t$n" --argjson e "${3:-false}" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$id,is_error:$e}]}}' >> "$T"
+}
+sess() { gate "$(jq -cn --arg t "$T" --arg s "$1" '{transcript_path:$t,session_id:$s}')"; }
+commit_cmd='git add -A && git -c user.name=x commit -m "fix: y"'
+
+: > "$T"; call Bash "$commit_cmd"
+sess s0; check "S21.9: repositories outside the workflow are not reminded" silent
+printf '# Rules\n\n## High-Risk Surfaces\n' > AGENTS.md
+sess s1; check "S21.9: a commit without saved knowledge blocks once" blocks "mem_save"
+check "S21.9: the reminder tells Claude not to retry a blocked save" blocks "do not retry"
+sess s1; check "S21.9: the same session is not reminded twice" silent
+sess s2; check "S21.9: another session is reminded" blocks "mem_save"
+rm AGENTS.md && touch .ai-workflow.yml
+sess s3; check "S21.9: .ai-workflow.yml also marks a workflow repository" blocks "mem_save"
+
+quiet_ok=1
+quiet() { if ! silent; then quiet_ok=0; echo "not silent: $1 ($OUT)" >&2; fi; }
+call mcp__engram__mem_save ""; sess q1; quiet "mem_save after the commit"
+: > "$T"; call Bash "$commit_cmd"; call mcp__plugin_engram_engram__mem_session_summary ""; sess q2; quiet "session summary"
+: > "$T"; call Bash "$commit_cmd"; call Bash "engram save t c"; sess q3; quiet "engram CLI"
+: > "$T"; call Bash "$commit_cmd" true; sess q4; quiet "failed commit"
+: > "$T"; call Bash "git log --grep commit"; sess q5; quiet "not a commit"
+: > "$T"; call Bash "$commit_cmd"
+gate "$(jq -cn --arg t "$T" '{transcript_path:$t}')"; quiet "missing session_id"
+gate '{"session_id":"q6","transcript_path":"/nonexistent"}'; quiet "missing transcript"
+AI_WORKFLOW_ENGRAM=off sess q7; quiet "engram off"
+printf 'not json\n[]\n{"message":5}\n' > "$T"; sess q8; quiet "unknown format"
+check "S21.9: saved, failed, unrelated, unknown and disabled cases stay silent" test "$quiet_ok" -eq 1
+
+: > "$T"; call mcp__engram__mem_save ""; call Bash "$commit_cmd"
+sess r1; check "S21.9: a save before the last commit does not count" blocks "mem_save"
+MARKS="$R/.git/ai-workflow/sessions"
+touch -d '40 days ago' "$MARKS/old" 2>/dev/null || touch -t 202001010000 "$MARKS/old"
+sess r2
+check "S21.9: markers older than 30 days are removed" test ! -e "$MARKS/old"
+mkdir -p .git/ai-workflow/reviews/demo
+printf '{"schema_version":1,"slug":"demo","kind":"audit","content_sha256":"x","verdict":"PASS","round":1,"failed_rounds":0}' > .git/ai-workflow/reviews/demo/audit.json
+sess r3; check "S21.9: a closure saved in the same stop counts as saved knowledge" silent
+set_field specs/demo/handoff.md "Current Phase" Verify
+sess r4; check "S21.7: a due review comes before the reminder" blocks "review audit demo"
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

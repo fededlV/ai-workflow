@@ -6,6 +6,7 @@ Never calls a model or the network, and fails open: any unexpected error lets Cl
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -17,6 +18,10 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engram_sync  # noqa: E402
 import review_runner as rr  # noqa: E402
+
+MARKER_DAYS = 30
+GIT_COMMIT_RE = re.compile(r"\bgit(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+commit\b")
+ENGRAM_SAVE_RE = re.compile(r"\bengram\s+save\b")
 
 
 def warn(message: str) -> None:
@@ -110,6 +115,69 @@ def save_closure(spec: rr.Spec, deadline: float) -> bool:
     return True
 
 
+def unsaved_commit(transcript: Path) -> bool:
+    """Return whether the last successful `git commit` has no later attempt to save to Engram.
+
+    The transcript format is internal to Claude Code: unknown lines are ignored.
+    """
+    pending: dict[str, bool] = {}
+    unsaved = False
+    with transcript.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if "tool_use" not in line and "tool_result" not in line:
+                continue
+            try:
+                blocks = json.loads(line)["message"]["content"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            for block in blocks if isinstance(blocks, list) else []:
+                if not isinstance(block, dict):
+                    continue
+                if block.get("type") == "tool_use":
+                    name, tool_input = str(block.get("name")), block.get("input")
+                    command = str(tool_input.get("command", "")) if isinstance(tool_input, dict) else ""
+                    if name.endswith(("mem_save", "mem_session_summary")) or ENGRAM_SAVE_RE.search(command):
+                        unsaved = False
+                        pending.clear()
+                    elif name == "Bash" and GIT_COMMIT_RE.search(command):
+                        pending[str(block.get("id"))] = True
+                elif block.get("type") == "tool_result" and pending.pop(str(block.get("tool_use_id")), False):
+                    unsaved = unsaved or not block.get("is_error")
+    return unsaved
+
+
+def is_workflow_repo(top: Path) -> bool:
+    agents = top / "AGENTS.md"
+    return (top / ".ai-workflow.yml").is_file() or (
+        agents.is_file() and "## High-Risk Surfaces" in agents.read_text(encoding="utf-8", errors="ignore")
+    )
+
+
+def memory_reminder(repo: rr.Repo, payload: dict[str, Any]) -> str:
+    """Ask once per session to save what was learned when commits were made without saving."""
+    session, transcript = payload.get("session_id"), payload.get("transcript_path")
+    if not (session and transcript and engram_sync.enabled() and is_workflow_repo(repo.top)):
+        return ""
+    markers = repo.state / "sessions"
+    marker = markers / hashlib.sha256(str(session).encode()).hexdigest()
+    try:
+        if marker.exists() or not unsaved_commit(Path(str(transcript))):
+            return ""
+        markers.mkdir(parents=True, exist_ok=True)
+        marker.touch(mode=0o600)
+        for old in markers.iterdir():
+            if old.stat().st_mtime < time.time() - MARKER_DAYS * 86400:
+                old.unlink(missing_ok=True)
+    except OSError as exc:
+        warn(f"memory reminder skipped: {exc.__class__.__name__}")
+        return ""
+    return (
+        "This session made commits but saved nothing to Engram. If there are durable decisions, fixes with a root "
+        "cause, or discoveries, save them with mem_save for this project. If there are none, finish. If the save is "
+        "blocked or denied, tell the user and finish; do not retry or use another route."
+    )
+
+
 def load_gated_specs(repo: rr.Repo) -> list[rr.Spec]:
     specs = []
     for path in sorted((repo.top / "specs").glob("*/spec.md")):
@@ -139,9 +207,8 @@ def evaluate(payload: dict[str, Any]) -> str:
         if reason:
             return reason
     deadline = time.monotonic() + engram_sync.DEFAULT_BUDGET
-    for spec in specs:
-        save_closure(spec, deadline)
-    return ""
+    saved = [save_closure(spec, deadline) for spec in specs]
+    return "" if any(saved) else memory_reminder(repo, payload)
 
 
 def main() -> int:
