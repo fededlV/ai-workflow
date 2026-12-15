@@ -1,6 +1,6 @@
 # Handoff Log: `021-automated-review-gates-and-engram-sync`
 
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete` (T1–T9 done; T10, the human `$HOME` installation, is pending)
 - **Risk Tier:** Tier 3 (Critical)
 - **Author Vendor:** Claude Code
 - **Reviewer:** Gemini (`architect/spec-challenge`, `reviewer/adversarial-diff-review`)
@@ -38,6 +38,8 @@
   - Fixed: stray test output, tier forwarding assertion, unwritable session marker test.
   - Accepted: a commit whose own command text contains `engram save` suppresses the `S21.9` reminder. It fails open, and the module is now human-edited.
 
+- **audit-r2 (Gemini): PASS, 0 blocking, 3 low-risk observations.** Accepted without changes.
+
 ## Spec-Challenge Disposition
 
 - **Round 1 (Gemini): NOT READY, 4 blocking, 5 important, 4 minor.** All accepted. Main changes: `Complete` no longer diffs or checks staleness; labelled permission probes recorded; repeatable and sanitized `--allow-read`; attempt IDs separated from round counts; a current `FAIL` no longer triggers a re-run; gate script protected; T4 and T6 split.
@@ -52,6 +54,7 @@
 | T0-r2 | gemini | - | b9b928ee-5b93-4e9d-b0d1-3923e2b10724 | - | 2026-12-15 |
 | T0-r3 | gemini | - | f1015294-1733-4bd6-b9c3-73da71e2cbef | - | 2026-12-15 |
 | audit-r1 | gemini | - | 8ffc16d9-6dd9-4065-82f4-eaac34f955dd | - | 2026-12-15 |
+| audit-r2 | gemini | - | 2bd7f0ce-0eaa-4a59-b7ac-3001d2a5fb6e | - | 2026-12-15 |
 
 ## Prompt Versions
 
@@ -61,6 +64,7 @@
 | T0-r2 | architect/spec-challenge@v2 | - | - | - | - |
 | T0-r3 | architect/spec-challenge@v2 | - | - | - | - |
 | audit-r1 | reviewer/adversarial-diff-review@v3 | - | - | - | FAIL |
+| audit-r2 | reviewer/adversarial-diff-review@v3 | - | - | - | PASS |
 
 ## Durable Decisions & Rationale
 
