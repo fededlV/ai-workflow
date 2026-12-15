@@ -304,5 +304,48 @@ else
     fail "S3.5: hook merge or byte-identical Orca preservation failed"
 fi
 
+# S21.10: Stop gate installation, idempotence, validation before writes, and protection
+S21_OK=1
+s21_fail() { fail "S21.10: $1"; S21_OK=0; }
+S21_HOME="$TMP_HOME/s21"
+mkdir -p "$S21_HOME/.claude" "$S21_HOME/.gemini/config"
+S21_CL="$S21_HOME/.claude/settings.json"
+S21_AG="$S21_HOME/.gemini/config/hooks.json"
+sync_s21() { python3 -B "$REPO_ROOT/hooks/sync_hooks.py" "$REPO_ROOT" "$S21_HOME" "$1" "$S21_HOME/$2"; }
+OTHER_STOP='{"matcher": "", "hooks": [{"type": "command", "command": "other stop-hook café",   "timeout": 60}]}'
+printf '{\n  "model": "x",\n  "hooks": {\n    "PreToolUse": [%s],\n    "Stop": [%s]\n  }\n}\n' "$ORCA_CL_RAW" "$OTHER_STOP" > "$S21_CL"
+cp "$S21_CL" "$S21_HOME/original.json"
+sync_s21 1 bak0 >/dev/null
+{ cmp -s "$S21_CL" "$S21_HOME/original.json" && [ ! -e "$S21_AG" ] && [ ! -e "$S21_HOME/bak0" ]; } || s21_fail "--dry-run wrote files"
+sync_s21 0 bak1 >/dev/null
+gate_cmd="python3 -B $REPO_ROOT/bin/lib/review_gate.py"
+jq -e --arg c "$gate_cmd" '(.hooks.Stop | length) == 2 and .hooks.Stop[1] == {hooks:[{type:"command",command:$c,timeout:10}]} and (.hooks.PreToolUse | length) == 2' "$S21_CL" >/dev/null || s21_fail "Stop entry missing or wrong"
+{ grep -Fq "$OTHER_STOP" "$S21_CL" && grep -Fq "$ORCA_CL_RAW" "$S21_CL"; } || s21_fail "other hooks changed"
+cmp -s "$S21_HOME/bak1/claude-settings.json" "$S21_HOME/original.json" || s21_fail "backup is not the original file"
+[ "$(sync_s21 0 bak2)" = "MERGE_HOOKS: OK (0 changes)" ] || s21_fail "second run is not idempotent"
+[ ! -e "$S21_HOME/bak2" ] || s21_fail "second run created a backup"
+sed -i.tmp 's/"timeout": 10/"timeout": 99/' "$S21_CL" && sync_s21 0 bak3 >/dev/null
+jq -e '(.hooks.Stop | length) == 2 and .hooks.Stop[1].hooks[0].timeout == 10' "$S21_CL" >/dev/null || s21_fail "outdated entry was not updated in place"
+rm -rf "$S21_HOME/.claude" "$S21_AG"
+sync_s21 0 bak4 >/dev/null
+jq -e '(.hooks.Stop | length) == 1 and (.hooks.PreToolUse | length) == 1' "$S21_CL" >/dev/null || s21_fail "fresh install failed"
+for bad in '{"hooks":{"Stop":{}}}' '{"hooks":{"Stop":null}}' '{"hooks":{"PreToolUse":1}}' '{"hooks":[]}' '[]' '{bad'; do
+    printf '%s' "$bad" > "$S21_CL"
+    rm -f "$S21_AG"
+    rc=0
+    err="$(sync_s21 0 bak5 2>&1 >/dev/null)" || rc=$?
+    { [ "$rc" -eq 1 ] && [[ "$err" == *HOOK_MERGE_ERROR* ]] && [ "$(cat "$S21_CL")" = "$bad" ] && [ ! -e "$S21_AG" ] && [ ! -e "$S21_HOME/bak5" ]; } \
+        || s21_fail "malformed settings '$bad' (rc=$rc err=$err)"
+done
+for mod in review_gate review_runner engram_sync secret_scan; do
+    dec="$(run_claude "$(jq -nc --arg p "$REPO_ROOT/bin/lib/$mod.py" '{tool_name:"Edit", tool_input:{file_path:$p}}')")"
+    [ "$dec" = deny ] || s21_fail "$mod.py is not protected"
+done
+for cmd in "ai-workflow review challenge demo" "ai-workflow review audit demo --evidence /tmp/x"; do
+    dec="$(run_claude "$(jq -nc --arg c "$cmd" '{tool_name:"Bash", tool_input:{command:$c}}')")"
+    [ "$dec" = allow ] || s21_fail "'$cmd' is $dec"
+done
+[ "$S21_OK" -eq 1 ] && pass "S21.10: Stop gate merge is dry-run safe, idempotent, byte-preserving and validated before any write; gate modules are protected"
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

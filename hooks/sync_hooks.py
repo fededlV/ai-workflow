@@ -16,6 +16,7 @@ from pathlib import Path
 
 AG_SET_NAME = "ai-workflow-guard"
 CLAUDE_MARKER = "pre-tool-guard.py --agent claude"
+STOP_MARKER = "bin/lib/review_gate.py"
 DECODER = json.JSONDecoder()
 
 
@@ -126,6 +127,45 @@ def splice_array_item(text: str, arr_start: int, idx: int | None, value: object,
     return text[:close_idx] + "\n" + indent + formatted + "\n" + indent[:-2] + text[close_idx:]
 
 
+def load_json_object(path: Path) -> tuple[str, dict]:
+    """Return (raw text, parsed object); a missing file is an empty object."""
+    if not path.is_file():
+        return "{}", {}
+    raw = path.read_text(encoding="utf-8")
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"malformed JSON in {path}: {exc}") from None
+    if not isinstance(parsed, dict):
+        raise ValueError(f"root of {path} must be a JSON object")
+    return raw, parsed
+
+
+def find_entry(entries: list, marker: str) -> int | None:
+    for idx, entry in enumerate(entries):
+        handlers = entry.get("hooks") if isinstance(entry, dict) else None
+        for handler in handlers if isinstance(handlers, list) else []:
+            if isinstance(handler, dict) and marker in str(handler.get("command", "")):
+                return idx
+    return None
+
+
+def upsert_claude_hook(raw: str, event: str, marker: str, entry: dict) -> str:
+    """Return raw with entry added to, or updated in, hooks[event]. Other bytes are preserved."""
+    root_entries, _ = scan_object(raw, 0)
+    if "hooks" not in root_entries:
+        return splice_object_key(raw, 0, "hooks", {event: [entry]}, "  ")
+    hooks_start = root_entries["hooks"][1]
+    hook_entries, _ = scan_object(raw, hooks_start)
+    if event not in hook_entries:
+        return splice_object_key(raw, hooks_start, event, [entry], "    ")
+    items = json.loads(raw)["hooks"][event]
+    idx = find_entry(items, marker)
+    if idx is not None and items[idx] == entry:
+        return raw
+    return splice_array_item(raw, hook_entries[event][1], idx, entry, "      ")
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 4:
         print("Usage: sync_hooks.py <repo_root> <home> <dry_run 0|1> <backup_dir>", file=sys.stderr)
@@ -135,131 +175,58 @@ def main(argv: list[str]) -> int:
     dry_run = argv[2] == "1"
     backup_dir = Path(argv[3])
     guard_cmd_path = shlex.quote(str(root / "hooks" / "pre-tool-guard.py"))
+    gate_cmd_path = shlex.quote(str(root / "bin" / "lib" / "review_gate.py"))
+    ag_path = home / ".gemini" / "config" / "hooks.json"
+    cl_path = home / ".claude" / "settings.json"
 
-    # 1. Antigravity ~/.gemini/config/hooks.json (named set "ai-workflow-guard", matcher "*")
-    ag_hooks_path = home / ".gemini" / "config" / "hooks.json"
-    ag_raw = ""
-    ag_data: dict = {}
-    if ag_hooks_path.is_file():
-        ag_raw = ag_hooks_path.read_text(encoding="utf-8")
-        try:
-            parsed = json.loads(ag_raw)
-        except json.JSONDecodeError as exc:
-            print(f"HOOK_MERGE_ERROR: malformed JSON in {ag_hooks_path}: {exc}", file=sys.stderr)
-            return 1
-        if not isinstance(parsed, dict):
-            print(f"HOOK_MERGE_ERROR: root of {ag_hooks_path} must be a JSON object", file=sys.stderr)
-            return 1
-        ag_data = parsed
-
-    desired_ag_set = {
-        "PreToolUse": [
-            {
-                "matcher": "*",
-                "hooks": [
-                    {
-                        "type": "command",
-                        "command": f"python3 -B {guard_cmd_path} --agent antigravity",
-                        "timeout": 5,
-                    }
-                ],
-            }
-        ]
-    }
-    ag_changed = ag_data.get(AG_SET_NAME) != desired_ag_set
-    if ag_changed:
-        if dry_run:
-            print(f"MERGE_HOOKS [dry-run]: would update '{AG_SET_NAME}' in {ag_hooks_path}")
-        else:
-            if ag_hooks_path.is_file():
-                backup_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(ag_hooks_path, backup_dir / "antigravity-hooks.json")
-                new_ag_text = splice_object_key(ag_raw, 0, AG_SET_NAME, desired_ag_set, "  ")
-            else:
-                new_ag_text = json.dumps({AG_SET_NAME: desired_ag_set}, indent=2, ensure_ascii=False) + "\n"
-            # Verify resulting JSON parses cleanly before writing
-            json.loads(new_ag_text)
-            atomic_write_text(ag_hooks_path, new_ag_text)
-            print(f"MERGE_HOOKS: updated '{AG_SET_NAME}' in {ag_hooks_path}")
-
-    # 2. Claude Code ~/.claude/settings.json (splice PreToolUse entry, preserve Orca hook byte-identically)
-    cl_settings_path = home / ".claude" / "settings.json"
-    cl_raw = ""
-    cl_data: dict = {}
-    if cl_settings_path.is_file():
-        cl_raw = cl_settings_path.read_text(encoding="utf-8")
-        try:
-            parsed = json.loads(cl_raw)
-        except json.JSONDecodeError as exc:
-            print(f"HOOK_MERGE_ERROR: malformed JSON in {cl_settings_path}: {exc}", file=sys.stderr)
-            return 1
-        if not isinstance(parsed, dict):
-            print(f"HOOK_MERGE_ERROR: root of {cl_settings_path} must be a JSON object", file=sys.stderr)
-            return 1
-        cl_data = parsed
-
-    hooks_obj = cl_data.get("hooks")
-    if hooks_obj is not None and not isinstance(hooks_obj, dict):
-        print(f"HOOK_MERGE_ERROR: 'hooks' in {cl_settings_path} must be a JSON object", file=sys.stderr)
-        return 1
-    pre_list = hooks_obj.get("PreToolUse") if isinstance(hooks_obj, dict) else None
-    if pre_list is not None and not isinstance(pre_list, list):
-        print(f"HOOK_MERGE_ERROR: 'hooks.PreToolUse' in {cl_settings_path} must be a JSON list", file=sys.stderr)
+    # Validate both files before any backup or write.
+    try:
+        ag_raw, ag_data = load_json_object(ag_path)
+        cl_raw, cl_data = load_json_object(cl_path)
+        cl_hooks = cl_data.get("hooks", {})
+        if not isinstance(cl_hooks, dict):
+            raise ValueError(f"'hooks' in {cl_path} must be a JSON object")
+        for event in ("PreToolUse", "Stop"):
+            if not isinstance(cl_hooks.get(event, []), list):
+                raise ValueError(f"'hooks.{event}' in {cl_path} must be a JSON list")
+    except ValueError as exc:
+        print(f"HOOK_MERGE_ERROR: {exc}", file=sys.stderr)
         return 1
 
-    desired_cl_entry = {
-        "matcher": "Bash|Edit|Write|MultiEdit",
-        "hooks": [
-            {
-                "type": "command",
-                "command": f"python3 -B {guard_cmd_path} --agent claude",
-                "timeout": 5,
-            }
-        ],
-    }
-    existing_idx = None
-    if isinstance(pre_list, list):
-        existing_idx = next(
-            (
-                idx
-                for idx, entry in enumerate(pre_list)
-                if isinstance(entry, dict)
-                and any(
-                    CLAUDE_MARKER in str(h.get("command", ""))
-                    for h in entry.get("hooks", [])
-                    if isinstance(h, dict)
-                )
-            ),
-            None,
-        )
-    cl_changed = existing_idx is None or (pre_list is not None and pre_list[existing_idx] != desired_cl_entry)
-    if cl_changed:
-        if dry_run:
-            print(f"MERGE_HOOKS [dry-run]: would update PreToolUse guard in {cl_settings_path}")
-        else:
-            if cl_settings_path.is_file():
-                backup_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(cl_settings_path, backup_dir / "claude-settings.json")
-                root_entries, _ = scan_object(cl_raw, 0)
-                if "hooks" not in root_entries:
-                    new_cl_text = splice_object_key(cl_raw, 0, "hooks", {"PreToolUse": [desired_cl_entry]}, "  ")
-                else:
-                    _, hooks_start, _ = root_entries["hooks"]
-                    hooks_entries, _ = scan_object(cl_raw, hooks_start)
-                    if "PreToolUse" not in hooks_entries:
-                        new_cl_text = splice_object_key(cl_raw, hooks_start, "PreToolUse", [desired_cl_entry], "    ")
-                    else:
-                        _, pre_start, _ = hooks_entries["PreToolUse"]
-                        new_cl_text = splice_array_item(cl_raw, pre_start, existing_idx, desired_cl_entry, "      ")
-            else:
-                new_cl_text = (
-                    json.dumps({"hooks": {"PreToolUse": [desired_cl_entry]}}, indent=2, ensure_ascii=False) + "\n"
-                )
-            json.loads(new_cl_text)
-            atomic_write_text(cl_settings_path, new_cl_text)
-            print(f"MERGE_HOOKS: updated PreToolUse guard in {cl_settings_path}")
+    # 1. Antigravity: named set "ai-workflow-guard", matcher "*"
+    guard = {"type": "command", "command": f"python3 -B {guard_cmd_path} --agent antigravity", "timeout": 5}
+    ag_set = {"PreToolUse": [{"matcher": "*", "hooks": [guard]}]}
+    ag_new = ag_raw
+    if ag_data.get(AG_SET_NAME) != ag_set:
+        ag_new = splice_object_key(ag_raw, 0, AG_SET_NAME, ag_set, "  ")
 
-    if not ag_changed and not cl_changed:
+    # 2. Claude Code: PreToolUse guard and Stop review gate
+    guard = {"type": "command", "command": f"python3 -B {guard_cmd_path} --agent claude", "timeout": 5}
+    gate = {"type": "command", "command": f"python3 -B {gate_cmd_path}", "timeout": 10}
+    cl_new = upsert_claude_hook(
+        cl_raw, "PreToolUse", CLAUDE_MARKER, {"matcher": "Bash|Edit|Write|MultiEdit", "hooks": [guard]}
+    )
+    cl_new = upsert_claude_hook(cl_new, "Stop", STOP_MARKER, {"hooks": [gate]})
+
+    changed = False
+    for path, old, new, backup_name, label in (
+        (ag_path, ag_raw, ag_new, "antigravity-hooks.json", f"'{AG_SET_NAME}'"),
+        (cl_path, cl_raw, cl_new, "claude-settings.json", "PreToolUse guard and Stop review gate"),
+    ):
+        if new == old:
+            continue
+        changed = True
+        if dry_run:
+            print(f"MERGE_HOOKS [dry-run]: would update {label} in {path}")
+            continue
+        json.loads(new)  # verify the spliced text before writing
+        if path.is_file():
+            backup_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, backup_dir / backup_name)
+        atomic_write_text(path, new if new.endswith("\n") else new + "\n")
+        print(f"MERGE_HOOKS: updated {label} in {path}")
+
+    if not changed:
         print("MERGE_HOOKS: OK (0 changes)")
     return 0
 

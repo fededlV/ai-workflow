@@ -21,6 +21,11 @@ PROTECTED_PATHS = (
     "hooks/commit-guard.sh",
     "hooks/ci-spec-gate.py",
     "hooks/sync_hooks.py",
+    # The Claude Stop gate and every module it imports (Spec 021).
+    "bin/lib/review_gate.py",
+    "bin/lib/review_runner.py",
+    "bin/lib/engram_sync.py",
+    "bin/lib/secret_scan.py",
 )
 RAW_HARD_DENY_PATTERNS = (
     (re.compile(r"(?:^|\s)--(?:yolo|dangerously-skip-permissions)(?:\s|$)"), "FORBIDDEN_FLAG"),
