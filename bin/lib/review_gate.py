@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Claude Code Stop hook: ask for due reviews and save closures to Engram (Spec 021).
+
+Never calls a model or the network, and fails open: any unexpected error lets Claude stop.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import engram_sync  # noqa: E402
+import review_runner as rr  # noqa: E402
+
+
+def warn(message: str) -> None:
+    print(f"WARN: review gate: {message}", file=sys.stderr)
+
+
+def review_due(spec: rr.Spec, kind: str) -> bool:
+    """Return whether the current content has no receipt. Raises ReviewError when it cannot be reviewed."""
+    receipt, _ = rr.read_receipt(spec, kind)
+    return receipt is None or receipt.content_sha256 != rr.content_hash(spec, kind)
+
+
+def audit_passed(spec: rr.Spec) -> bool:
+    """Use the local receipt, or the verdict of the last attempt in handoff.md (for example, in a new clone)."""
+    receipt, _ = rr.read_receipt(spec, "audit")
+    if receipt is not None:
+        return receipt.verdict == "PASS"
+    rows = spec.table_rows("audit")
+    last = max((number for number, _ in rows), default=0)
+    return any(number == last and cells[-1] == "PASS" for number, cells in rows)
+
+
+def block_reason(spec: rr.Spec) -> str:
+    """Return why Claude should continue with this spec, or an empty string."""
+    stage = (spec.status, spec.phase)
+    if stage == ("Draft", "Challenge"):
+        kind = "challenge"
+    elif stage in (("Approved", "Verify"), ("Approved", "Complete")):
+        kind = "audit"
+    else:
+        return ""
+    if not spec.tier:
+        raise rr.ReviewError("the Tier line must name exactly one of Tier 2 or Tier 3")
+    if kind == "challenge" and spec.tier != "3":
+        return ""
+    if rr.is_locked(spec, kind):
+        return ""
+    if spec.phase == "Complete" and audit_passed(spec):
+        return ""
+    receipt, _ = rr.read_receipt(spec, kind)
+    if receipt and receipt.failed_rounds >= rr.MAX_FAILED_ROUNDS:
+        raise rr.ReviewError(f"{kind} round limit reached; the human decides how to proceed")
+    if spec.phase == "Complete":
+        return (
+            f"Spec {spec.slug} is marked Complete, but its Gemini audit has not passed. Set Current Phase to Verify "
+            f"in specs/{spec.slug}/handoff.md, fix any findings, and finish the audit."
+        )
+    if not review_due(spec, kind):
+        return ""
+    if kind == "challenge":
+        return (
+            f"Spec {spec.slug} is ready for its Spec-Challenge and has no review of its current content. Run "
+            f"`ai-workflow review challenge {spec.slug}` from the repository (it can take several minutes; run it in "
+            "the background). Then address the findings and report the verdict. Do not change Status: approval is human."
+        )
+    return (
+        f"Spec {spec.slug} is in Verify and its current changes have no Gemini audit. Run the project's verification "
+        "commands, save their output to a file created with `mktemp` outside the repository, and run "
+        f"`ai-workflow review audit {spec.slug} --evidence <file>` (it can take several minutes; run it in the "
+        "background). Then address the findings and report the verdict."
+    )
+
+
+def section(text: str, title: str) -> str:
+    """Return the body of the first level-2 section whose heading contains title."""
+    for part in re.split(r"^## ", text, flags=re.MULTILINE)[1:]:
+        heading, _, body = part.partition("\n")
+        if title in heading:
+            return body.split("\n---")[0].strip()
+    return ""
+
+
+def save_closure(spec: rr.Spec, deadline: float) -> bool:
+    """Save the finished spec once. Returns True only when it was saved now."""
+    marker = spec.state / "closure.saved"
+    if (spec.status, spec.phase) != ("Approved", "Complete") or marker.exists() or not engram_sync.enabled():
+        return False
+    receipt, _ = rr.read_receipt(spec, "audit")
+    if receipt is None or receipt.verdict != "PASS":
+        return False
+    objective = section(spec.spec_text, "Objective") or section(spec.spec_text, "")
+    rows = [line for line in section(spec.handoff_text, "Durable Decisions").splitlines() if line.startswith("|")]
+    decisions = [row for row in rows[2:] if re.search(r"[A-Za-z]{3}", row.replace("<date>", ""))]
+    content = f"**What**: Completed spec {spec.slug}; Gemini audit PASS.\n**Why**: {objective[:4000]}\n"
+    content += f"**Where**: specs/{spec.slug}/\n"
+    if decisions:
+        content += "**Learned**: Durable decisions:\n" + "\n".join(decisions)
+    if not engram_sync.save(spec.repo.top, f"sdlc/{spec.slug}/closure", f"{spec.slug}: completed", content, deadline):
+        return False
+    marker.touch(mode=0o600)
+    return True
+
+
+def load_gated_specs(repo: rr.Repo) -> list[rr.Spec]:
+    specs = []
+    for path in sorted((repo.top / "specs").glob("*/spec.md")):
+        slug = path.parent.name
+        try:
+            if rr.first_word(rr.header_field(path.read_text(encoding="utf-8"), "Review Gate")) == "auto":
+                if slug != "_template":
+                    specs.append(rr.Spec.load(repo, slug))
+        except (rr.ReviewError, OSError, ValueError) as exc:
+            warn(f"skipped {slug}: {exc}")
+    return specs
+
+
+def evaluate(payload: dict[str, Any]) -> str:
+    """Return the reason to keep Claude working, or an empty string."""
+    try:
+        repo = rr.Repo.find(Path(payload.get("cwd") or os.getcwd()))
+    except rr.ReviewError:
+        return ""
+    specs = load_gated_specs(repo)
+    for spec in specs:
+        try:
+            reason = block_reason(spec)
+        except Exception as exc:  # one broken spec must not hide the others
+            warn(f"skipped {spec.slug}: {exc}")
+            continue
+        if reason:
+            return reason
+    deadline = time.monotonic() + engram_sync.DEFAULT_BUDGET
+    for spec in specs:
+        save_closure(spec, deadline)
+    return ""
+
+
+def main() -> int:
+    if os.environ.get("AI_WORKFLOW_DELEGATED") == "1":
+        return 0
+    if os.environ.get("AI_WORKFLOW_REVIEW_GATE", "on").strip().lower() == "off":
+        return 0
+    try:
+        payload = json.load(sys.stdin)
+        if not isinstance(payload, dict) or payload.get("stop_hook_active"):
+            return 0
+        reason = evaluate(payload)
+    except Exception as exc:  # fail-open by contract: a gate error must never trap the session
+        warn(f"{exc.__class__.__name__}: {exc}")
+        return 0
+    if reason:
+        print(json.dumps({"decision": "block", "reason": reason}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+# Spec 021 S21.7–S21.9: Claude Stop gate, closure save and Engram reminder.
+set -euo pipefail
+export AI_WORKFLOW_TELEMETRY=off PYTHONDONTWRITEBYTECODE=1
+unset AI_WORKFLOW_ENGRAM AI_WORKFLOW_REVIEW_GATE AI_WORKFLOW_DELEGATED AI_WORKFLOW_SPECS_DIR AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+GATE="$REPO_ROOT/bin/lib/review_gate.py"
+AI_WF="$REPO_ROOT/bin/ai-workflow"
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { printf 'PASS: %s\n' "$1"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { printf 'FAIL: %s\n' "$1" >&2; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+check() { # check <description> <command...>
+    local label="$1"; shift
+    if "$@"; then pass "$label"; else fail "$label (rc=${RC:-} out='${OUT:-}' err='${ERR:-}')"; fi
+}
+
+TMP="$(cd "$(mktemp -d)" && pwd -P)"
+trap 'rm -rf "$TMP"' EXIT
+export HOME="$TMP/home"
+mkdir -p "$HOME" "$TMP/bin"
+git config --global user.email t@example.com
+git config --global user.name T
+cat > "$TMP/bin/engram" << 'MOCK'
+#!/usr/bin/env bash
+[ -n "${MOCK_HANG:-}" ] && sleep 30
+printf '%s\n' "$@" >> "$ENGRAM_CALLS"
+MOCK
+cat > "$TMP/bin/agy" << 'MOCK'
+#!/usr/bin/env bash
+jq -cn --arg r "$MOCK_RESPONSE" '{conversation_id:"c",status:"SUCCESS",response:$r}'
+MOCK
+chmod +x "$TMP/bin/"*
+export PATH="$TMP/bin:$PATH" ENGRAM_CALLS="$TMP/engram-calls" AI_DELEGATE_AGY_BIN="$TMP/bin/agy" MOCK_RESPONSE=""
+: > "$ENGRAM_CALLS"
+
+R="$TMP/repo"
+git init -q "$R"
+cd "$R"
+printf 'base\n' > app.txt
+git add -A && git commit -qm init
+printf 'run ok\n' > "$TMP/ev"
+
+set_field() { sed -i "s#^- \*\*$2:\*\*.*#- **$2:** \`$3\`#" "$1"; }
+mk_spec() { # mk_spec <slug> <tier> <status> <phase>
+    "$AI_WF" new-spec "$1" >/dev/null
+    set_field "specs/$1/spec.md" Tier "$2"
+    set_field "specs/$1/spec.md" Status "$3"
+    set_field "specs/$1/handoff.md" "Current Phase" "$4"
+}
+gate() { # gate [extra payload JSON] ; runs outside the repository so cwd must come from the payload
+    local extra="${1:-}"
+    [ -n "$extra" ] || extra='{}'
+    RC=0
+    OUT="$(cd "$TMP" && jq -cn --arg cwd "$R" --argjson x "$extra" '{hook_event_name:"Stop",cwd:$cwd,stop_hook_active:false} + $x' \
+        | python3 -B "$GATE" 2>"$TMP/err")" || RC=$?
+    ERR="$(cat "$TMP/err")"
+}
+blocks() { [ "$RC" -eq 0 ] && jq -e --arg s "$1" '.decision == "block" and (.reason | contains($s))' <<< "$OUT" >/dev/null 2>&1; }
+silent() { [ "$RC" -eq 0 ] && [ -z "$OUT" ]; }
+review() { "$AI_WF" review "$@" >/dev/null 2>&1 || true; }
+
+# --- S21.7: challenge row ---
+mk_spec demo "Tier 3" Draft Align/Specify
+gate; check "S21.7: Align/Specify never blocks" silent
+set_field specs/demo/handoff.md "Current Phase" Challenge
+gate; check "S21.7: Tier 3 draft in Challenge blocks with the exact command" blocks "ai-workflow review challenge demo"
+set_field specs/demo/spec.md Tier "Tier 2"
+gate; check "S21.7: Tier 2 drafts do not need a challenge" silent
+set_field specs/demo/spec.md Tier "Tier 3"
+
+ex_ok=1
+gate '{"stop_hook_active":true}'; silent || ex_ok=0
+AI_WORKFLOW_DELEGATED=1 gate; silent || ex_ok=0
+AI_WORKFLOW_REVIEW_GATE=off gate; silent || ex_ok=0
+RC=0; OUT="$(printf 'not json' | python3 -B "$GATE" 2>/dev/null)" || RC=$?; silent || ex_ok=0
+RC=0; OUT="$(printf '[]' | python3 -B "$GATE" 2>/dev/null)" || RC=$?; silent || ex_ok=0
+RC=0; OUT="$(printf '{"cwd":"%s"}' "$TMP" | python3 -B "$GATE" 2>/dev/null)" || RC=$?; silent || ex_ok=0
+check "S21.7: global exemptions stay silent" test "$ex_ok" -eq 1
+
+sed -i '/Review Gate/d' specs/demo/spec.md
+gate; check "S21.1: specs without Review Gate never block" silent
+git checkout -q -- . 2>/dev/null || true
+sed -i '/^- \*\*Status:/a - **Review Gate:** `auto`' specs/demo/spec.md
+
+python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],"w"); fcntl.flock(f,fcntl.LOCK_EX); print("locked",flush=True); time.sleep(20)' \
+    "$(mkdir -p .git/ai-workflow/reviews/demo && echo .git/ai-workflow/reviews/demo/challenge.lock)" > "$TMP/locked" &
+locker=$!
+for _ in $(seq 50); do [ -s "$TMP/locked" ] && break; sleep 0.1; done
+gate; check "S21.7: a running review does not block" silent
+kill "$locker"; wait "$locker" 2>/dev/null || true
+
+MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge demo
+gate; check "S21.7: a current NOT_READY receipt lets Claude report findings" silent
+printf 'fix\n' >> specs/demo/tasks.md
+gate; check "S21.7: editing after NOT_READY makes the challenge due again" blocks "ai-workflow review challenge demo"
+MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge demo
+MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge demo
+printf 'fix\n' >> specs/demo/tasks.md
+gate
+limit_ok() { silent && grep -Fq "WARN" <<< "$ERR" && grep -Fq "demo" <<< "$ERR"; }
+check "S21.7: the round limit stops blocking and warns" limit_ok
+
+# --- S21.7: audit rows ---
+set_field specs/demo/spec.md Status Approved
+for phase in Build Verify Complete; do
+    set_field specs/demo/handoff.md "Current Phase" "$phase"
+    gate
+    case "$phase" in
+        Build) check "S21.7: Build never blocks" silent ;;
+        Verify) check "S21.7: Verify blocks with the audit command and mktemp evidence" blocks "ai-workflow review audit demo --evidence"
+                check "S21.7: the Verify reason keeps evidence outside the repository" blocks "mktemp" ;;
+        Complete) check "S21.7: Complete without any audit blocks" blocks "Verify" ;;
+    esac
+done
+mk_spec aaa "Tier 2 (Feature) | Tier 3 (Critical)" Approved Verify
+set_field specs/demo/handoff.md "Current Phase" Verify
+gate
+skip_ok() { blocks "audit demo" && grep -Fq "WARN" <<< "$ERR" && grep -Fq "aaa" <<< "$ERR"; }
+check "S21.7: one unusable spec is skipped with a warning and the rest are still checked" skip_ok
+rm -r specs/aaa
+
+MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit demo --evidence "$TMP/ev"
+gate; check "S21.7: a current FAIL lets Claude report findings" silent
+set_field specs/demo/handoff.md "Current Phase" Complete
+gate; check "S21.7: Complete after FAIL blocks" blocks "Verify"
+mv .git/ai-workflow "$TMP/state"
+gate; check "S21.7: a clone with a committed FAIL still blocks Complete" blocks "Verify"
+mv "$TMP/state" .git/ai-workflow
+MOCK_RESPONSE="no verdict" review audit demo --evidence "$TMP/ev"
+rm .git/ai-workflow/reviews/demo/audit.json
+gate; check "S21.7: an attempt without a verdict does not count as an audit" blocks "Verify"
+
+# --- S21.8: closure ---
+AI_WORKFLOW_ENGRAM=off MOCK_RESPONSE="REVIEW_VERDICT: PASS" review audit demo --evidence "$TMP/ev"
+sed -i 's/^## 1. Objective$/&\n\nShip the probe objective./' specs/demo/spec.md
+sed -i 's/^| `2[^|]*` | `-` | `-` | `-` | `-` |$/| 2026-12-15 | Claude | Keep it simple | Fewer parts | S1 |/' specs/demo/handoff.md
+: > "$ENGRAM_CALLS"
+AI_WORKFLOW_ENGRAM=off gate
+off_ok() { silent && [ ! -s "$ENGRAM_CALLS" ] && [ ! -e .git/ai-workflow/reviews/demo/closure.saved ]; }
+check "S21.8: AI_WORKFLOW_ENGRAM=off leaves the closure pending" off_ok
+start=$SECONDS
+MOCK_HANG=1 gate
+hang_ok() { silent && [ $((SECONDS - start)) -le 7 ] && grep -Fq "ENGRAM_SYNC_SKIPPED" <<< "$ERR" && [ ! -e .git/ai-workflow/reviews/demo/closure.saved ]; }
+check "S21.8: a hanging engram is cut off and the closure stays pending" hang_ok
+gate
+closure_ok() {
+    silent && grep -Fxq "sdlc/demo/closure" "$ENGRAM_CALLS" && grep -Fq "Ship the probe objective." "$ENGRAM_CALLS" \
+        && grep -Fq "Keep it simple" "$ENGRAM_CALLS" && [ -e .git/ai-workflow/reviews/demo/closure.saved ]
+}
+check "S21.8: the first Complete with PASS saves objective and decisions" closure_ok
+git add -A && git commit -qm done && printf 'unrelated\n' >> app.txt
+: > "$ENGRAM_CALLS"
+gate
+again_ok() { silent && [ ! -s "$ENGRAM_CALLS" ]; }
+check "S21.7/8: later unrelated changes neither reopen a finished spec nor save again" again_ok
+rm -rf .git/ai-workflow
+gate; check "S21.7: a clone accepts the committed PASS" silent
+
+# --- S21.7: timing ---
+for i in $(seq 50); do cp -R specs/demo "specs/perf-$i"; done
+set_field specs/perf-9/handoff.md "Current Phase" Verify
+ms="$(python3 - "$GATE" "$R" << 'PY'
+import json, subprocess, sys, time
+start = time.monotonic()
+subprocess.run([sys.executable, "-B", sys.argv[1]], input=json.dumps({"cwd": sys.argv[2]}), text=True, capture_output=True)
+print(int((time.monotonic() - start) * 1000))
+PY
+)"
+check "S21.7: 50 specs are checked in under 1 second (${ms} ms)" test "$ms" -lt 1000
+rm -rf specs/perf-*
+
+printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
+[ "$FAIL_COUNT" -eq 0 ]

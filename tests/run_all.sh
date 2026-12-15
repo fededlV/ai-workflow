@@ -88,6 +88,7 @@ bash tests/test_doctor.sh
 bash tests/test_hooks.sh
 bash tests/test_engram_sync.sh
 bash tests/test_review_runner.sh
+bash tests/test_review_gate.sh
 bash tests/test_devsecops.sh
 bash tests/test_entry_modes.sh
 bash tests/test_prompt_evals.sh
