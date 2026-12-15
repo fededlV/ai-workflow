@@ -1,6 +1,6 @@
 # Handoff Log: `021-automated-review-gates-and-engram-sync`
 
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Risk Tier:** Tier 3 (Critical)
 - **Author Vendor:** Claude Code
 - **Reviewer:** Gemini (`architect/spec-challenge`, `reviewer/adversarial-diff-review`)
@@ -29,7 +29,14 @@
   - `e4eaeeef-2b20-4baf-9747-34820d469404`: planted defect (`split(100, 3)` loses one cent). `FAIL`, exit `1`; it named the lost remainder and the missing test.
   - After the fix the receipt was `stale`.
   - `14a4b341-34a0-4035-a629-b2f32c16d530`: `PASS`, exit `0`; the receipt was `current`.
-- **T7:** `human-hooks.patch` passed `tests/test_hooks.sh` in a throwaway clone (7 of 7). The human must apply it.
+- **T7:** the hook patch passed `tests/test_hooks.sh` in a throwaway clone (7 of 7). The human applied it on 2026-12-15 (commit `c06ba18`).
+
+## Audit Disposition
+
+- **audit-r1 (Gemini): FAIL, 1 blocking, 4 non-blocking.**
+  - Blocking, fixed: the runner's Engram save had no test. `tests/test_review_runner.sh` now covers saved content, both kinds, reviews without a verdict, and Engram failure.
+  - Fixed: stray test output, tier forwarding assertion, unwritable session marker test.
+  - Accepted: a commit whose own command text contains `engram save` suppresses the `S21.9` reminder. It fails open, and the module is now human-edited.
 
 ## Spec-Challenge Disposition
 
@@ -44,6 +51,7 @@
 | T0 | gemini | - | 02e22844-38fb-4dca-adfb-3b98ecb2b811 | - | 2026-12-15 |
 | T0-r2 | gemini | - | b9b928ee-5b93-4e9d-b0d1-3923e2b10724 | - | 2026-12-15 |
 | T0-r3 | gemini | - | f1015294-1733-4bd6-b9c3-73da71e2cbef | - | 2026-12-15 |
+| audit-r1 | gemini | - | 8ffc16d9-6dd9-4065-82f4-eaac34f955dd | - | 2026-12-15 |
 
 ## Prompt Versions
 
@@ -52,6 +60,7 @@
 | T0 | architect/spec-challenge@v2 | - | - | - | - |
 | T0-r2 | architect/spec-challenge@v2 | - | - | - | - |
 | T0-r3 | architect/spec-challenge@v2 | - | - | - | - |
+| audit-r1 | reviewer/adversarial-diff-review@v3 | - | - | - | FAIL |
 
 ## Durable Decisions & Rationale
 

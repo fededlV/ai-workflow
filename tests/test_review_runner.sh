@@ -140,7 +140,8 @@ run challenge demo
 limit_ok() { [ "$RC" -eq 9 ] && grep -Fq "REVIEW_ROUND_LIMIT" <<< "$ERR" && [ "$(calls)" = "$before" ]; }
 check "S21.3: the fourth consecutive failed round exits 9 without calling Gemini" limit_ok
 MOCK_RESPONSE="REVIEW_VERDICT: READY" run challenge demo --force-round
-check "S21.3: --force-round runs, and READY resets the failure count" jq -e '.verdict == "READY" and .failed_rounds == 0' "$STATE/challenge.json"
+reset_ok() { jq -e '.verdict == "READY" and .failed_rounds == 0' "$STATE/challenge.json" >/dev/null; }
+check "S21.3: --force-round runs, and READY resets the failure count" reset_ok
 
 before="$(calls)"
 usage_ok=1
@@ -254,6 +255,52 @@ printf 'run %s="hunter2hunter2"\n' "$key_name" > "$EV"
 try_secret "evidence" 2
 printf 'ok\n' > "$EV"
 check "S21.3: secrets in the diff or evidence block the audit before anything is written${secret_bad}" test -z "$secret_bad"
+
+# --- S21.8: completed reviews are saved to Engram; anything else is not ---
+mkdir -p "$TMP/ebin"
+cat > "$TMP/ebin/engram" << 'MOCK'
+#!/usr/bin/env bash
+[ -n "${MOCK_ENGRAM_FAIL:-}" ] && exit 3
+printf '%s\n' "$@" "cwd=$PWD" >> "$ENGRAM_CALLS"
+MOCK
+chmod +x "$TMP/ebin/engram"
+export ENGRAM_CALLS="$TMP/engram-calls"
+saving() { # saving <review args...> ; runs with the mock engram enabled
+    : > "$ENGRAM_CALLS"
+    AI_WORKFLOW_ENGRAM=on PATH="$TMP/ebin:$PATH" run "$@"
+}
+saved() { # saved <kind> <verdict> <prompt version>
+    grep -Fxq "sdlc/demo/$1" "$ENGRAM_CALLS" && grep -Fxq "demo: $1 $2" "$ENGRAM_CALLS" \
+        && grep -Fq "attempt $(jq -r .round "$STATE/$1.json")" "$ENGRAM_CALLS" && grep -Fq "$3" "$ENGRAM_CALLS" \
+        && grep -Fq "commit $(git rev-parse --short HEAD)" "$ENGRAM_CALLS" && grep -Fxq "cwd=$R" "$ENGRAM_CALLS" \
+        && ! grep -Eq "MODEL_OUTPUT|diff --git|uncommitted|You are" "$ENGRAM_CALLS"
+}
+MOCK_RESPONSE=$'MODEL_OUTPUT\nREVIEW_VERDICT: PASS' saving audit demo --evidence "$EV" --force-round
+audit_saved() { [ "$RC" -eq 0 ] && saved audit PASS reviewer/adversarial-diff-review@v3; }
+check "S21.8: an audit saves verdict, attempt, prompt and commit, without diff, prompt or model output" audit_saved
+AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$TMP/tel" MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV" --force-round
+set_field "$SPEC" Tier "Tier 2 (Feature)"
+AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$TMP/tel" MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV" --force-round
+set_field "$SPEC" Tier "Tier 3"
+check "S21.3: ai-delegate receives the spec's tier" test "$(jq -r .tier "$TMP/tel/telemetry.jsonl" | paste -sd,)" = "Tier 3,Tier 2"
+set_field "$SPEC" Status Draft
+MOCK_RESPONSE=$'MODEL_OUTPUT\nREVIEW_VERDICT: NOT_READY' saving challenge demo --force-round
+challenge_saved() { [ "$RC" -eq 1 ] && saved challenge NOT_READY architect/spec-challenge@v3; }
+check "S21.8: a NOT_READY challenge is saved too" challenge_saved
+none_ok=1
+MOCK_RESPONSE="no verdict" saving challenge demo --force-round
+{ [ "$RC" -eq 7 ] && [ ! -s "$ENGRAM_CALLS" ]; } || none_ok=0
+MOCK_FAIL=1 saving challenge demo --force-round
+{ [ "$RC" -eq 7 ] && [ ! -s "$ENGRAM_CALLS" ]; } || none_ok=0
+check "S21.8: reviews without a verdict save nothing" test "$none_ok" -eq 1
+fail_ok=1
+for pair in READY:0 NOT_READY:1; do
+    MOCK_ENGRAM_FAIL=1 MOCK_RESPONSE="REVIEW_VERDICT: ${pair%%:*}" saving challenge demo --force-round
+    { [ "$RC" -eq "${pair##*:}" ] && grep -Fq "WARN: ENGRAM_SYNC_SKIPPED" <<< "$ERR"; } || fail_ok=0
+done
+check "S21.8: an Engram failure warns and keeps the review's exit code" test "$fail_ok" -eq 1
+set_field "$SPEC" Status Approved
+git checkout -q -- "$HANDOFF"
 
 git stash -qu && set_field "$SPEC" "Baseline Commit" HEAD && git commit -qam rebase
 set_field "$SPEC" "Baseline Commit" "$(git rev-parse HEAD)"

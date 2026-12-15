@@ -205,7 +205,11 @@ gate "$(jq -cn --arg t "$T" '{transcript_path:$t}')"; quiet "missing session_id"
 gate '{"session_id":"q6","transcript_path":"/nonexistent"}'; quiet "missing transcript"
 AI_WORKFLOW_ENGRAM=off sess q7; quiet "engram off"
 printf 'not json\n[]\n{"message":5}\n' > "$T"; sess q8; quiet "unknown format"
-check "S21.9: saved, failed, unrelated, unknown and disabled cases stay silent" test "$quiet_ok" -eq 1
+: > "$T"; call Bash "$commit_cmd"
+mv .git/ai-workflow/sessions "$TMP/sessions" && : > .git/ai-workflow/sessions
+sess q9; quiet "unwritable marker"
+rm .git/ai-workflow/sessions && mv "$TMP/sessions" .git/ai-workflow/sessions
+check "S21.9: saved, failed, unrelated, unknown, unwritable and disabled cases stay silent" test "$quiet_ok" -eq 1
 
 : > "$T"; call mcp__engram__mem_save ""; call Bash "$commit_cmd"
 sess r1; check "S21.9: a save before the last commit does not count" blocks "mem_save"
