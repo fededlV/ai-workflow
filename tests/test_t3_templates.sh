@@ -136,7 +136,7 @@ for pair in "refactor:refactor.md" "audit:audit.md" "migration:migration.md" "in
         continue
     fi
     expected="$TMP_DIR/.expected-$vtype.md"
-    sed -e "s/<change-slug>/$slug/g" -e "s/<change>/$slug/g" -e "s/<date>/$today/g" \
+    sed -e "s/<change-slug>/$slug/g" -e "s/<change>/$slug/g" -e "s/<date>/$today/g" -e "s/<baseline-commit>/none/g" \
         "$REPO_ROOT/templates-optional/spec-variants/$vfile" > "$expected" 2>/dev/null || true
     if [ ! -f "$expected" ] || ! cmp -s "$expected" "$TMP_DIR/specs/$slug/spec.md"; then
         fail "S1.3: generated spec for --type $vtype does not byte-match $vfile"
@@ -153,6 +153,36 @@ if [ "$rc_missing" -ne 2 ] || [ "$rc_invalid" -ne 2 ]; then
 fi
 if [ "$var_ok" -eq 1 ]; then
     pass "S1.3: all 5 brownfield variants byte-match and usage errors exit 2"
+fi
+
+# 7b. Spec 021 S21.1: every new spec opts in to review gates and records its baseline
+gate_ok=1
+GATE_REPO="$(cd "$(mktemp -d)" && pwd -P)"
+git init -q "$GATE_REPO"
+(cd "$GATE_REPO" && "$AI_WF" new-spec unborn >/dev/null)
+grep -Fxq -- '- **Baseline Commit:** `none`' "$GATE_REPO/specs/unborn/spec.md" || { fail "S21.1: repository without commits should record 'none'"; gate_ok=0; }
+git -C "$GATE_REPO" -c user.email=t@example.com -c user.name=T commit -q --allow-empty -m init
+gate_head="$(git -C "$GATE_REPO" rev-parse HEAD)"
+for vtype in feature refactor audit migration incident deprecation; do
+    (cd "$GATE_REPO" && "$AI_WF" new-spec "g-$vtype" --type "$vtype" >/dev/null)
+    f="$GATE_REPO/specs/g-$vtype/spec.md"
+    if [ "$(grep -Fxc -- '- **Review Gate:** `auto`' "$f")" -ne 1 ] \
+        || [ "$(grep -Fxc -- "- **Baseline Commit:** \`$gate_head\`" "$f")" -ne 1 ]; then
+        fail "S21.1: --type $vtype lacks Review Gate or Baseline Commit"
+        gate_ok=0
+    fi
+done
+mkdir -p "$GATE_REPO/specs/_template"
+printf '# Old\n\n- **Tier:** `Tier 2`\n- **Status:** `Draft`\n- **Created:** `<date>`\n' > "$GATE_REPO/specs/_template/spec.md"
+(cd "$GATE_REPO" && "$AI_WF" new-spec from-old >/dev/null)
+if ! grep -Fxq -- '- **Review Gate:** `auto`' "$GATE_REPO/specs/from-old/spec.md" \
+    || ! grep -Fxq -- "- **Baseline Commit:** \`$gate_head\`" "$GATE_REPO/specs/from-old/spec.md"; then
+    fail "S21.1: project templates that predate the fields should still receive them"
+    gate_ok=0
+fi
+rm -rf "$GATE_REPO"
+if [ "$gate_ok" -eq 1 ]; then
+    pass "S21.1: new-spec writes Review Gate and Baseline Commit for every type, with 'none' fallback and old project templates"
 fi
 
 # 8. Spec 001 S1.4: Non-destructive bootstrap preserves custom Makefile and AGENTS.md

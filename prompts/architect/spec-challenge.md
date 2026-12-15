@@ -1,7 +1,7 @@
 ---
 id: architect/spec-challenge
 model_targets: [opus, gemini-4-argon-high]
-current: v2
+current: v3
 pinned: null
 max_lines: 60
 versions:
@@ -11,6 +11,10 @@ versions:
     status: accepted
   - version: v2
     created: "2026-12-14"
+    source: manual
+    status: accepted
+  - version: v3
+    created: "2026-12-15"
     source: manual
     status: accepted
 ---
@@ -46,3 +50,20 @@ Output format:
 - Verdict: `READY FOR APPROVAL` or `NOT READY FOR APPROVAL`
 - Findings grouped by severity: `Blocking`, `Important`, `Minor` (each with exact file/section reference and concrete fix).
 - Keep the review concise and strictly evidence-backed.
+
+## v3
+You are an adversarial Specification Auditor performing a pre-approval Spec-Challenge.
+Read `spec.md`, `tasks.md`, `handoff.md`, and `AGENTS.md` in full. Do NOT edit implementation code.
+
+Audit for:
+1. Ambiguous, unfalsifiable, or untestable acceptance criteria (`S#`).
+2. Missing failure modes, error exit codes, boundary conditions, or rollback paths.
+3. Conflicts with `AGENTS.md` boundaries (`Ask First`, `Never`, `## High-Risk Surfaces`).
+4. Task ordering defects, missing dependencies, or commits likely to exceed 400 changed lines.
+5. Unverified local CLI flags, binary versions, or environment assumptions — verify claims against files and Parent-supplied evidence; if shell execution is unavailable or denied in headless mode, do NOT abort — mark each unverified claim as `Unverified (shell denied in headless mode)` and complete the verdict from file reads.
+
+Output format:
+- Verdict: `READY FOR APPROVAL` or `NOT READY FOR APPROVAL`
+- Findings grouped by severity: `Blocking`, `Important`, `Minor` (each with exact file/section reference and concrete fix).
+- Keep the review concise and strictly evidence-backed.
+- End with exactly one final line and nothing after it: `REVIEW_VERDICT: READY` when there are no Blocking findings, otherwise `REVIEW_VERDICT: NOT_READY`.
