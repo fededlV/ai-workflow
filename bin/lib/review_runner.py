@@ -9,7 +9,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +18,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import engram_sync  # noqa: E402
+from secret_scan import scan_text  # noqa: E402
+
+BIN = Path(__file__).resolve().parent.parent
+PROMPTS = {"challenge": "architect/spec-challenge", "audit": "reviewer/adversarial-diff-review"}
 KINDS = ("challenge", "audit")
 PASSING = {"challenge": "READY", "audit": "PASS"}
 VERDICTS = {"challenge": ("READY", "NOT_READY"), "audit": ("PASS", "FAIL")}
@@ -224,6 +229,124 @@ def is_locked(spec: Spec, kind: str) -> bool:
     return False
 
 
+def refuse_secrets(findings: list[dict[str, object]]) -> None:
+    if findings:
+        places = ", ".join(f"{f['file']}:{f['line']} {f['rule']}" for f in findings[:10])
+        raise ReviewError(f"REVIEW_SECRET_DETECTED: nothing was sent ({places})")
+
+
+def scan_spec_files(spec: Spec) -> None:
+    findings: list[dict[str, object]] = []
+    for name, text in (("spec.md", spec.spec_text), ("tasks.md", spec.tasks_text), ("handoff.md", spec.handoff_text)):
+        findings += scan_text(text, f"specs/{spec.slug}/{name}")
+    refuse_secrets(findings)
+
+
+def parse_verdict(kind: str, text: str) -> str | None:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for verdict in VERDICTS[kind]:
+        if lines and lines[-1] == f"REVIEW_VERDICT: {verdict}":
+            return verdict
+    return None
+
+
+def record_verdict(spec: Spec, task: str, verdict: str) -> None:
+    """Write the verdict to the Findings column of the attempt's Prompt Versions row."""
+    path = spec.directory / "handoff.md"
+    lines = path.read_text(encoding="utf-8").split("\n")
+    section = ""
+    for idx, line in enumerate(lines):
+        if line.startswith("## "):
+            section = line
+        elif "Prompt Versions" in section and re.match(rf"\|\s*{re.escape(task)}\s*\|", line):
+            cells = line.strip().strip("|").split("|")
+            cells[-1] = f" {verdict} "
+            lines[idx] = f"|{'|'.join(cells)}|"
+            atomic_write(path, "\n".join(lines).encode(), path.stat().st_mode & 0o777)
+            return
+    print(f"WARN: no Prompt Versions row for {task}; verdict not recorded in handoff.md", file=sys.stderr)
+
+
+def delegate(spec: Spec, kind: str, task: str, prompt: str, allow_read: list[Path]) -> str:
+    cmd = [str(BIN / "ai-delegate"), "gemini", "--prompt-id", PROMPTS[kind], "--spec", spec.slug]
+    cmd += ["--task", task, "--tier", spec.tier]
+    for path in allow_read:
+        cmd += ["--allow-read", str(path)]
+    env = {k: v for k, v in os.environ.items() if k != "AI_WORKFLOW_SPECS_DIR"}
+    res = subprocess.run([*cmd, "--", prompt], cwd=spec.repo.top, env=env, stdout=subprocess.PIPE, text=True)
+    if res.returncode != 0:
+        raise ReviewError(f"REVIEW_DELEGATE_FAILED: ai-delegate exited {res.returncode}", 7)
+    return res.stdout
+
+
+def prompt_version(kind: str) -> str:
+    cmd = [str(BIN / "ai-workflow"), "prompts", "resolve", PROMPTS[kind], "--meta"]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise ReviewError(f"cannot resolve prompt {PROMPTS[kind]}")
+    return res.stdout.strip()
+
+
+def sync_review(spec: Spec, kind: str, receipt: Receipt, prompt: str) -> None:
+    if not engram_sync.enabled():
+        return
+    try:
+        commit = run_git(spec.repo.top, "rev-parse", "--short", "HEAD").decode().strip()
+    except ReviewError:
+        commit = "none"
+    content = (
+        f"**What**: Gemini {kind} of spec {spec.slug}: {receipt.verdict} (attempt {receipt.round}).\n"
+        f"**Where**: specs/{spec.slug}/ at commit {commit}, prompt {prompt}.\n"
+        f"**Learned**: {receipt.failed_rounds} consecutive round(s) without a pass."
+    )
+    engram_sync.save(spec.repo.top, f"sdlc/{spec.slug}/{kind}", f"{spec.slug}: {kind} {receipt.verdict}", content)
+
+
+def prepare_challenge(spec: Spec, number: int) -> tuple[str, list[Path], str]:
+    prompt = (
+        f"Spec-Challenge attempt {number} of {spec.directory}/spec.md, {spec.directory}/tasks.md and "
+        f"{spec.directory}/handoff.md against {spec.repo.top}/AGENTS.md and the current code. "
+        "Parent evidence and earlier dispositions, if any, are in handoff.md. Classify as Blocking only defects "
+        "that would make the implementation wrong, unsafe or untestable."
+    )
+    return prompt, [], challenge_hash(spec)
+
+
+def cmd_review(slug: str, kind: str, required_status: str, force: bool) -> int:
+    repo = Repo.find(Path.cwd())
+    with review_lock(Spec.load(repo, slug), kind):
+        spec = Spec.load(repo, slug)
+        if not spec.tier:
+            raise ReviewError("the Tier line must name exactly one of Tier 2 or Tier 3")
+        if spec.status != required_status:
+            raise ReviewError(f"{kind} requires Status: {required_status} (found {spec.status or 'none'})")
+        previous, _ = read_receipt(spec, kind)
+        failed = previous.failed_rounds if previous else 0
+        if failed >= MAX_FAILED_ROUNDS and not force:
+            raise ReviewError(
+                f"REVIEW_ROUND_LIMIT: {failed} consecutive {kind} rounds without {PASSING[kind]}. "
+                "Ask the human how to proceed; --force-round allows one more round.",
+                9,
+            )
+        attempts = [number for number, _ in spec.table_rows(kind)]
+        number = max([0, previous.round if previous else 0, *attempts]) + 1
+        task = f"{kind}-r{number}"
+        scan_spec_files(spec)
+        prompt, allow_read, digest = prepare_challenge(spec, number)
+        version = prompt_version(kind)
+        text = delegate(spec, kind, task, prompt, allow_read)
+        print(text, end="" if text.endswith("\n") else "\n")
+        verdict = parse_verdict(kind, text)
+        if verdict is None:
+            raise ReviewError("REVIEW_VERDICT_MISSING: the last line is not a valid REVIEW_VERDICT", 7)
+        passed = verdict == PASSING[kind]
+        receipt = Receipt(verdict, digest, number, 0 if passed else failed + 1)
+        write_receipt(spec, kind, receipt, version)
+        record_verdict(spec, task, verdict)
+        sync_review(spec, kind, receipt, version)
+        return 0 if passed else 1
+
+
 def cmd_status(spec: Spec) -> int:
     for kind in KINDS:
         receipt, corrupt = read_receipt(spec, kind)
@@ -243,8 +366,13 @@ def main(argv: list[str]) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     status = sub.add_parser("status", help="Show whether each review receipt matches the current content")
     status.add_argument("slug")
+    challenge = sub.add_parser("challenge", help="Run the Spec-Challenge of a Draft spec with Gemini")
+    challenge.add_argument("slug")
+    challenge.add_argument("--force-round", action="store_true", help="One round past the limit; only when the human asks")
     args = parser.parse_args(argv)
     try:
+        if args.command == "challenge":
+            return cmd_review(args.slug, "challenge", "Draft", args.force_round)
         spec = Spec.load(Repo.find(Path.cwd()), args.slug)
         return cmd_status(spec)
     except ReviewError as exc:
