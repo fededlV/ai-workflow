@@ -30,8 +30,9 @@ def warn(message: str) -> None:
 
 def review_due(spec: rr.Spec, kind: str) -> bool:
     """Return whether the current content has no receipt. Raises ReviewError when it cannot be reviewed."""
+    current = rr.content_hash(spec, kind)  # first, so a spec that cannot be reviewed is skipped, not blocked
     receipt, _ = rr.read_receipt(spec, kind)
-    return receipt is None or receipt.content_sha256 != rr.content_hash(spec, kind)
+    return receipt is None or receipt.content_sha256 != current
 
 
 def audit_passed(spec: rr.Spec) -> bool:

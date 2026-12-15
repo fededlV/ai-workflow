@@ -121,6 +121,21 @@ skip_ok() { blocks "audit demo" && grep -Fq "WARN" <<< "$ERR" && grep -Fq "aaa" 
 check "S21.7: one unusable spec is skipped with a warning and the rest are still checked" skip_ok
 rm -r specs/aaa
 
+mk_spec aab "Tier 2" Approved Verify
+unreviewable_ok=1
+for baseline in none missing-commit snapshot; do # no baseline, unresolvable, and no changes since the baseline
+    set_field specs/aab/spec.md "Baseline Commit" "$baseline"
+    if [ "$baseline" = snapshot ]; then
+        tree="$(export GIT_INDEX_FILE="$TMP/snapshot-index"; git add -A && git write-tree)"
+        git branch -f snapshot "$(git commit-tree "$tree" -m snapshot)"
+    fi
+    gate
+    { blocks "audit demo" && grep -Fq "skipped aab" <<< "$ERR"; } || { unreviewable_ok=0; printf 'not skipped: %s\n' "$baseline" >&2; }
+done
+check "S21.7: a spec in Verify whose diff cannot be built is skipped with a warning" test "$unreviewable_ok" -eq 1
+rm -r specs/aab
+git branch -qD snapshot
+
 MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit demo --evidence "$TMP/ev"
 gate; check "S21.7: a current FAIL lets Claude report findings" silent
 set_field specs/demo/handoff.md "Current Phase" Complete
