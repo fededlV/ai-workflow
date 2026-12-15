@@ -1,0 +1,51 @@
+# Handoff Log: `021-automated-review-gates-and-engram-sync`
+
+- **Current Phase:** `Build`
+- **Risk Tier:** Tier 3 (Critical)
+- **Author Vendor:** Claude Code
+- **Reviewer:** Gemini (`architect/spec-challenge`, `reviewer/adversarial-diff-review`)
+
+## Parent Evidence (2026-12-15)
+
+- `agy` read probes in a throwaway repository, `plan` mode with `deny: ["command(*)"]`:
+  - `869b6a5a-a9ba-42ef-a30f-36a32d2869c1`: root file plus `.git/` file, no allow rule: `SUCCESS`, empty response, `read_file` denied, exit `0`.
+  - `31bd6863-663d-4958-9e26-fa9c20cc628a`: root file, no allow rule: content returned.
+- Labelled sequential probes (`<G>` is the absolute `.git/ai-workflow` path):
+  - `31e99586-52d4-41a0-9efc-bd5537a350ea`, `{"permissions":{"allow":[],"deny":["command(*)"]}}`, read `<G>/diff.patch`: `{"status":"SUCCESS","response":"",...,"denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}`.
+  - `72aa5abf-bb8b-4256-9a03-8b975d402f9a`, `{"permissions":{"allow":["read_file(<G>/diff.patch)","read_file(<G>/ev.txt)"],"deny":["command(*)"]}}`, read both: `{"status":"SUCCESS","response":"TOKEN_GITDIR_7741\nE_5520\n",...}` with no `denied_actions` key.
+  - `18e01b4c-b2a1-490a-a862-6d4f008878ed`, shell attempt with `command(*)` denied: `response` is `DENIED`, with no `denied_actions` key.
+- A 131,000-byte argv string passed; 131,072 bytes failed with `E2BIG`.
+- `engram save` usage: `engram save <title> <content> [--type TYPE] [--project PROJECT] [--scope SCOPE] [--topic TOPIC_KEY] [--org ORG]`.
+- `printf '{"cwd":"<repo>"}' | engram hook resolve-hook-project` printed `{"project":"ai-workflow","project_path":"<repo>","project_source":"git_remote"}`, exit `0`.
+- Existing `Stop` entry in `~/.claude/settings.json`: `{"matcher":"","hooks":[{"type":"command","command":"gentle-ai review stop-hook --agent claude-code","timeout":60}]}`.
+- The highest existing ADR is `0006`.
+- Two `engram save --topic` calls with the same topic returned the same ID and left one observation.
+
+## Spec-Challenge Disposition
+
+- **Round 1 (Gemini): NOT READY, 4 blocking, 5 important, 4 minor.** All accepted. Main changes: `Complete` no longer diffs or checks staleness; labelled permission probes recorded; repeatable and sanitized `--allow-read`; attempt IDs separated from round counts; a current `FAIL` no longer triggers a re-run; gate script protected; T4 and T6 split.
+- **Round 2 (Gemini): NOT READY, 2 blocking, 5 important, 5 minor.** All accepted. Main changes: `Complete` requires an explicit `PASS`, locally or in `handoff.md`; diff markers are removed before secret scanning; global and per-spec exemptions separated; hook files validated before any write; closure saves run last with one shared budget; evidence kept outside the repository.
+- **Round 3 (Gemini): READY FOR APPROVAL, 0 blocking, 2 important, 3 minor.** All folded in afterwards; these last edits were not re-challenged. Approved by the human on 2026-12-15.
+
+## Delegation Sessions
+
+| Task | Agent | Model | Session ID | Worktree | Updated |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| T0 | gemini | - | 02e22844-38fb-4dca-adfb-3b98ecb2b811 | - | 2026-12-15 |
+| T0-r2 | gemini | - | b9b928ee-5b93-4e9d-b0d1-3923e2b10724 | - | 2026-12-15 |
+| T0-r3 | gemini | - | f1015294-1733-4bd6-b9c3-73da71e2cbef | - | 2026-12-15 |
+
+## Prompt Versions
+
+| Task | Prompt ID@Version | Builder Model | Verifier Model | RDD Receipt | Findings |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| T0 | architect/spec-challenge@v2 | - | - | - | - |
+| T0-r2 | architect/spec-challenge@v2 | - | - | - | - |
+| T0-r3 | architect/spec-challenge@v2 | - | - | - | - |
+
+## Durable Decisions & Rationale
+
+| Date | Actor | Decision | Rationale / Tradeoff | Ref |
+| :--- | :--- | :--- | :--- | :--- |
+| 2026-12-15 | Claude Code (proposed) | The hook requests the review; it does not call Gemini | Reviews take minutes, need parent evidence, and must be visible | spec.md §1 |
+| 2026-12-15 | Claude Code (proposed) | Opt-in through a spec field | Keeps existing approved specs silent and makes sending code to Gemini explicit | S21.1 |
