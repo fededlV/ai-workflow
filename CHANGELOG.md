@@ -3,6 +3,11 @@
 All notable changes to `ai-workflow` are documented in this file following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Changed
+- **Headless `agy` `plan`-mode zero-shell permissions & non-`SUCCESS` diagnostics (`specs/020`):**
+  - `bin/ai-delegate` now passes session-scoped `--settings '{"permissions":{"allow":[],"deny":["command(*)"]}}'` when invoking `agy` (`gemini`) in `plan` mode, preventing headless *Ask* soft-denies from triggering `CancelCascadeInvocation` and neutralizing inherited global/project shell grants without touching `~/.gemini/antigravity-cli/settings.json` or using `--dangerously-skip-permissions`.
+  - `bin/ai-delegate` now fails closed with exit code `7` (`DELEGATE_STATUS_ERROR` on `stderr`, empty `stdout` when `.response` is empty) whenever a delegated CLI returns a non-empty JSON `.status` other than `"SUCCESS"`.
+  - Bumped `prompts/architect/spec-challenge.md` to `v2` with Parent-evidence verification guidance and an explicit `Unverified (shell denied in headless mode)` fallback.
 
 ## [3.3.0] - 2026-12-10
 ### Added

@@ -53,6 +53,13 @@ OPTIONS:
   --tier <1|2|3>                   Optional workflow tier recorded in local telemetry
   --findings <int>                 Optional verifier findings count recorded in local telemetry
   -h, --help                       Show this help
+
+EXIT CODES:
+  0  Success
+  2  Usage or untrusted-input error
+  5  Missing handoff.md for --spec
+  7  Delegated CLI returned a non-SUCCESS JSON status (DELEGATE_STATUS_ERROR)
+  8  Git worktree conflict
 EOF
 }
 
@@ -426,6 +433,9 @@ else
     [ -n "$MODEL" ] && CMD+=(--model "$MODEL")
     [ -n "$EFFORT" ] && CMD+=(--effort "$EFFORT")
     CMD+=(--mode "$AGY_MODE")
+    if [ "$RESOLVED_ROLE_MODE" = "plan" ]; then
+        CMD+=(--settings '{"permissions":{"allow":[],"deny":["command(*)"]}}')
+    fi
     [ -n "$RESUME_SESSION_ID" ] && CMD+=(--conversation "$RESUME_SESSION_ID")
     SYS_CONTENT="$(cat "$SYS_PROMPT_TMP")"
     if [ -n "$USER_PROMPT" ]; then
@@ -575,6 +585,18 @@ RAW_OUT="$(cd "$EXEC_CWD" && "${CMD[@]}")" || CLI_RC=$?
 
 EXTRACTED_ID="$(printf '%s' "$RAW_OUT" | jq -r '.session_id // .conversation_id // .conversationId // empty' 2>/dev/null || true)"
 EXTRACTED_TEXT="$(printf '%s' "$RAW_OUT" | jq -r '.result // .response // .text // empty' 2>/dev/null || true)"
+EXTRACTED_STATUS="$(printf '%s' "$RAW_OUT" | jq -r '.status // empty' 2>/dev/null || true)"
+EXTRACTED_ERROR="$(printf '%s' "$RAW_OUT" | jq -r 'if .error == null or .error == "" then "none" elif (.error | type) == "string" then .error else (.error | tojson) end' 2>/dev/null | tr '\r\n' '  ' | tr -d '\000-\037' || true)"
+EXTRACTED_ERROR="${EXTRACTED_ERROR:-none}"
+
+STATUS_FAILED=0
+if [ -n "$EXTRACTED_STATUS" ] && [ "$EXTRACTED_STATUS" != "SUCCESS" ]; then
+    STATUS_FAILED=1
+    printf 'DELEGATE_STATUS_ERROR: status=%s error=%s\n' "$EXTRACTED_STATUS" "$EXTRACTED_ERROR" >&2
+    if [ "$CLI_RC" -eq 0 ]; then
+        CLI_RC=7
+    fi
+fi
 
 if [ -z "$EXTRACTED_ID" ]; then
     printf 'WARN: SESSION_ID_MISSING\n' >&2
@@ -586,7 +608,7 @@ record_telemetry "$CLI_RC"
 
 if [ -n "$EXTRACTED_TEXT" ]; then
     printf '%s\n' "$EXTRACTED_TEXT"
-else
+elif [ "$STATUS_FAILED" -eq 0 ]; then
     printf '%s\n' "$RAW_OUT"
 fi
 
