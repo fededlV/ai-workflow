@@ -73,7 +73,7 @@ COMMANDS:
                                           Validate or run golden-set prompt evaluations
     prompts check-boundary <base-ref>     Verify git diff touches only prompts/**
     sync-links [--dry-run] [--force-backup] [--backup-dir <dir>] [--with-hooks]
-                                          Idempotently sync repo binaries, skills, rule blocks, and (opt-in) PreToolUse hooks into $HOME
+                                          Idempotently sync repo binaries, skills, rule blocks, and (opt-in) PreToolUse/Stop hooks into $HOME
     version | --version | -v              Print the installed ai-workflow version
     help | --help | -h                    Display this help message
 

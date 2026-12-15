@@ -20,7 +20,8 @@ Inspect the repository's `AGENTS.md` (`## High-Risk Surfaces`) and classify the 
 2. Express every acceptance criterion (`S#`) as falsifiable `Given / When / Then` assertions with exact exit codes, outputs, or persisted state.
 3. Slice `tasks.md` bottom-up into reviewable vertical commits (`<= 400` authored changed lines each) with explicit verification commands and risk tiers.
 4. Record architectural tradeoffs in `docs/adr/NNNN-<slug>.md` using `architect/adr-draft`.
-5. **Approval Stop Gate:** Leave `Status: Draft` until the human explicitly approves; never self-approve a specification.
+5. **Spec-Challenge (Tier 3):** When the draft is complete, set `Current Phase: Challenge` in `handoff.md` and run `ai-workflow review challenge <slug>`. Address the findings and repeat until `READY`; after 3 failed rounds, ask the human.
+6. **Approval Stop Gate:** Leave `Status: Draft` until the human explicitly approves; never self-approve a specification.
 
 ## 3. Brownfield Entry-Mode Routing
 

@@ -25,6 +25,12 @@
 
 - **T3 correction to A5/S21.8 (after approval):** `resolve-hook-project` prints `{}` for a repository without memories (seen in throwaway repositories and one real one), so first saves would always have been skipped. The module now lets `engram save` detect the project from the working directory. The observable result in S21.8 is unchanged.
 
+- **Live proof (S21.11), throwaway repository, `agy` 1.5.30, `adversarial-diff-review@v3`:**
+  - `e4eaeeef-2b20-4baf-9747-34820d469404`: planted defect (`split(100, 3)` loses one cent). `FAIL`, exit `1`; it named the lost remainder and the missing test.
+  - After the fix the receipt was `stale`.
+  - `14a4b341-34a0-4035-a629-b2f32c16d530`: `PASS`, exit `0`; the receipt was `current`.
+- **T7:** `human-hooks.patch` passed `tests/test_hooks.sh` in a throwaway clone (7 of 7). The human must apply it.
+
 ## Spec-Challenge Disposition
 
 - **Round 1 (Gemini): NOT READY, 4 blocking, 5 important, 4 minor.** All accepted. Main changes: `Complete` no longer diffs or checks staleness; labelled permission probes recorded; repeatable and sanitized `--allow-read`; attempt IDs separated from round counts; a current `FAIL` no longer triggers a re-run; gate script protected; T4 and T6 split.

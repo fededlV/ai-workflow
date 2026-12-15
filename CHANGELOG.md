@@ -3,7 +3,16 @@
 All notable changes to `ai-workflow` are documented in this file following [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+### Added
+- **Automated cross-vendor reviews and Engram saves (`specs/021`):**
+  - `ai-workflow review challenge|audit|status` runs Gemini's Spec-Challenge and adversarial audit, with secret scanning, content-bound receipts, and a limit of 3 consecutive failed rounds.
+  - A Claude Code `Stop` hook (`--with-hooks`) asks for the review that is due on specs with `Review Gate: auto`, which `new-spec` now adds together with `Baseline Commit`.
+  - Review verdicts and completed specs are saved to the repository's Engram project. `AI_WORKFLOW_REVIEW_GATE=off` and `AI_WORKFLOW_ENGRAM=off` disable each part.
+  - `ai-delegate --allow-read` lets `gemini` in `plan` mode read exact files in `<git-common-dir>/ai-workflow/`.
+
 ### Changed
+- **`ai-delegate` rejects reviews that did not happen (`specs/021`):** A `SUCCESS` envelope with an empty response or a denied `read_file` now exits `7` (`EMPTY_RESPONSE`, `READ_DENIED`) instead of `0`.
+- `architect/spec-challenge` and `reviewer/adversarial-diff-review` are now `v3` and end with a `REVIEW_VERDICT` line.
 - **Headless `agy` `plan`-mode zero-shell permissions & non-`SUCCESS` diagnostics (`specs/020`):**
   - `bin/ai-delegate` now passes session-scoped `--settings '{"permissions":{"allow":[],"deny":["command(*)"]}}'` when invoking `agy` (`gemini`) in `plan` mode, preventing headless *Ask* soft-denies from triggering `CancelCascadeInvocation` and neutralizing inherited global/project shell grants without touching `~/.gemini/antigravity-cli/settings.json` or using `--dangerously-skip-permissions`.
   - `bin/ai-delegate` now fails closed with exit code `7` (`DELEGATE_STATUS_ERROR` on `stderr`, empty `stdout` when `.response` is empty) whenever a delegated CLI returns a non-empty JSON `.status` other than `"SUCCESS"`.
