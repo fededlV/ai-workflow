@@ -50,6 +50,7 @@ OPTIONS:
   --dry-run                        Print compiled command without executing or mutating handoff.md
   --record-only                    Record session in handoff.md without invoking external CLI
   --mock-session-id <id>           Session ID used with --record-only
+  --allow-read <path>              Let gemini plan mode read one file in <git-common-dir>/ai-workflow/ (repeatable)
   --tier <1|2|3>                   Optional workflow tier recorded in local telemetry
   --findings <int>                 Optional verifier findings count recorded in local telemetry
   -h, --help                       Show this help
@@ -58,7 +59,7 @@ EXIT CODES:
   0  Success
   2  Usage or untrusted-input error
   5  Missing handoff.md for --spec
-  7  Delegated CLI returned a non-SUCCESS JSON status (DELEGATE_STATUS_ERROR)
+  7  Delegated CLI failed, returned no response, or could not read a file (DELEGATE_STATUS_ERROR)
   8  Git worktree conflict
 EOF
 }
@@ -87,6 +88,7 @@ DRY_RUN="0"
 RECORD_ONLY="0"
 MOCK_SESSION_ID=""
 UNTRUSTED_FILE=""
+ALLOW_READ=()
 TIER_LEVEL=""
 FINDINGS_COUNT=""
 PROMPT_PARTS=()
@@ -135,6 +137,9 @@ while [ $# -gt 0 ]; do
         --untrusted-file)
             [ $# -ge 2 ] || usage_error "--untrusted-file requires a file path"
             UNTRUSTED_FILE="$2"; shift 2 ;;
+        --allow-read)
+            [ $# -ge 2 ] || usage_error "--allow-read requires a file path"
+            ALLOW_READ+=("$2"); shift 2 ;;
         --tier)
             [ $# -ge 2 ] || usage_error "--tier requires a value (1|2|3)"
             [[ "$2" =~ ^[123]$ ]] || usage_error "invalid --tier '$2' (expected 1, 2, or 3)"
@@ -320,6 +325,34 @@ else
     AGY_MODE="plan"
 fi
 
+# Zero-shell settings for agy plan mode. --allow-read grants exact files only, validated before any side effect.
+AGY_PLAN_SETTINGS='{"permissions":{"allow":[],"deny":["command(*)"]}}'
+if [ "${#ALLOW_READ[@]}" -gt 0 ]; then
+    if [ "$AGENT" != "gemini" ] || [ "$RESOLVED_ROLE_MODE" != "plan" ]; then
+        usage_error "--allow-read is only valid for gemini in plan mode"
+    fi
+    GIT_COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
+        || usage_error "--allow-read requires a git repository"
+    AGY_PLAN_SETTINGS="$(python3 -I -B - "$GIT_COMMON_DIR" "${ALLOW_READ[@]}" << 'PYEOF'
+import json, re, sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve() / "ai-workflow"
+rules = []
+for raw in sys.argv[2:]:
+    path = Path(raw).resolve()
+    if not path.is_file() or root not in path.parents:
+        print(f"USAGE_ERROR: --allow-read must be a regular file inside {root}: {raw!r}", file=sys.stderr)
+        raise SystemExit(2)
+    if re.search(r"[()*?\[\]\x00-\x1f\x7f]", str(path)):
+        print(f"USAGE_ERROR: --allow-read path contains permission-rule metacharacters: {raw!r}", file=sys.stderr)
+        raise SystemExit(2)
+    rules.append(f"read_file({path})")
+print(json.dumps({"permissions": {"allow": rules, "deny": ["command(*)"]}}, separators=(",", ":")))
+PYEOF
+)"
+fi
+
 # Validate --untrusted-file BEFORE worktree creation (fail fast, zero side effects)
 UNTRUSTED_BLOCK=""
 if [ -n "$UNTRUSTED_FILE" ]; then
@@ -434,7 +467,7 @@ else
     [ -n "$EFFORT" ] && CMD+=(--effort "$EFFORT")
     CMD+=(--mode "$AGY_MODE")
     if [ "$RESOLVED_ROLE_MODE" = "plan" ]; then
-        CMD+=(--settings '{"permissions":{"allow":[],"deny":["command(*)"]}}')
+        CMD+=(--settings "$AGY_PLAN_SETTINGS")
     fi
     [ -n "$RESUME_SESSION_ID" ] && CMD+=(--conversation "$RESUME_SESSION_ID")
     SYS_CONTENT="$(cat "$SYS_PROMPT_TMP")"
@@ -581,13 +614,26 @@ fi
 
 # Real execution
 CLI_RC=0
-RAW_OUT="$(cd "$EXEC_CWD" && "${CMD[@]}")" || CLI_RC=$?
+RAW_OUT="$(cd "$EXEC_CWD" && AI_WORKFLOW_DELEGATED=1 "${CMD[@]}")" || CLI_RC=$?
 
 EXTRACTED_ID="$(printf '%s' "$RAW_OUT" | jq -r '.session_id // .conversation_id // .conversationId // empty' 2>/dev/null || true)"
 EXTRACTED_TEXT="$(printf '%s' "$RAW_OUT" | jq -r '.result // .response // .text // empty' 2>/dev/null || true)"
 EXTRACTED_STATUS="$(printf '%s' "$RAW_OUT" | jq -r '.status // empty' 2>/dev/null || true)"
 EXTRACTED_ERROR="$(printf '%s' "$RAW_OUT" | jq -r 'if .error == null or .error == "" then "none" elif (.error | type) == "string" then .error else (.error | tojson) end' 2>/dev/null | tr '\r\n' '  ' | tr -d '\000-\037' || true)"
 EXTRACTED_ERROR="${EXTRACTED_ERROR:-none}"
+
+# A SUCCESS envelope without a response, or with a denied file read, is not a completed review.
+if [ "$EXTRACTED_STATUS" = "SUCCESS" ]; then
+    if printf '%s' "$RAW_OUT" | jq -e 'any(.denied_actions[]?; .action == "read_file")' >/dev/null 2>&1; then
+        EXTRACTED_STATUS="READ_DENIED"
+    fi
+    if [ -z "${EXTRACTED_TEXT//[[:space:]]/}" ]; then
+        EXTRACTED_STATUS="EMPTY_RESPONSE"
+    fi
+    if [ "$EXTRACTED_STATUS" != "SUCCESS" ]; then
+        EXTRACTED_TEXT=""
+    fi
+fi
 
 STATUS_FAILED=0
 if [ -n "$EXTRACTED_STATUS" ] && [ "$EXTRACTED_STATUS" != "SUCCESS" ]; then
