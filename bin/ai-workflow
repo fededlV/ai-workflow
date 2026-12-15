@@ -56,6 +56,11 @@ COMMANDS:
     upgrade [path] [--dry-run] [--packs <csv>]
                                           Non-destructively upgrade a project manifest and additive templates to current VERSION
     new-spec <slug> [--type <kind>]       Create a new change specification (feature|refactor|audit|migration|incident|deprecation)
+    review challenge <slug> [--force-round]
+                                          Run the cross-vendor Spec-Challenge of a Draft spec with Gemini
+    review audit <slug> --evidence <file> [--force-round]
+                                          Run the cross-vendor adversarial audit of an Approved spec with Gemini
+    review status <slug>                  Show whether each review receipt matches the current content
     status [path]                         Inspect workflow status, agents configuration, and active specs
     doctor (--global|--project [path]) [--json]
                                           Read-only health, secret-hygiene, and context-footprint check
@@ -68,7 +73,7 @@ COMMANDS:
                                           Validate or run golden-set prompt evaluations
     prompts check-boundary <base-ref>     Verify git diff touches only prompts/**
     sync-links [--dry-run] [--force-backup] [--backup-dir <dir>] [--with-hooks]
-                                          Idempotently sync repo binaries, skills, rule blocks, and (opt-in) PreToolUse hooks into $HOME
+                                          Idempotently sync repo binaries, skills, rule blocks, and (opt-in) PreToolUse/Stop hooks into $HOME
     version | --version | -v              Print the installed ai-workflow version
     help | --help | -h                    Display this help message
 
@@ -207,11 +212,21 @@ cmd_new_spec() {
     mkdir -p "$spec_dir"
     local today
     today="$(date +%Y-%m-%d)"
+    local baseline
+    baseline="$(git rev-parse --verify --quiet HEAD 2>/dev/null || printf 'none')"
 
     sed -e "s/<change-slug>/$slug/g" \
         -e "s/<change>/$slug/g" \
         -e "s/<date>/$today/g" \
+        -e "s/<baseline-commit>/$baseline/g" \
         "$spec_src" > "$spec_dir/spec.md"
+    # Project-local templates may predate these fields (Spec 021).
+    if ! grep -Fq -- '- **Review Gate:**' "$spec_dir/spec.md"; then
+        sed -i.bak -e "/^- \*\*Status:\*\*/a\\
+- **Review Gate:** \`auto\`\\
+- **Baseline Commit:** \`$baseline\`" "$spec_dir/spec.md"
+        rm -f "$spec_dir/spec.md.bak"
+    fi
     log_success "Created: $spec_dir/spec.md"
 
     for file in tasks.md handoff.md; do
@@ -810,6 +825,12 @@ cmd_doctor() {
     python3 -B "$script_dir/lib/doctor.py" "$@"
 }
 
+cmd_review() {
+    local script_dir
+    script_dir="$(resolve_script_dir)"
+    python3 -B "$script_dir/lib/review_runner.py" "$@"
+}
+
 cmd_metrics() {
     local script_dir
     script_dir="$(resolve_script_dir)"
@@ -852,6 +873,9 @@ main() {
             ;;
         doctor)
             cmd_doctor "$@"
+            ;;
+        review)
+            cmd_review "$@"
             ;;
         metrics)
             cmd_metrics "$@"

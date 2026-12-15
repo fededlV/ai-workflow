@@ -334,5 +334,21 @@ else
     fail "S1.5.7: sync-links failed on clean decoupled HOME"
 fi
 
+# --- S21.5: review prompts end with a machine-readable verdict ---
+verdict_ok=1
+for pid in architect/spec-challenge reviewer/adversarial-diff-review; do
+    body="$(env -u AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve "$pid")"
+    meta="$(env -u AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve "$pid" --meta)"
+    case "$pid" in
+        architect/*) good="REVIEW_VERDICT: READY"; bad="REVIEW_VERDICT: NOT_READY" ;;
+        *) good="REVIEW_VERDICT: PASS"; bad="REVIEW_VERDICT: FAIL" ;;
+    esac
+    if [ "$meta" != "$pid@v3" ] || ! grep -Fq "\`$good\`" <<< "$body" || ! grep -Fq "\`$bad\`" <<< "$body"; then
+        fail "S21.5: $pid lacks the verdict contract (meta=$meta)"
+        verdict_ok=0
+    fi
+done
+[ "$verdict_ok" -eq 1 ] && pass "S21.5: both review prompts (v3) require a final REVIEW_VERDICT line"
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

@@ -10,6 +10,8 @@ Maps every clause in `GLOBAL_RULES.md` to its enforcement layer per **ADR 0004**
 | Self-protection of hooks & settings files | **DENY** (`pre-tool-guard.py`) | — | — | — |
 | Human authorization for `git push` | **ASK** (`pre-tool-guard.py`) | — | Branch protection | Backup |
 | Tier 2/3 High-Risk edits require `Status: Approved` spec | **WARN → DENY** (`pre-tool-guard.py`) | — | **FAIL** (`ci-spec-gate.py`) | Backup |
+| Tier 3 cross-vendor Spec-Challenge and audit; Tier 2 audit (specs with `Review Gate: auto`) | **BLOCK STOP** in Claude Code (`review_gate.py`, `Stop` hook, fail-open) | — | — | Antigravity, other specs |
+| Durable decisions saved to Engram | Automatic per verdict and closure (`engram_sync.py`); `Stop` reminder after unsaved commits | — | — | Backup |
 | Conventional Commits (exempting Merge/Revert/`fixup!`/`squash!`) | — | **FAIL** (`commit-msg`) | PR check | Backup |
 | Slice `<= 400` authored changed lines | — | **FAIL** (`pre-commit`) | PR size check | Backup |
 | Secret hygiene (no committed literals) | `permissions.deny` | `specs/006` (`gitleaks`) | `specs/006` Stage 1 | Backup |

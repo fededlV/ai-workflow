@@ -284,5 +284,247 @@ else
     fail "S18.2: portable binary lookup failed (home_win='$home_win' path_fb='$path_fb')"
 fi
 
+# --- S20.1: Session-scoped zero-shell --settings on agy plan mode (argv capture, isolated HOME) ---
+S20_HOME="$TMP_BASE/s20_home"
+mkdir -p "$S20_HOME"
+cat > "$MOCK_BIN/mock-agy-argv" << 'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "${MOCK_ARGV_OUT:?}"
+printf '{"conversation_id":"s20-conv-ok","status":"SUCCESS","response":"OK"}\n'
+EOF
+cat > "$MOCK_BIN/mock-claude-argv" << 'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "${MOCK_ARGV_OUT:?}"
+printf '{"session_id":"s20-claude-ok","result":"OK"}\n'
+EOF
+chmod +x "$MOCK_BIN/mock-agy-argv" "$MOCK_BIN/mock-claude-argv"
+
+AGY_PLAN_ARGV="$TMP_BASE/agy_plan.argv"
+AGY_EDIT_ARGV="$TMP_BASE/agy_edit.argv"
+CLAUDE_PLAN_ARGV="$TMP_BASE/claude_plan.argv"
+
+HOME="$S20_HOME" MOCK_ARGV_OUT="$AGY_PLAN_ARGV" AI_DELEGATE_AGY_BIN="$MOCK_BIN/mock-agy-argv" \
+    "$DELEGATE" gemini --prompt-id architect/spec-challenge "Audit S20" >/dev/null 2>&1 || true
+HOME="$S20_HOME" MOCK_ARGV_OUT="$AGY_EDIT_ARGV" AI_DELEGATE_AGY_BIN="$MOCK_BIN/mock-agy-argv" \
+    "$DELEGATE" gemini --prompt-id builder/tdd-slice "Build S20" >/dev/null 2>&1 || true
+HOME="$S20_HOME" MOCK_ARGV_OUT="$CLAUDE_PLAN_ARGV" AI_DELEGATE_CLAUDE_BIN="$MOCK_BIN/mock-claude-argv" \
+    "$DELEGATE" claude --prompt-id architect/spec-challenge "Audit S20" >/dev/null 2>&1 || true
+
+s20_settings_json="$(awk '$0 == "--settings" { getline; print; exit }' "$AGY_PLAN_ARGV" 2>/dev/null || true)"
+s20_mode_val="$(awk '$0 == "--mode" { getline; print; exit }' "$AGY_PLAN_ARGV" 2>/dev/null || true)"
+s20_edit_mode_val="$(awk '$0 == "--mode" { getline; print; exit }' "$AGY_EDIT_ARGV" 2>/dev/null || true)"
+if [ "$s20_mode_val" = "plan" ] \
+    && [ -n "$s20_settings_json" ] \
+    && printf '%s' "$s20_settings_json" | jq -e '.permissions.allow == [] and .permissions.deny == ["command(*)"]' >/dev/null 2>&1 \
+    && ! grep -Eq '^(--dangerously-skip-permissions|--yolo)$' "$AGY_PLAN_ARGV" \
+    && [ -s "$AGY_EDIT_ARGV" ] \
+    && [ "$s20_edit_mode_val" = "accept-edits" ] \
+    && [ -s "$CLAUDE_PLAN_ARGV" ] \
+    && ! grep -Fxq -- '--settings' "$AGY_EDIT_ARGV" \
+    && ! grep -Fxq -- '--settings' "$CLAUDE_PLAN_ARGV"; then
+    pass "S20.1: agy plan mode passes zero-shell --settings JSON; edit mode and claude omit --settings"
+else
+    fail "S20.1: argv settings check failed (mode='$s20_mode_val' settings='$s20_settings_json')"
+fi
+
+# --- S20.2: Non-SUCCESS JSON statuses exit 7 with structured stderr and empty stdout ---
+cat > "$MOCK_BIN/mock-agy-cancel" << 'EOF'
+#!/usr/bin/env bash
+printf '{"conversation_id":"conv-cancel-1","status":"CANCELED","response":"","error":"soft-denied Bash"}\n'
+EOF
+cat > "$MOCK_BIN/mock-agy-err-obj" << 'EOF'
+#!/usr/bin/env bash
+printf '{"conversation_id":"conv-err-2","status":"ERROR","response":"","error":{"code":500,"msg":"boom"}}\n'
+EOF
+cat > "$MOCK_BIN/mock-agy-ok" << 'EOF'
+#!/usr/bin/env bash
+printf '{"conversation_id":"conv-ok-1","status":"SUCCESS","response":"READY FOR APPROVAL","duration_seconds":1.2,"num_turns":1}\n'
+EOF
+cat > "$MOCK_BIN/mock-agy-raw" << 'EOF'
+#!/usr/bin/env bash
+printf 'plain non-json text\n'
+EOF
+cat > "$MOCK_BIN/mock-agy-timeout" << 'EOF'
+#!/usr/bin/env bash
+printf '{"conversation_id":"conv-timeout-3","status":"TIMEOUT","response":"","error":"timed out"}\n'
+EOF
+chmod +x "$MOCK_BIN/mock-agy-cancel" "$MOCK_BIN/mock-agy-err-obj" "$MOCK_BIN/mock-agy-ok" "$MOCK_BIN/mock-agy-raw" "$MOCK_BIN/mock-agy-timeout"
+
+run_s20_mock() {
+    local mock_bin="$1" task="$2"
+    S20_STDOUT_FILE="$TMP_BASE/s20_${task}.out"
+    S20_STDERR_FILE="$TMP_BASE/s20_${task}.err"
+    S20_RC=0
+    AI_DELEGATE_AGY_BIN="$mock_bin" "$DELEGATE" gemini --prompt-id architect/spec-challenge --spec demo --task "$task" "Audit" \
+        >"$S20_STDOUT_FILE" 2>"$S20_STDERR_FILE" || S20_RC=$?
+}
+
+run_s20_mock "$MOCK_BIN/mock-agy-cancel" "T20A"
+if [ "$S20_RC" -eq 7 ] \
+    && [ ! -s "$S20_STDOUT_FILE" ] \
+    && grep -Fq "DELEGATE_STATUS_ERROR: status=CANCELED error=soft-denied Bash" "$S20_STDERR_FILE" \
+    && grep -Fq "| T20A | gemini | - | conv-cancel-1 | - |" "$SPECS_DIR/demo/handoff.md"; then
+    pass "S20.2a: CANCELED status exits 7, emits DELEGATE_STATUS_ERROR on stderr, keeps stdout empty, updates handoff"
+else
+    fail "S20.2a: CANCELED failed (rc=$S20_RC out='$(cat "$S20_STDOUT_FILE")' err='$(cat "$S20_STDERR_FILE")')"
+fi
+
+run_s20_mock "$MOCK_BIN/mock-agy-err-obj" "T20B"
+if [ "$S20_RC" -eq 7 ] \
+    && [ ! -s "$S20_STDOUT_FILE" ] \
+    && grep -Fq 'DELEGATE_STATUS_ERROR: status=ERROR error={"code":500,"msg":"boom"}' "$S20_STDERR_FILE" \
+    && grep -Fq "| T20B | gemini | - | conv-err-2 | - |" "$SPECS_DIR/demo/handoff.md"; then
+    pass "S20.2b: ERROR status with object .error exits 7 and renders JSON error on stderr"
+else
+    fail "S20.2b: ERROR obj failed (rc=$S20_RC out='$(cat "$S20_STDOUT_FILE")' err='$(cat "$S20_STDERR_FILE")')"
+fi
+
+run_s20_mock "$MOCK_BIN/mock-agy-ok" "T20C"
+if [ "$S20_RC" -eq 0 ] \
+    && [ "$(cat "$S20_STDOUT_FILE")" = "READY FOR APPROVAL" ] \
+    && ! grep -Fq "DELEGATE_STATUS_ERROR" "$S20_STDERR_FILE"; then
+    pass "S20.2c: SUCCESS status exits 0 and prints response cleanly"
+else
+    fail "S20.2c: SUCCESS failed (rc=$S20_RC out='$(cat "$S20_STDOUT_FILE")' err='$(cat "$S20_STDERR_FILE")')"
+fi
+
+run_s20_mock "$MOCK_BIN/mock-agy-raw" "T20D"
+if [ "$S20_RC" -eq 0 ] \
+    && [ "$(cat "$S20_STDOUT_FILE")" = "plain non-json text" ]; then
+    pass "S20.2d: non-JSON output exits 0 safely without crashing jq"
+else
+    fail "S20.2d: raw output failed (rc=$S20_RC out='$(cat "$S20_STDOUT_FILE")' err='$(cat "$S20_STDERR_FILE")')"
+fi
+
+run_s20_mock "$MOCK_BIN/mock-agy-timeout" "T20E"
+if [ "$S20_RC" -eq 7 ] \
+    && [ ! -s "$S20_STDOUT_FILE" ] \
+    && grep -Fq "DELEGATE_STATUS_ERROR: status=TIMEOUT error=timed out" "$S20_STDERR_FILE" \
+    && grep -Fq "| T20E | gemini | - | conv-timeout-3 | - |" "$SPECS_DIR/demo/handoff.md"; then
+    pass "S20.2e: unknown non-SUCCESS status (TIMEOUT) fails closed with exit 7"
+else
+    fail "S20.2e: TIMEOUT failed (rc=$S20_RC out='$(cat "$S20_STDOUT_FILE")' err='$(cat "$S20_STDERR_FILE")')"
+fi
+
+# --- S21.2a/b: SUCCESS envelopes for reviews that did not happen fail closed ---
+mk_agy_json() {
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q\n' "$2" > "$MOCK_BIN/$1"
+    chmod +x "$MOCK_BIN/$1"
+}
+mk_agy_json mock-agy-hollow '{"conversation_id":"conv-hollow","status":"SUCCESS","response":"","denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}'
+mk_agy_json mock-agy-read-denied '{"conversation_id":"conv-rd","status":"SUCCESS","response":"All good","denied_actions":[{"action":"read_file","display_name":"ReadFile"}]}'
+mk_agy_json mock-agy-cmd-denied '{"conversation_id":"conv-cd","status":"SUCCESS","response":"Reviewed","denied_actions":[{"action":"command","display_name":"Bash"}]}'
+
+run_s20_mock "$MOCK_BIN/mock-agy-hollow" "T21A"
+if [ "$S20_RC" -eq 7 ] && [ ! -s "$S20_STDOUT_FILE" ] \
+    && grep -Fq "DELEGATE_STATUS_ERROR: status=EMPTY_RESPONSE error=a file read was denied" "$S20_STDERR_FILE"; then
+    pass "S21.2a: SUCCESS with empty response exits 7 (EMPTY_RESPONSE) with empty stdout"
+else
+    fail "S21.2a: hollow SUCCESS failed (rc=$S20_RC out='$(cat "$S20_STDOUT_FILE")' err='$(cat "$S20_STDERR_FILE")')"
+fi
+
+run_s20_mock "$MOCK_BIN/mock-agy-read-denied" "T21B"
+s21_rd_rc=$S20_RC
+s21_rd_ok=0
+[ ! -s "$S20_STDOUT_FILE" ] && grep -Fq "DELEGATE_STATUS_ERROR: status=READ_DENIED" "$S20_STDERR_FILE" && s21_rd_ok=1
+run_s20_mock "$MOCK_BIN/mock-agy-cmd-denied" "T21C"
+if [ "$s21_rd_rc" -eq 7 ] && [ "$s21_rd_ok" -eq 1 ] \
+    && [ "$S20_RC" -eq 0 ] && [ "$(cat "$S20_STDOUT_FILE")" = "Reviewed" ]; then
+    pass "S21.2b: denied read_file exits 7 (READ_DENIED); denied command alone stays exit 0"
+else
+    fail "S21.2b: denied_actions handling failed (read rc=$s21_rd_rc ok=$s21_rd_ok, command rc=$S20_RC)"
+fi
+
+s21_edit_ok=1
+for mock in hollow read-denied; do
+    AI_DELEGATE_AGY_BIN="$MOCK_BIN/mock-agy-$mock" "$DELEGATE" gemini --prompt-id builder/tdd-slice "Build" >/dev/null 2>&1 || s21_edit_ok=0
+done
+if [ "$s21_edit_ok" -eq 1 ]; then
+    pass "S21.2: edit delegations are not turned into retryable failures"
+else
+    fail "S21.2: an edit delegation with an empty response or a denied read failed"
+fi
+
+# --- S21.2c: --allow-read grants exact files only, inside <git-common-dir>/ai-workflow ---
+AR_REPO="$TMP_BASE/ar_repo"
+git init -q "$AR_REPO"
+AR_REPO="$(cd "$AR_REPO" && pwd -P)"
+git -C "$AR_REPO" -c user.email=t@example.com -c user.name=T commit -q --allow-empty -m init
+AR_DIR="$AR_REPO/.git/ai-workflow/reviews/demo"
+mkdir -p "$AR_DIR/sub" "$AR_REPO/src"
+printf 'a\n' > "$AR_DIR/a.patch"
+printf 'b\n' > "$AR_DIR/b.evidence"
+printf 'm\n' > "$AR_DIR/evil*.patch"
+printf 'p\n' > "$AR_DIR/evil).patch"
+printf 'x\n' > "$AR_REPO/outside.txt"
+ln -s "$AR_REPO/outside.txt" "$AR_DIR/link.patch"
+git -C "$AR_REPO" worktree add -q "$TMP_BASE/ar_wt" -b ar-wt
+
+AR_ARGV="$TMP_BASE/allow_read.argv"
+ar_settings() { awk '$0 == "--settings" { getline; print; exit }' "$AR_ARGV" 2>/dev/null; }
+ar_run() {
+    local cwd="$1"; shift
+    rm -f "$AR_ARGV"
+    AR_RC=0
+    AR_ERR="$(cd "$cwd" && HOME="$S20_HOME" MOCK_ARGV_OUT="$AR_ARGV" \
+        AI_DELEGATE_AGY_BIN="$MOCK_BIN/mock-agy-argv" AI_DELEGATE_CLAUDE_BIN="$MOCK_BIN/mock-claude-argv" \
+        "$DELEGATE" "$@" 2>&1 >/dev/null)" || AR_RC=$?
+}
+
+ar_expect() {
+    jq -e --arg a "read_file($AR_DIR/a.patch)" --arg b "read_file($AR_DIR/b.evidence)" \
+        '.permissions.allow == [$a, $b] and .permissions.deny == ["command(*)"]' >/dev/null 2>&1
+}
+ar_ok=1
+ar_run "$AR_REPO/src" gemini --prompt-id reviewer/adversarial-diff-review \
+    --allow-read "$AR_DIR/a.patch" --allow-read "../.git/ai-workflow/reviews/demo/b.evidence" "Audit"
+{ [ "$AR_RC" -eq 0 ] && ar_settings | ar_expect; } || ar_ok=0
+ar_run "$TMP_BASE/ar_wt" gemini --prompt-id reviewer/adversarial-diff-review \
+    --allow-read "$AR_DIR/a.patch" --allow-read "$AR_DIR/b.evidence" "Audit"
+{ [ "$AR_RC" -eq 0 ] && ar_settings | ar_expect; } || ar_ok=0
+if [ "$ar_ok" -eq 1 ]; then
+    pass "S21.2c: --allow-read is repeatable, resolves from subdirectories and linked worktrees, and keeps command(*) denied"
+else
+    fail "S21.2c: --allow-read grant failed (rc=$AR_RC err='$AR_ERR' settings='$(ar_settings)')"
+fi
+
+ar_bad=""
+ar_reject() {
+    local label="$1"; shift
+    ar_run "$@"
+    if [ "$AR_RC" -ne 2 ] || [ -e "$AR_ARGV" ]; then
+        ar_bad="$ar_bad [$label rc=$AR_RC]"
+    fi
+}
+AR_P=(gemini --prompt-id reviewer/adversarial-diff-review)
+ar_reject "outside" "$AR_REPO" "${AR_P[@]}" --allow-read "$AR_REPO/outside.txt" "A"
+ar_reject "symlink escape" "$AR_REPO" "${AR_P[@]}" --allow-read "$AR_DIR/link.patch" "A"
+ar_reject "directory" "$AR_REPO" "${AR_P[@]}" --allow-read "$AR_DIR/sub" "A"
+ar_reject "missing" "$AR_REPO" "${AR_P[@]}" --allow-read "$AR_DIR/none" "A"
+ar_reject "glob" "$AR_REPO" "${AR_P[@]}" --allow-read "$AR_DIR/evil*.patch" "A"
+ar_reject "paren" "$AR_REPO" "${AR_P[@]}" --allow-read "$AR_DIR/evil).patch" "A"
+ar_reject "not a repo" "$TMP_BASE" "${AR_P[@]}" --allow-read "$AR_DIR/a.patch" "A"
+ar_reject "claude" "$AR_REPO" claude --prompt-id reviewer/adversarial-diff-review --allow-read "$AR_DIR/a.patch" "A"
+ar_reject "edit mode" "$AR_REPO" gemini --prompt-id builder/tdd-slice --allow-read "$AR_DIR/a.patch" "A"
+if [ -z "$ar_bad" ]; then
+    pass "S21.2c: --allow-read rejects outside, symlink, directory, missing, metacharacter, non-repo, claude and edit-mode uses with exit 2 before delegation"
+else
+    fail "S21.2c: --allow-read accepted or misreported:$ar_bad"
+fi
+
+# --- S21.2d: delegated CLIs are marked so Stop gates do not recurse ---
+cat > "$MOCK_BIN/mock-env" << 'EOF'
+#!/usr/bin/env bash
+printf '{"session_id":"e","conversation_id":"e","result":"flag=%s","response":"flag=%s"}\n' "${AI_WORKFLOW_DELEGATED:-}" "${AI_WORKFLOW_DELEGATED:-}"
+EOF
+chmod +x "$MOCK_BIN/mock-env"
+env_c="$(AI_DELEGATE_CLAUDE_BIN="$MOCK_BIN/mock-env" "$DELEGATE" claude --prompt-id architect/spec-challenge "A" 2>/dev/null || true)"
+env_g="$(AI_DELEGATE_AGY_BIN="$MOCK_BIN/mock-env" "$DELEGATE" gemini --prompt-id architect/spec-challenge "A" 2>/dev/null || true)"
+if [ "$env_c" = "flag=1" ] && [ "$env_g" = "flag=1" ]; then
+    pass "S21.2d: claude and gemini receive AI_WORKFLOW_DELEGATED=1"
+else
+    fail "S21.2d: delegated marker missing (claude='$env_c' gemini='$env_g')"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

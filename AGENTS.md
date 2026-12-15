@@ -23,6 +23,7 @@ Touching **any** path or domain below automatically classifies the change as **T
 - `~/.gentle-ai/state.json` and Gentle-AI RDD runtime registration (`gentle-ai install` / `gentle-ai sync` / `gentle-ai review`)
 - `~/.gemini/config/mcp_config.json`, `~/.gemini/config/hooks.json`, `~/.claude/settings.json` (MCP server configurations, lifecycle hooks, permissions, and deny lists)
 - `hooks/**` (Dual-agent mechanical enforcement guards and git/CI hook scripts)
+- `bin/lib/review_gate.py`, `bin/lib/review_runner.py`, `bin/lib/engram_sync.py`, `bin/lib/secret_scan.py` (Claude `Stop` review gate and the modules it imports)
 - `policies/**` (Role-permission matrix and MCP allowlist security policies)
 - `plugins/sdlc-studio/plugin.json` (`~/.gemini/config/plugins/sdlc-studio/plugin.json`) and `plugins/sdlc-studio/agents/*.md` (Plugin manifest and subagent permission boundaries)
 

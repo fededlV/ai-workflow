@@ -4,6 +4,7 @@ set -euo pipefail
 
 export PYTHONDONTWRITEBYTECODE=1
 export AI_WORKFLOW_TELEMETRY=off
+export AI_WORKFLOW_ENGRAM=off
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
@@ -85,6 +86,9 @@ python3 -B tests/verify_budgets.py
 bash tests/test_t5_secret_hygiene.sh
 bash tests/test_doctor.sh
 bash tests/test_hooks.sh
+bash tests/test_engram_sync.sh
+bash tests/test_review_runner.sh
+bash tests/test_review_gate.sh
 bash tests/test_devsecops.sh
 bash tests/test_entry_modes.sh
 bash tests/test_prompt_evals.sh

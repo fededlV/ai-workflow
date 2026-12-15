@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+"""Cross-vendor review runner with content-bound receipts (Spec 021)."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterator
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import engram_sync  # noqa: E402
+from secret_scan import scan_text  # noqa: E402
+
+BIN = Path(__file__).resolve().parent.parent
+PROMPTS = {"challenge": "architect/spec-challenge", "audit": "reviewer/adversarial-diff-review"}
+KINDS = ("challenge", "audit")
+PASSING = {"challenge": "READY", "audit": "PASS"}
+VERDICTS = {"challenge": ("READY", "NOT_READY"), "audit": ("PASS", "FAIL")}
+MAX_FAILED_ROUNDS = 3
+SLUG_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
+APPROVAL_LINE_RE = re.compile(r"^- \*\*(Status|Approved By|Approval Date):\*\*.*\n?", re.MULTILINE)
+
+
+class ReviewError(Exception):
+    """A review cannot run; carries the process exit code."""
+
+    def __init__(self, message: str, code: int = 2) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def run_git(cwd: Path, *args: str, env: dict[str, str] | None = None) -> bytes:
+    res = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, env=env)
+    if res.returncode != 0:
+        raise ReviewError(f"git {args[0]} failed: {res.stderr.decode(errors='replace').strip()[:300]}")
+    return res.stdout
+
+
+def header_field(text: str, name: str) -> str:
+    """Return a metadata value from the header (before the first section), without comment or backticks."""
+    header = re.split(r"^## ", text, maxsplit=1, flags=re.MULTILINE)[0]
+    match = re.search(rf"^- \*\*{re.escape(name)}:\*\*(.*)$", header, re.MULTILINE)
+    if not match:
+        return ""
+    return re.sub(r"<!--.*?-->", "", match.group(1)).replace("`", "").strip()
+
+
+def first_word(value: str) -> str:
+    return value.split()[0] if value.split() else ""
+
+
+@dataclass(frozen=True)
+class Repo:
+    top: Path
+    common: Path
+
+    @classmethod
+    def find(cls, cwd: Path) -> "Repo":
+        out = run_git(cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+        top, common = os.fsdecode(out).splitlines()
+        return cls(Path(top).resolve(), Path(common).resolve())
+
+    @property
+    def state(self) -> Path:
+        return self.common / "ai-workflow"
+
+
+@dataclass(frozen=True)
+class Spec:
+    repo: Repo
+    slug: str
+    spec_text: str
+    tasks_text: str
+    handoff_text: str
+
+    @classmethod
+    def load(cls, repo: Repo, slug: str) -> "Spec":
+        if not SLUG_RE.fullmatch(slug):
+            raise ReviewError(f"invalid spec slug: {slug!r}")
+        texts = []
+        for name in ("spec.md", "tasks.md", "handoff.md"):
+            path = repo.top / "specs" / slug / name
+            try:
+                texts.append(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError) as exc:
+                raise ReviewError(f"cannot read specs/{slug}/{name}: {exc.__class__.__name__}") from None
+        return cls(repo, slug, *texts)
+
+    @property
+    def directory(self) -> Path:
+        return self.repo.top / "specs" / self.slug
+
+    @property
+    def state(self) -> Path:
+        return self.repo.state / "reviews" / self.slug
+
+    @property
+    def status(self) -> str:
+        return first_word(header_field(self.spec_text, "Status"))
+
+    @property
+    def gated(self) -> bool:
+        return first_word(header_field(self.spec_text, "Review Gate")) == "auto"
+
+    @property
+    def phase(self) -> str:
+        return first_word(header_field(self.handoff_text, "Current Phase"))
+
+    @property
+    def tier(self) -> str:
+        """Return "2" or "3", or "" when the line is missing, ambiguous, or names another tier."""
+        tiers = set(re.findall(r"\bTier ([0-9]+)\b", header_field(self.spec_text, "Tier")))
+        return tiers.pop() if tiers in ({"2"}, {"3"}) else ""
+
+    def table_rows(self, kind: str) -> list[tuple[int, list[str]]]:
+        """Return (attempt number, cells) for `<kind>-r<N>` rows of the handoff tables."""
+        rows = []
+        for line in self.handoff_text.splitlines():
+            if line.startswith("|"):
+                cells = [cell.strip().strip("`") for cell in line.strip().strip("|").split("|")]
+                match = re.fullmatch(rf"{kind}-r([0-9]+)", cells[0])
+                if match:
+                    rows.append((int(match.group(1)), cells))
+        return rows
+
+
+def challenge_hash(spec: Spec) -> str:
+    body = APPROVAL_LINE_RE.sub("", spec.spec_text)
+    return hashlib.sha256(f"{body}\0{spec.tasks_text}".encode()).hexdigest()
+
+
+def audit_hash(spec: Spec, diff: bytes) -> str:
+    return hashlib.sha256(diff + b"\0" + spec.spec_text.encode()).hexdigest()
+
+
+def build_diff(spec: Spec) -> bytes:
+    """Diff baseline against the current tree, untracked files included, without touching the real index."""
+    top = spec.repo.top
+    baseline = header_field(spec.spec_text, "Baseline Commit")
+    if not baseline or baseline == "none":
+        raise ReviewError("the spec has no Baseline Commit")
+    ref = run_git(top, "rev-parse", "--verify", "--end-of-options", f"{baseline}^{{commit}}").decode().strip()
+    index = Path(os.fsdecode(run_git(top, "rev-parse", "--path-format=absolute", "--git-path", "index")).rstrip("\n"))
+    objects = os.fsdecode(run_git(top, "rev-parse", "--path-format=absolute", "--git-path", "objects")).rstrip("\n")
+    with tempfile.TemporaryDirectory(prefix="ai-workflow-diff-") as tmp:
+        env = dict(os.environ, GIT_INDEX_FILE=f"{tmp}/index", GIT_OBJECT_DIRECTORY=f"{tmp}/objects")
+        inherited = os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES", "")
+        env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = f"{objects}:{inherited}" if inherited else objects
+        os.mkdir(f"{tmp}/objects")
+        if index.is_file():
+            shutil.copy2(index, f"{tmp}/index")  # keeps the stat cache, so unchanged files are not re-read
+        run_git(top, "-c", "core.fsmonitor=false", "add", "--all", "--", ".", env=env)
+        options = ("-c", "core.quotePath=off", "-c", "diff.orderFile=/dev/null", "-c", "diff.algorithm=myers")
+        flags = ("--cached", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--full-index")
+        prefixes = ("--unified=5", "--src-prefix=a/", "--dst-prefix=b/")
+        paths = ("--", ".", f":(exclude)specs/{spec.slug}/handoff.md")
+        diff = run_git(top, *options, "diff", *flags, *prefixes, ref, *paths, env=env)
+    if not diff:
+        raise ReviewError("there are no changes between Baseline Commit and the current tree")
+    return diff
+
+
+def content_hash(spec: Spec, kind: str) -> str:
+    return challenge_hash(spec) if kind == "challenge" else audit_hash(spec, build_diff(spec))
+
+
+@dataclass(frozen=True)
+class Receipt:
+    verdict: str
+    content_sha256: str
+    round: int
+    failed_rounds: int
+
+
+def read_receipt(spec: Spec, kind: str) -> tuple[Receipt | None, bool]:
+    """Return (receipt, corrupt). A corrupt receipt counts as missing."""
+    path = spec.state / f"{kind}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None, False
+    except (OSError, ValueError):
+        return None, True
+    if (
+        not isinstance(data, dict)
+        or data.get("schema_version") != 1
+        or data.get("slug") != spec.slug
+        or data.get("kind") != kind
+        or data.get("verdict") not in VERDICTS[kind]
+        or not isinstance(data.get("content_sha256"), str)
+        or any(type(data.get(key)) is not int or data[key] < 0 for key in ("round", "failed_rounds"))
+    ):
+        return None, True
+    return Receipt(data["verdict"], data["content_sha256"], data["round"], data["failed_rounds"]), False
+
+
+def atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def ensure_state(spec: Spec) -> None:
+    spec.state.mkdir(parents=True, exist_ok=True)
+    for path in (spec.repo.state, spec.state.parent, spec.state):
+        path.chmod(0o700)
+
+
+def write_receipt(spec: Spec, kind: str, receipt: Receipt, prompt: str) -> None:
+    data: dict[str, Any] = {
+        "schema_version": 1,
+        "slug": spec.slug,
+        "kind": kind,
+        "content_sha256": receipt.content_sha256,
+        "verdict": receipt.verdict,
+        "round": receipt.round,
+        "failed_rounds": receipt.failed_rounds,
+        "prompt": prompt,
+        "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    atomic_write(spec.state / f"{kind}.json", (json.dumps(data, indent=2) + "\n").encode())
+
+
+@contextmanager
+def review_lock(spec: Spec, kind: str) -> Iterator[None]:
+    ensure_state(spec)
+    with open(spec.state / f"{kind}.lock", "w", encoding="utf-8") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ReviewError(f"REVIEW_IN_PROGRESS: {kind} of {spec.slug} is already running") from None
+        yield
+
+
+def failure_marker(spec: Spec, kind: str) -> Path:
+    """File whose modification time is the last attempt that ended without a verdict."""
+    return spec.state / f"{kind}.unavailable"
+
+
+def is_locked(spec: Spec, kind: str) -> bool:
+    try:
+        with open(spec.state / f"{kind}.lock", encoding="utf-8") as fh:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
+    return False
+
+
+def refuse_secrets(findings: list[dict[str, object]]) -> None:
+    if findings:
+        places = ", ".join(f"{f['file']}:{f['line']} {f['rule']}" for f in findings[:10])
+        raise ReviewError(f"REVIEW_SECRET_DETECTED: nothing was sent ({places})")
+
+
+def scan_spec_files(spec: Spec) -> None:
+    findings: list[dict[str, object]] = []
+    for name, text in (("spec.md", spec.spec_text), ("tasks.md", spec.tasks_text), ("handoff.md", spec.handoff_text)):
+        findings += scan_text(text, f"specs/{spec.slug}/{name}")
+    refuse_secrets(findings)
+
+
+def scan_diff(text: str) -> list[dict[str, object]]:
+    """Scan each file of a unified diff without its +/-/space markers, which hide column-0 assignments."""
+    findings: list[dict[str, object]] = []
+    for chunk in re.split(r"^(?=diff --git )", text, flags=re.MULTILINE):
+        path, body, in_hunk = "diff", [], False
+        for line in chunk.split("\n"):
+            if line.startswith("@@"):
+                in_hunk = True
+            elif not in_hunk and line.startswith(("--- a/", "+++ b/")):
+                path = line[6:].rstrip("\t")
+            body.append(line[1:] if in_hunk and line[:1] in ("+", "-", " ") else line)
+        findings += scan_text("\n".join(body), path)
+    return findings
+
+
+def read_evidence(repo: Repo, raw: str) -> str:
+    path = Path(raw).absolute()
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ReviewError("--evidence must be a regular file, not a symlink or directory")
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ReviewError(f"cannot read --evidence: {exc.__class__.__name__}") from None
+    if not text.strip():
+        raise ReviewError("--evidence is empty")
+    resolved = path.resolve()
+    if repo.top in resolved.parents and repo.common not in resolved.parents:
+        if run_git(repo.top, "ls-files", "--others", "--exclude-standard", "--", f":(literal){resolved}"):
+            raise ReviewError("--evidence is an untracked file in the repository and would enter the diff; use mktemp")
+    return text
+
+
+def parse_verdict(kind: str, text: str) -> str | None:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for verdict in VERDICTS[kind]:
+        if lines and lines[-1] == f"REVIEW_VERDICT: {verdict}":
+            return verdict
+    return None
+
+
+def record_verdict(spec: Spec, task: str, verdict: str) -> None:
+    """Write the verdict to the Findings column of the attempt's Prompt Versions row."""
+    path = spec.directory / "handoff.md"
+    lines = path.read_text(encoding="utf-8").split("\n")
+    section = ""
+    for idx, line in enumerate(lines):
+        if line.startswith("## "):
+            section = line
+        elif "Prompt Versions" in section and re.match(rf"\|\s*{re.escape(task)}\s*\|", line):
+            cells = line.strip().strip("|").split("|")
+            cells[-1] = f" {verdict} "
+            lines[idx] = f"|{'|'.join(cells)}|"
+            atomic_write(path, "\n".join(lines).encode(), path.stat().st_mode & 0o777)
+            return
+    print(f"WARN: no Prompt Versions row for {task}; verdict not recorded in handoff.md", file=sys.stderr)
+
+
+def delegate(spec: Spec, kind: str, task: str, prompt: str, allow_read: list[Path]) -> str:
+    cmd = [str(BIN / "ai-delegate"), "gemini", "--prompt-id", PROMPTS[kind], "--spec", spec.slug]
+    cmd += ["--task", task, "--tier", spec.tier]
+    for path in allow_read:
+        cmd += ["--allow-read", str(path)]
+    env = {k: v for k, v in os.environ.items() if k != "AI_WORKFLOW_SPECS_DIR"}
+    res = subprocess.run([*cmd, "--", prompt], cwd=spec.repo.top, env=env, stdout=subprocess.PIPE, text=True)
+    if res.returncode != 0:
+        raise ReviewError(f"REVIEW_DELEGATE_FAILED: ai-delegate exited {res.returncode}", 7)
+    return res.stdout
+
+
+def prompt_version(kind: str) -> str:
+    cmd = [str(BIN / "ai-workflow"), "prompts", "resolve", PROMPTS[kind], "--meta"]
+    res = subprocess.run(cmd, capture_output=True, text=True)
+    if res.returncode != 0:
+        raise ReviewError(f"cannot resolve prompt {PROMPTS[kind]}")
+    return res.stdout.strip()
+
+
+def sync_review(spec: Spec, kind: str, receipt: Receipt, prompt: str) -> None:
+    if not engram_sync.enabled():
+        return
+    try:
+        commit = run_git(spec.repo.top, "rev-parse", "--short", "HEAD").decode().strip()
+    except ReviewError:
+        commit = "none"
+    content = (
+        f"**What**: Gemini {kind} of spec {spec.slug}: {receipt.verdict} (attempt {receipt.round}).\n"
+        f"**Where**: specs/{spec.slug}/ at commit {commit}, prompt {prompt}.\n"
+        f"**Learned**: {receipt.failed_rounds} consecutive round(s) without a pass."
+    )
+    engram_sync.save(spec.repo.top, f"sdlc/{spec.slug}/{kind}", f"{spec.slug}: {kind} {receipt.verdict}", content)
+
+
+def prepare_challenge(spec: Spec, number: int) -> tuple[str, list[Path], str]:
+    prompt = (
+        f"Spec-Challenge attempt {number} of {spec.directory}/spec.md, {spec.directory}/tasks.md and "
+        f"{spec.directory}/handoff.md against {spec.repo.top}/AGENTS.md and the current code. "
+        "Parent evidence and earlier dispositions, if any, are in handoff.md. Classify as Blocking only defects "
+        "that would make the implementation wrong, unsafe or untestable."
+    )
+    return prompt, [], challenge_hash(spec)
+
+
+def prepare_audit(spec: Spec, number: int, evidence: str) -> tuple[str, list[Path], str]:
+    diff = build_diff(spec)
+    refuse_secrets(scan_diff(diff.decode("utf-8", errors="replace")) + scan_text(evidence, "evidence"))
+    patch, proof = (spec.state / f"audit-r{number}.{suffix}" for suffix in ("patch", "evidence"))
+    atomic_write(patch, diff)
+    atomic_write(proof, evidence.encode())
+    prompt = (
+        f"Adversarial audit attempt {number} of the change specified in {spec.directory}/spec.md and "
+        f"{spec.directory}/tasks.md. Project rules: {spec.repo.top}/AGENTS.md. "
+        f"Read both files in full: the complete diff from the baseline commit, {patch}, and the output of the "
+        f"verification commands run by the parent, {proof}. Inspect the surrounding code in {spec.repo.top} as needed."
+    )
+    return prompt, [patch, proof], audit_hash(spec, diff)
+
+
+def cmd_review(slug: str, kind: str, required_status: str, force: bool, evidence_path: str = "") -> int:
+    repo = Repo.find(Path.cwd())
+    with review_lock(Spec.load(repo, slug), kind):
+        spec = Spec.load(repo, slug)
+        if not spec.tier:
+            raise ReviewError("the Tier line must name exactly one of Tier 2 or Tier 3")
+        if spec.status != required_status:
+            raise ReviewError(f"{kind} requires Status: {required_status} (found {spec.status or 'none'})")
+        previous, _ = read_receipt(spec, kind)
+        failed = previous.failed_rounds if previous else 0
+        if failed >= MAX_FAILED_ROUNDS and not force:
+            raise ReviewError(
+                f"REVIEW_ROUND_LIMIT: {failed} consecutive {kind} rounds without {PASSING[kind]}. "
+                "Ask the human how to proceed; --force-round allows one more round.",
+                9,
+            )
+        attempts = [number for number, _ in spec.table_rows(kind)]
+        number = max([0, previous.round if previous else 0, *attempts]) + 1
+        task = f"{kind}-r{number}"
+        scan_spec_files(spec)
+        if kind == "audit":
+            prompt, allow_read, digest = prepare_audit(spec, number, read_evidence(repo, evidence_path))
+        else:
+            prompt, allow_read, digest = prepare_challenge(spec, number)
+        version = prompt_version(kind)
+        failure_marker(spec, kind).touch(mode=0o600)  # removed below, once there is a verdict
+        text = delegate(spec, kind, task, prompt, allow_read)
+        print(text, end="" if text.endswith("\n") else "\n")
+        verdict = parse_verdict(kind, text)
+        if verdict is None:
+            raise ReviewError("REVIEW_VERDICT_MISSING: the last line is not a valid REVIEW_VERDICT", 7)
+        failure_marker(spec, kind).unlink(missing_ok=True)
+        passed = verdict == PASSING[kind]
+        receipt = Receipt(verdict, digest, number, 0 if passed else failed + 1)
+        write_receipt(spec, kind, receipt, version)
+        record_verdict(spec, task, verdict)
+        sync_review(spec, kind, receipt, version)
+        return 0 if passed else 1
+
+
+def cmd_status(spec: Spec) -> int:
+    for kind in KINDS:
+        receipt, corrupt = read_receipt(spec, kind)
+        if receipt is None:
+            print(f"{kind}: {'invalid' if corrupt else 'missing'} verdict=- round=- failed_rounds=0")
+            continue
+        try:
+            state = "current" if receipt.content_sha256 == content_hash(spec, kind) else "stale"
+        except ReviewError as exc:
+            state = "stale"
+            print(f"WARN: cannot compute the current {kind} content: {exc}", file=sys.stderr)
+        print(f"{kind}: {state} verdict={receipt.verdict} round={receipt.round} failed_rounds={receipt.failed_rounds}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="ai-workflow review", description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    status = sub.add_parser("status", help="Show whether each review receipt matches the current content")
+    status.add_argument("slug")
+    challenge = sub.add_parser("challenge", help="Run the Spec-Challenge of a Draft spec with Gemini")
+    challenge.add_argument("slug")
+    challenge.add_argument("--force-round", action="store_true", help="One round past the limit; only when the human asks")
+    audit = sub.add_parser("audit", help="Run the adversarial audit of an Approved spec with Gemini")
+    audit.add_argument("slug")
+    audit.add_argument("--evidence", required=True, help="Output of the verification commands")
+    audit.add_argument("--force-round", action="store_true", help="One round past the limit; only when the human asks")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "challenge":
+            return cmd_review(args.slug, "challenge", "Draft", args.force_round)
+        if args.command == "audit":
+            return cmd_review(args.slug, "audit", "Approved", args.force_round, args.evidence)
+        spec = Spec.load(Repo.find(Path.cwd()), args.slug)
+        return cmd_status(spec)
+    except ReviewError as exc:
+        message = str(exc)
+        print(message if re.match(r"REVIEW_[A-Z_]+: ", message) else f"REVIEW_ERROR: {message}", file=sys.stderr)
+        return exc.code
+    except OSError as exc:  # exit 1 is reserved for a NOT_READY or FAIL verdict
+        print(f"REVIEW_ERROR: {exc.__class__.__name__}: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

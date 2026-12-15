@@ -7,6 +7,8 @@
 - **Status:** `Draft` <!-- Change to `Approved` ONLY after explicit human sign-off -->
 - **Approved By:** `<pending>`
 - **Approval Date:** `<pending>`
+- **Review Gate:** `auto`
+- **Baseline Commit:** `<baseline-commit>`
 - **Created:** `<date>`
 
 ---

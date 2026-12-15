@@ -99,11 +99,11 @@ check_tokens "$REPO_ROOT/templates/README.md" "## Quickstart" "## Documentation 
 resolved_adv="$(AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve reviewer/adversarial-diff-review)"
 meta_adv="$(AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve reviewer/adversarial-diff-review --meta)"
 if printf '%s' "$resolved_adv" | grep -Fq "Documentation DoD" \
-    && [ "$meta_adv" = "reviewer/adversarial-diff-review@v2" ] \
+    && [ "$meta_adv" = "reviewer/adversarial-diff-review@v3" ] \
     && grep -Fq "source: manual" "$REPO_ROOT/prompts/reviewer/adversarial-diff-review.md"; then
-    pass "S12.4: adversarial-diff-review v2 (source: manual) resolves with Documentation DoD check"
+    pass "S12.4: adversarial-diff-review v3 (source: manual) resolves with Documentation DoD check"
 else
-    fail "S12.4: adversarial-diff-review v2 check failed (meta=$meta_adv)"
+    fail "S12.4: adversarial-diff-review v3 check failed (meta=$meta_adv)"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
