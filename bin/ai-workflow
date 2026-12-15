@@ -56,6 +56,11 @@ COMMANDS:
     upgrade [path] [--dry-run] [--packs <csv>]
                                           Non-destructively upgrade a project manifest and additive templates to current VERSION
     new-spec <slug> [--type <kind>]       Create a new change specification (feature|refactor|audit|migration|incident|deprecation)
+    review challenge <slug> [--force-round]
+                                          Run the cross-vendor Spec-Challenge of a Draft spec with Gemini
+    review audit <slug> --evidence <file> [--force-round]
+                                          Run the cross-vendor adversarial audit of an Approved spec with Gemini
+    review status <slug>                  Show whether each review receipt matches the current content
     status [path]                         Inspect workflow status, agents configuration, and active specs
     doctor (--global|--project [path]) [--json]
                                           Read-only health, secret-hygiene, and context-footprint check
@@ -820,6 +825,12 @@ cmd_doctor() {
     python3 -B "$script_dir/lib/doctor.py" "$@"
 }
 
+cmd_review() {
+    local script_dir
+    script_dir="$(resolve_script_dir)"
+    python3 -B "$script_dir/lib/review_runner.py" "$@"
+}
+
 cmd_metrics() {
     local script_dir
     script_dir="$(resolve_script_dir)"
@@ -862,6 +873,9 @@ main() {
             ;;
         doctor)
             cmd_doctor "$@"
+            ;;
+        review)
+            cmd_review "$@"
             ;;
         metrics)
             cmd_metrics "$@"
