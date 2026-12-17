@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Spec 021 S21.3–S21.6: review runner, receipts, diff construction and secret gate (mock Gemini only).
+# Spec 021 S21.3–S21.6 and Spec 022 S22.1: review runner, reviewers, receipts, diffs and secret gate (mock CLIs only).
 set -euo pipefail
 export AI_WORKFLOW_TELEMETRY=off AI_WORKFLOW_ENGRAM=off PYTHONDONTWRITEBYTECODE=1
-unset AI_WORKFLOW_SPECS_DIR AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT
+unset AI_WORKFLOW_SPECS_DIR AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT AI_WORKFLOW_REVIEWER AI_WORKFLOW_HOST_AGENT
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AI_WF="$REPO_ROOT/bin/ai-workflow"
@@ -313,6 +313,98 @@ for pair in READY:0 NOT_READY:1; do
 done
 check "S21.8: an Engram failure warns and keeps the review's exit code" test "$fail_ok" -eq 1
 set_field "$SPEC" Status Approved
+git checkout -q -- "$HANDOFF"
+
+# --- S22.1: reviewer selection ---
+cat > "$TMP/claude" << 'MOCK'
+#!/usr/bin/env bash
+echo call >> "$MOCK_CLAUDE_CALLS"
+printf '%s\n' "$@" > "$MOCK_CLAUDE_ARGV"
+jq -cn --arg r "$MOCK_RESPONSE" '{session_id:"claude-s",is_error:false,permission_denials:[],result:$r}'
+MOCK
+chmod +x "$TMP/claude"
+export AI_DELEGATE_CLAUDE_BIN="$TMP/claude" MOCK_CLAUDE_CALLS="$TMP/claude-calls" MOCK_CLAUDE_ARGV="$TMP/claude-argv"
+set_field "$SPEC" Status Draft
+sed -i '/Author Agent/d; s/^- \*\*Current Phase:.*/&\n- **Author Agent:** `-`/' "$HANDOFF"
+cp "$HANDOFF" "$TMP/handoff-s22"
+export MOCK_RESPONSE="REVIEW_VERDICT: READY"
+pick_bad=""
+pick() { # pick <label> <expected reviewer or "error"> <Author Agent> <review args...> ; environment comes from the caller
+    local label="$1" want="$2" got
+    cp "$TMP/handoff-s22" "$HANDOFF"
+    set_field "$HANDOFF" "Author Agent" "$3"
+    shift 3
+    rm -f "$MOCK_CALLS" "$MOCK_CLAUDE_CALLS" "$STATE/challenge.json"
+    run challenge demo "$@"
+    if [ -e "$MOCK_CALLS" ] || [ -e "$MOCK_CLAUDE_CALLS" ]; then
+        got="$(jq -r .reviewer "$STATE/challenge.json")"
+        case "$got" in
+            gemini) [ ! -e "$MOCK_CLAUDE_CALLS" ] || got="mixed" ;;
+            claude) [ ! -e "$MOCK_CALLS" ] || got="mixed" ;;
+        esac
+    else
+        got="none rc=$RC"
+        [ "$RC" -eq 2 ] && grep -q '^REVIEW_ERROR: ' <<< "$ERR" && got=error
+    fi
+    [ "$got" = "$want" ] || pick_bad="$pick_bad [$label: $got]"
+}
+pick "default" gemini -
+pick "flag claude" claude - --reviewer claude
+pick "flag gemini" gemini - --reviewer gemini
+pick "flag agy" gemini - --reviewer agy
+pick "flag invalid" error claude --reviewer gpt
+AI_WORKFLOW_REVIEWER=claude pick "env claude" claude claude
+AI_WORKFLOW_REVIEWER=agy pick "env agy" gemini antigravity
+AI_WORKFLOW_REVIEWER=gpt pick "env invalid" error claude
+AI_WORKFLOW_REVIEWER=gpt AI_WORKFLOW_HOST_AGENT=gpt pick "flag hides invalid sources" claude robot --reviewer claude
+AI_WORKFLOW_HOST_AGENT=gpt pick "env hides invalid sources" error robot
+AI_WORKFLOW_REVIEWER=gemini AI_WORKFLOW_HOST_AGENT=gpt pick "env before author and host" gemini robot
+pick "author claude" gemini claude
+pick "author antigravity" claude antigravity
+AI_WORKFLOW_HOST_AGENT=gpt pick "author before invalid host" claude antigravity
+pick "author invalid" error gemini
+for placeholder in "" "-" "<claude | antigravity>"; do
+    AI_WORKFLOW_HOST_AGENT=antigravity pick "author '$placeholder' falls through" claude "$placeholder"
+done
+AI_WORKFLOW_HOST_AGENT=claude pick "host claude" gemini -
+AI_WORKFLOW_HOST_AGENT=gpt pick "host invalid" error -
+check "S22.1a: the first source with a value selects the reviewer${pick_bad}" test -z "$pick_bad"
+
+rm -f "$MOCK_CALLS" "$MOCK_CLAUDE_CALLS"
+abbrev_ok=1
+for args in "challenge demo --force" "challenge demo --rev claude" "audit demo --evid $EV" "status demo --he"; do
+    run $args
+    [ "$RC" -eq 2 ] || { abbrev_ok=0; echo "'$args' rc=$RC" >&2; }
+done
+{ [ ! -e "$MOCK_CALLS" ] && [ ! -e "$MOCK_CLAUDE_CALLS" ]; } || abbrev_ok=0
+check "S22.1a: abbreviated flags exit 2" test "$abbrev_ok" -eq 1
+
+set_field "$SPEC" Status Approved
+cp "$TMP/handoff-s22" "$HANDOFF"
+: > "$ENGRAM_CALLS"
+MOCK_RESPONSE="REVIEW_VERDICT: PASS" saving audit demo --evidence "$EV" --reviewer claude --force-round
+claude_audit_ok() {
+    [ "$RC" -eq 0 ] && ! grep -Fxq -- --allow-read "$MOCK_CLAUDE_ARGV" && grep -Fxq Read,Grep,Glob "$MOCK_CLAUDE_ARGV" \
+        && grep -Fq "$STATE/audit-r" "$MOCK_CLAUDE_ARGV" && grep -Eq '^\| audit-r[0-9]+ \| claude \|.*claude-s' "$HANDOFF" \
+        && jq -e '.schema_version == 1 and .reviewer == "claude"' "$STATE/audit.json" >/dev/null \
+        && grep -Fq "**What**: Claude audit of spec demo: PASS" "$ENGRAM_CALLS"
+}
+check "S22.1c: a Claude audit is recorded and attributed to Claude, without --allow-read" claude_audit_ok
+run status demo
+check "S22.1c: the status format does not change" grep -Eq '^audit: current verdict=PASS round=[0-9]+ failed_rounds=0$' <<< "$OUT"
+jq 'del(.reviewer)' "$STATE/audit.json" > "$TMP/old.json" && cp "$TMP/old.json" "$STATE/audit.json"
+old_reviewer="$(python3 -B - "$REPO_ROOT" << 'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import review_runner as rr
+print(rr.read_receipt(rr.Spec.load(rr.Repo.find(Path.cwd()), "demo"), "audit")[0].reviewer)
+PY
+)" || true
+jq '.reviewer = "gpt"' "$TMP/old.json" > "$STATE/audit.json"
+run status demo
+check "S22.1c: receipts without a reviewer are Gemini's, and unknown reviewers are invalid" \
+    test "$old_reviewer:$(grep -c '^audit: invalid' <<< "$OUT")" = gemini:1
 git checkout -q -- "$HANDOFF"
 
 git stash -qu && set_field "$SPEC" "Baseline Commit" HEAD && git commit -qam rebase

@@ -33,11 +33,11 @@
   - `bin/ai-workflow`
   - `tests/test_review_runner.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests added in `tests/test_review_runner.sh` covering short-circuit precedence (`--reviewer` > `AI_WORKFLOW_REVIEWER` > `Author Agent` in `handoff.md` > `AI_WORKFLOW_HOST_AGENT` > `gemini`, verifying an invalid lower-priority env var does not fail when `--reviewer` is valid, and angle-bracket placeholder `Author Agent` falls through), invalid selected value exit `2`, `allow_abbrev=False` (`--force` exits `2`), omitting `--allow-read` for Claude, `Receipt.reviewer` field (and reading Spec 021 receipts without it), and reviewer attribution in `sync_review()`.
-  - [ ] Minimal implementation in `bin/lib/review_runner.py` and help text in `bin/ai-workflow` passes GREEN.
-  - [ ] Verification command exits `0`.
+  - [x] RED tests added in `tests/test_review_runner.sh` covering short-circuit precedence (`--reviewer` > `AI_WORKFLOW_REVIEWER` > `Author Agent` in `handoff.md` > `AI_WORKFLOW_HOST_AGENT` > `gemini`, verifying an invalid lower-priority env var does not fail when `--reviewer` is valid, and angle-bracket placeholder `Author Agent` falls through), invalid selected value exit `2`, `allow_abbrev=False` (`--force` exits `2`), omitting `--allow-read` for Claude, `Receipt.reviewer` field (and reading Spec 021 receipts without it), and reviewer attribution in `sync_review()`.
+  - [x] Minimal implementation in `bin/lib/review_runner.py` and help text in `bin/ai-workflow` passes GREEN.
+  - [x] Verification command exits `0`.
 - **Verification Command:** `bash -n bin/ai-workflow && bash tests/test_review_runner.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3a`: Dual-Agent I/O & Author-Anchored Cross-Vendor Checks in `review_gate.py` (`S22.1c`, `S22.2a`, `S22.2b`)
 - **Covers Spec IDs:** `S22.1c`, `S22.2a`, `S22.2b`
