@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/023-model-routing-and-footprint-hygiene/spec.md`
 - **Tasks:** `specs/023-model-routing-and-footprint-hygiene/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `antigravity`
 - **Created:** `2026-12-17`
 
@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `None`
-- **Pending Tasks:** `T1a`, `T1b`, `T2`, `T3`, `T4`, `T5`, `T6`, `T7 (human-only)`
+- **Completed Tasks:** `T1a`, `T1b`, `T2`, `T3`, `T4`, `T5`, `T6`
+- **Pending Tasks:** `T7 (human-only)`
 
 ---
 
@@ -25,6 +25,8 @@
   - `P-03` reported false-negative `PASS (total MCPs=5)` because `doctor.py` only globs `*/.mcp.json` and misses `*/mcp_config.json` (used by `plugins/context7/mcp_config.json`, `plugins/gentle-ai-engram/mcp_config.json`, etc.) and stale `~/.gemini/antigravity/mcp/context7_context7/`.
   - `P-06` reported false-positive `WARN (count=238)` because `doctor.py` ignores `enabled: false` in `~/.gemini/config/config.json`, counting `194` skills from 10 disabled Antigravity plugins.
 - **Current `tests/verify_budgets.py`:** `PASS` (`Antigravity global=4604 B`, `Claude CLAUDE.md=4776 B`).
+- **Pre-install `T6` regression (`2026-12-17`, worktree `spec-023`):** exit `0` (full log saved in `/tmp/spec-023-t6-evidence.oqycAI.txt`): `bash -n` PASS; `validate_schemas.py` PASS (0 retired hits, 0 prose dupes); all offline `tests/test_*.sh` PASS (`test_model_routing.sh` 26/26, `test_t2_ai_delegate.sh` 41/41, `test_review_runner.sh` 35/35, `test_t1_prompts.sh` 20/20, `test_telemetry_budgets.sh` 9/9, `test_agent_security.sh` 7/7, etc.); throwaway-`HOME` `verify_budgets.py` + `--strict-footprint` PASS (`sdlc_skills=8/16558 B`), `test_t4_skills.sh` 8/8 PASS, `test_doctor.sh` 11/11 PASS; live `--dry-run` proof confirmed `gemini-4-neon-high` (no `--effort`) and `opus --effort high`.
+- **Note on `docs/roadmap/ROADMAP.md` in diff (`0b2920a`):** Between `Baseline Commit` (`b529a42`) and branch creation, the human requested a 3-line clarification in `docs/roadmap/ROADMAP.md` noting Spec 026 is former Phase 3 (Spec 024) Mechanical Anti-Hallucination.
 
 ## 3. Spec-Challenge & Review Notes
 

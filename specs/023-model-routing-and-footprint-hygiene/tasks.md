@@ -114,7 +114,7 @@
   - [ ] Live `--dry-run` proofs confirm `ai-delegate gemini --prompt-id reviewer/adversarial-diff-review --tier 3 --dry-run` selects `gemini-4-neon-high` and `ai-delegate claude ... --tier 3 --dry-run` selects `opus --effort high`.
   - [ ] Record concise verification summary in `handoff.md` (full log in `mktemp`). Commit final `tasks.md` before setting `Current Phase: Verify`.
 - **Verification Command:** `bash -c 'set -euo pipefail; export PYTHONDONTWRITEBYTECODE=1 AI_WORKFLOW_TELEMETRY=off AI_WORKFLOW_ENGRAM=off; bash -n bin/ai-delegate bin/ai-workflow bin/project-bootstrap install.sh; python3 -B tests/validate_schemas.py; for t in tests/test_*.sh; do case "$t" in *test_t0_rdd_env.sh|*test_t4_skills.sh|*test_doctor.sh) continue;; esac; bash "$t"; done; TMP_H="$(mktemp -d)"; trap "rm -rf \"$TMP_H\"" EXIT; HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null; HOME="$TMP_H" python3 -B tests/verify_budgets.py --strict-footprint; HOME="$TMP_H" bash tests/test_t4_skills.sh; HOME="$TMP_H" bash tests/test_doctor.sh'`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T7`: Live `$HOME` `context7` duplicate cleanup, merge, and full live regression
 - **Covers Spec IDs:** `S23.4c`, `S23.6c`
