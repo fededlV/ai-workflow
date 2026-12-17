@@ -37,7 +37,7 @@
   - [ ] Tests verify `validate_schemas.py --policies` passes on valid policies and fails with specific `FAIL:` messages on missing `model-routing.json`, wrong `schema_version`, missing tier/role, retired model in route, unknown model, invalid effort, and `max_global_mcps_fail < max_global_mcps_warn`.
   - [ ] `tests/test_model_routing.sh` is registered in `tests/run_all.sh` and passes GREEN.
 - **Verification Command:** `bash tests/test_model_routing.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T2`: Wire deterministic model/effort resolution, Gemini effort mapping, and pre-worktree retired-model rejection in `bin/ai-delegate`
 - **Covers Spec IDs:** `S23.2a`, `S23.2b`, `S23.2c`
