@@ -78,11 +78,11 @@
   - `bin/lib/review_gate.py`
   - `tests/test_review_gate.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_review_gate.sh` for: first non-build block recording `(slug, gate_key, fp)` (`count = 1`); unwritable gate-state fail-open on new turn + allow-stop on continuation; `Challenge` `NOT_READY` -> fix -> re-run in same turn; `Verify` `FAIL` -> fix -> re-run in same turn; `challenge-fix` / `audit-fix` scoped to owning `session-owner.json` with pause-friendly wording (unrelated session silent); identical-fingerprint immediate loop break; `MAX_CONTINUATIONS_PER_TURN = 8` cap; missing `session_id` fail-safe on continuation; closure saves running on continuations; `S21.9` memory reminder respecting cap on continuations; 50-spec `< 1s` timing.
-  - [ ] Minimal implementation in `bin/lib/review_gate.py` passes GREEN (`<= 400` lines).
-  - [ ] Verification command exits `0`.
+  - [x] RED tests in `tests/test_review_gate.sh` for: first non-build block recording `(slug, gate_key, fp)` (`count = 1`); unwritable gate-state fail-open on new turn + allow-stop on continuation; `Challenge` `NOT_READY` -> fix -> re-run in same turn; `Verify` `FAIL` -> fix -> re-run in same turn; `challenge-fix` / `audit-fix` scoped to owning `session-owner.json` with pause-friendly wording (unrelated session silent); identical-fingerprint immediate loop break; `MAX_CONTINUATIONS_PER_TURN = 8` cap; missing `session_id` fail-safe on continuation; closure saves running on continuations; `S21.9` memory reminder respecting cap on continuations; 50-spec `< 1s` timing.
+  - [x] Minimal implementation in `bin/lib/review_gate.py` passes GREEN (`<= 400` lines).
+  - [x] Verification command exits `0`.
 - **Verification Command:** `bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T4`: Antigravity `Stop` Hook Sync, Session-Owner Claim, & Scoped Guardrails (`S22.2c`, `S22.3b`, `S22.5a`)
 - **Covers Spec IDs:** `S22.2c`, `S22.3b`, `S22.5a`

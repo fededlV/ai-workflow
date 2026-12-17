@@ -108,7 +108,7 @@ gate; check "S21.7: a running review does not block" silent
 kill "$locker"; wait "$locker" 2>/dev/null || true
 
 MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge demo
-gate; check "S21.7: a current NOT_READY receipt lets Claude report findings" silent
+gate; check "S22.3b: a current NOT_READY does not block a session that does not own the spec" silent
 printf 'fix\n' >> specs/demo/tasks.md
 gate; check "S21.7: editing after NOT_READY makes the challenge due again" blocks "ai-workflow review challenge demo"
 MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge demo
@@ -163,7 +163,7 @@ gate; check "S21.7: the review is requested again after the pause" blocks "audit
 
 MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit demo --evidence "$TMP/ev"
 check "S21.7: a completed review ends the pause" test ! -e "$PAUSE"
-gate; check "S21.7: a current FAIL lets Claude report findings" silent
+gate; check "S22.3b: a current FAIL does not block a session that does not own the spec" silent
 set_field specs/demo/handoff.md "Current Phase" Complete
 gate; check "S21.7: Complete after FAIL blocks" blocks "Verify"
 mv .git/ai-workflow "$TMP/state"
@@ -473,6 +473,104 @@ git commit -q --allow-empty -m more
 turn own1; check "S22.3b: session states older than 30 days are removed" test ! -e "$GS/old.json"
 sed -i '/Review Gate/d' specs/bld/spec.md; git commit -q --allow-empty -m legacy
 turn own1; check "S22.3: specs without Review Gate are never gated in Build" silent
+
+# --- S22.3b/c: progress within one turn ---
+go_on() { gate "$(jq -cn --arg s "$1" '{session_id:$s,stop_hook_active:true}')"; } # a stop after a blocked stop
+rm -rf .git/ai-workflow specs/bld
+mk_spec loop "Tier 3" Draft Challenge
+author loop claude
+git add -A && git commit -qm "loop fixture"
+export AI_WORKFLOW_ENGRAM=off
+LT=specs/loop/tasks.md
+own loop own1 claude
+turn own1; check "S22.3b: the first stop asks for the challenge" blocks "ai-workflow review challenge loop"
+run_state() { jq -e --argjson n "$1" --arg k "loop:$2:" '.count == $n and (.last_fp | startswith($k))' "$GS/$(sha own1).json" >/dev/null; }
+check "S22.3b: the request is stored with a count of 1" run_state 1 challenge-run
+go_on own1; check "S22.3b: the same request without progress lets the agent stop" silent
+MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge loop
+go_on own1; check "S22.3: NOT_READY asks the owner for fixes in the same turn" blocks "returned NOT_READY (failed round 1 of 3)"
+check "S22.3: the request for fixes allows a pause" blocks "If the user asked you to pause"
+check "S22.3b: the second request of the turn is counted" run_state 2 challenge-fix
+go_on own1; check "S22.3b: no fix, no second request" silent
+turn own1; check "S22.3b: a new turn asks again" blocks "returned NOT_READY"
+turn other; check "S22.3b: fixes are not asked from another session" silent
+gate_ag '{"conversationId":"own1"}'; check "S22.3b: fixes are not asked from the other agent" allowed
+printf 'fix\n' >> "$LT"
+go_on own1; check "S22.3: fixed content asks for another challenge in the same turn" blocks "ai-workflow review challenge loop"
+MOCK_RESPONSE="REVIEW_VERDICT: READY" review challenge loop
+go_on own1; check "S22.3c: READY waits for the human" silent
+turn own1; check "S22.3c: READY waits for the human in new turns too" silent
+
+set_field specs/loop/spec.md Status Approved
+set_field specs/loop/handoff.md "Current Phase" Verify
+printf 'change\n' >> app.txt
+turn own1; check "S22.3: Verify asks for the audit" blocks "ai-workflow review audit loop"
+MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit loop --evidence "$TMP/ev"
+go_on own1; check "S22.3: FAIL asks the owner for fixes in the same turn" blocks "returned FAIL (failed round 1 of 3)"
+turn other; check "S22.3b: audit fixes are not asked from another session" silent
+printf 'fix\n' >> app.txt
+go_on own1; check "S22.3: fixed code asks for another audit in the same turn" blocks "ai-workflow review audit loop"
+for _ in 1 2; do MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit loop --evidence "$TMP/ev"; done
+turn own1
+fix_limit_ok() { silent && grep -Fq "round limit reached" <<< "$ERR"; }
+check "S22.3c: the third failed round goes to the human" fix_limit_ok
+rm .git/ai-workflow/reviews/loop/audit.json
+
+turn own1
+cap=1
+while [ "$cap" -lt 20 ]; do
+    printf 'again\n' >> app.txt
+    go_on own1
+    blocks "review audit loop" || break
+    cap=$((cap + 1))
+done
+check "S22.3b: one turn is continued at most 8 times (${cap})" test "$cap" -eq 8
+turn own1; check "S22.3b: a new turn starts a new count" blocks "review audit loop"
+
+# Build and reviews share the turn: finishing the last task leads to the audit without a new user turn.
+set_field specs/loop/handoff.md "Current Phase" Build
+{ printf '# Tasks\n\n## Task Breakdown\n\n'; task 'T1: a' '[ ] pending'; } > "$LT"
+turn own1; go_on own1; check "S22.3b: an idle Build continuation may stop" silent
+sed -i 's/\[ \] pending/[x] done/' "$LT"
+go_on own1; check "S22.3: a finished Build continues to Verify in the same turn" blocks "set Current Phase to Verify"
+set_field specs/loop/handoff.md "Current Phase" Verify
+go_on own1; check "S22.3: and then to the audit" blocks "review audit loop"
+
+# Session state that cannot be used never traps the session.
+printf 'x\n' >> app.txt
+safe_bad=""
+safe() { silent || safe_bad="$safe_bad [$1: $OUT]"; }
+gate '{"stop_hook_active":true}'; safe "no session"
+go_on fresh; blocks "review audit loop" || safe_bad="$safe_bad [a first request during a continuation]"
+for broken in '{' '[]' '{"count":"1","last_fp":null,"last_build_fp":null}' '{"count":1}'; do
+    printf '%s' "$broken" > "$GS/$(sha own1).json"
+    go_on own1; safe "state $broken"
+done
+turn own1; blocks "review audit loop" || safe_bad="$safe_bad [a new turn replaces a broken state]"
+rm -rf "$GS" && : > "$GS"
+turn own1
+{ blocks "review audit loop" && grep -Fq "WARN" <<< "$ERR"; } || safe_bad="$safe_bad [unwritable state on a new turn: $OUT $ERR]"
+go_on own1; safe "unwritable state on a continuation"
+rm "$GS"
+check "S22.3b: missing sessions and unusable state let the agent stop${safe_bad}" test -z "$safe_bad"
+
+# Closures and the reminder also run when a continuation ends.
+unset AI_WORKFLOW_ENGRAM
+MOCK_RESPONSE="REVIEW_VERDICT: PASS" AI_WORKFLOW_ENGRAM=off review audit loop --evidence "$TMP/ev"
+set_field specs/loop/handoff.md "Current Phase" Complete
+: > "$ENGRAM_CALLS"
+go_on own1
+late_closure() { silent && grep -Fxq "sdlc/loop/closure" "$ENGRAM_CALLS"; }
+check "S22.3b: a spec completed during a continuation is saved at once" late_closure
+touch .ai-workflow.yml
+: > "$T"; call Bash "$commit_cmd"
+remind() { gate "$(jq -cn --arg t "$T" --arg s "$1" '{transcript_path:$t,session_id:$s,stop_hook_active:true}')"; }
+mkdir -p "$GS"
+printf '{"count":8,"last_fp":"x","last_build_fp":null}' > "$GS/$(sha rem1).json"
+remind rem1; check "S22.3b: the reminder respects the limit of the turn" silent
+printf '{"count":7,"last_fp":"x","last_build_fp":null}' > "$GS/$(sha rem1).json"
+remind rem1; check "S22.3b: the reminder also runs on a continuation" blocks "mem_save"
+remind rem1; check "S22.3b: and only once per session" silent
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

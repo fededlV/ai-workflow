@@ -249,6 +249,22 @@ def build_gate(spec: rr.Spec) -> Gate | None:
     )
 
 
+def fix_gate(spec: rr.Spec, kind: str, receipt: rr.Receipt) -> Gate:
+    """Ask for the fixes after a review that did not pass."""
+    if kind == "challenge":
+        work = "Address its findings in spec.md and tasks.md, and re-run the challenge"
+    else:
+        work = "Fix its findings, run the verification commands again, and re-run the audit with the new evidence"
+    return Gate(
+        spec.slug,
+        f"{kind}-fix",
+        f"{receipt.content_sha256}:{receipt.round}",
+        f"The last {kind} of spec {spec.slug} returned {receipt.verdict} (failed round {receipt.failed_rounds} of "
+        f"{rr.MAX_FAILED_ROUNDS}). {work} with `--reviewer {receipt.reviewer}` until it returns {rr.PASSING[kind]}. "
+        f"Do not change Status: approval is human. {PAUSE}",
+    )
+
+
 def due_gate(spec: rr.Spec, agent: str, session: str) -> Gate | None:
     """Return what the agent should still do for this spec, if anything."""
     stage = (spec.status, spec.phase)
@@ -284,7 +300,9 @@ def due_gate(spec: rr.Spec, agent: str, session: str) -> Gate | None:
         )
     current = rr.content_hash(spec, kind)
     if receipt and receipt.reviewer == reviewer and receipt.content_sha256 == current:
-        return None
+        if receipt.verdict == rr.PASSING[kind] or not owns(spec, agent, session):
+            return None
+        return fix_gate(spec, kind, receipt)
     failure = rr.failure_marker(spec, kind)
     if failure.exists() and 0 <= time.time() - failure.stat().st_mtime < OUTAGE_PAUSE:
         raise rr.ReviewError(f"the last {kind} attempt ended without a verdict; not asking again for up to one hour")
@@ -295,7 +313,7 @@ def due_gate(spec: rr.Spec, agent: str, session: str) -> Gate | None:
             current,
             f"Spec {spec.slug} is ready for its Spec-Challenge and has no review of its current content. Run "
             f"`ai-workflow review challenge {spec.slug} --reviewer {reviewer}` from the repository (it can take several "
-            "minutes; run it in the background). Then address the findings and report the verdict. Do not change Status: approval is human.",
+            "minutes; run it in the background). Then address the findings and re-run it until READY. Do not change Status: approval is human.",
         )
     return Gate(
         spec.slug,
@@ -304,7 +322,7 @@ def due_gate(spec: rr.Spec, agent: str, session: str) -> Gate | None:
         f"Spec {spec.slug} is in Verify and its current changes have no {reviewer.capitalize()} audit. Run the "
         "project's verification commands, save their output to a file created with `mktemp` outside the repository, and run "
         f"`ai-workflow review audit {spec.slug} --evidence <file> --reviewer {reviewer}` (it can take several minutes; "
-        "run it in the background). Then address the findings and report the verdict.",
+        "run it in the background). Then address the findings and re-run it until PASS.",
     )
 
 
@@ -448,21 +466,21 @@ def evaluate(payload: dict[str, Any], agent: str) -> str:
         payload.get("terminationReason") not in (None, "", "NO_TOOL_CALL") or payload.get("fullyIdle") is False
     ):
         return ""  # Antigravity only accepts a block when the model ended its own turn
-    if payload.get("continuationActive" if agent == "antigravity" else "stop_hook_active"):
-        return ""
+    continuing = bool(payload.get("continuationActive" if agent == "antigravity" else "stop_hook_active"))
     try:
         repo = rr.Repo.find(working_directory(payload))
     except rr.ReviewError:
         return ""
     session = str(payload.get("conversationId") or payload.get("session_id") or "")
     specs = load_gated_specs(repo)
-    progress = Progress(repo, session, continuing=False)
-    gate = first_gate(specs, agent, session)
+    progress = Progress(repo, session, continuing)
+    gate = first_gate(specs, agent, session) if progress.can_block() else None
     if gate and progress.block(gate.fingerprint, gate.is_build):
         return gate.reason
     if save_closures(specs) or agent != "claude":  # the reminder reads Claude Code's transcript format
         return ""
-    return memory_reminder(repo, payload)
+    reason = memory_reminder(repo, payload) if progress.can_block() else ""
+    return reason if reason and progress.block(f"_session:memory-reminder:{session}") else ""
 
 
 def parse_agent(argv: list[str]) -> str:
