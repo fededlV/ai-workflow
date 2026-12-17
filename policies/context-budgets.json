@@ -2,5 +2,9 @@
   "schema_version": 1,
   "max_global_rule_bytes": 10000,
   "max_global_skills_warn": 25,
-  "max_global_mcps_warn": 5
+  "max_global_mcps_warn": 5,
+  "max_skill_lines": 60,
+  "max_skill_bytes": 4000,
+  "max_sdlc_skills_total_bytes": 24000,
+  "max_global_mcps_fail": 8
 }

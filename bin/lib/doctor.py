@@ -55,6 +55,26 @@ def load_json_checked(path: Path, check_id: str, optional: bool = False) -> tupl
         return None, make_check(check_id, "FAIL", f"Malformed JSON in {path}: {exc}")
 
 
+def _disabled_ag_plugins(home: Path) -> set[str]:
+    cfg_path = home / ".gemini" / "config" / "config.json"
+    if not cfg_path.is_file():
+        return set()
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    plugins = data.get("plugins")
+    if not isinstance(plugins, dict):
+        return set()
+    return {
+        str(name)
+        for name, pcfg in plugins.items()
+        if isinstance(pcfg, dict) and pcfg.get("enabled") is False
+    }
+
+
 def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
     checks: list[dict[str, str]] = []
 
@@ -133,23 +153,46 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
     else:
         checks.append(make_check("CFG-GENTLE-STATE", "PASS", "Gentle-AI state.json is valid JSON"))
 
-    # 2b. True duplicate MCP server detection & MCP count (P-03)
+    # 2b. True duplicate MCP server detection & MCP count (P-03 / P-03-STALE)
+    disabled_plugins = _disabled_ag_plugins(home)
     ag_servers: dict[str, list[str]] = {}
+    ag_top_servers: set[str] = set()
     cl_servers: dict[str, list[str]] = {}
     if isinstance(ag_mcp, dict) and isinstance(ag_mcp.get("mcpServers"), dict):
         for name in ag_mcp["mcpServers"]:
-            ag_servers.setdefault(str(name), []).append("mcp_config.json")
+            sname = str(name)
+            ag_top_servers.add(sname)
+            ag_servers.setdefault(sname, []).append("mcp_config.json")
+    stale_hits: list[str] = []
     ag_plugins_dir = home / ".gemini" / "config" / "plugins"
     if ag_plugins_dir.is_dir():
-        for mcp_file in sorted(ag_plugins_dir.glob("*/.mcp.json")):
-            try:
-                pdata = json.loads(mcp_file.read_text(encoding="utf-8"))
-                servers = pdata.get("mcpServers", pdata) if isinstance(pdata, dict) else {}
-                if isinstance(servers, dict):
-                    for name in servers:
-                        ag_servers.setdefault(str(name), []).append(f"plugin:{mcp_file.parent.name}")
-            except (OSError, json.JSONDecodeError):
-                pass
+        for pdir in sorted(ag_plugins_dir.iterdir()):
+            if not pdir.is_dir():
+                continue
+            plugin_servers: set[str] = set()
+            for fname in ("mcp_config.json", ".mcp.json"):
+                mcp_file = pdir / fname
+                if not mcp_file.is_file():
+                    continue
+                try:
+                    pdata = json.loads(mcp_file.read_text(encoding="utf-8"))
+                    servers = pdata.get("mcpServers", pdata) if isinstance(pdata, dict) else {}
+                    if isinstance(servers, dict):
+                        for name in servers:
+                            plugin_servers.add(str(name))
+                except (OSError, json.JSONDecodeError):
+                    pass
+            if pdir.name in disabled_plugins:
+                for sname in sorted(plugin_servers):
+                    if sname in ag_top_servers:
+                        stale_hits.append(f"disabled-plugin:{pdir.name}({sname})")
+            else:
+                for sname in sorted(plugin_servers):
+                    ag_servers.setdefault(sname, []).append(f"plugin:{pdir.name}")
+    ag_mcp_cache = home / ".gemini" / "antigravity" / "mcp"
+    for sname in sorted(ag_top_servers):
+        if (ag_mcp_cache / f"{sname}_{sname}").is_dir():
+            stale_hits.append(f"stale-cache:{sname}_{sname}")
     if isinstance(cl_json, dict) and isinstance(cl_json.get("mcpServers"), dict):
         for name in cl_json["mcpServers"]:
             cl_servers.setdefault(str(name), []).append("~/.claude.json")
@@ -170,6 +213,17 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
         )
     else:
         checks.append(make_check("P-03", "PASS", f"Zero duplicate MCP definitions (total MCPs={mcp_total})"))
+    if stale_hits:
+        checks.append(
+            make_check(
+                "P-03-STALE",
+                "WARN",
+                f"Stale duplicate plugin/cache MCP entries: {', '.join(stale_hits)}",
+                "Uninstall disabled duplicate plugins and remove stale MCP cache directories.",
+            )
+        )
+    else:
+        checks.append(make_check("P-03-STALE", "PASS", "Zero stale duplicate plugin/cache MCP entries"))
 
     # 2c. MCP Allowlist & Version-Pinning check (D-01 / D-01-PIN) — never echoes env values
     allowlist_path = repo_root / "policies" / "mcp-allowlist.json"
@@ -295,7 +349,7 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
     ag_plugins_root = home / ".gemini" / "config" / "plugins"
     if ag_plugins_root.is_dir():
         for pdir in sorted(ag_plugins_root.iterdir()):
-            if not pdir.is_dir():
+            if not pdir.is_dir() or pdir.name in disabled_plugins:
                 continue
             found = list(pdir.rglob("SKILL.md"))
             if found:
@@ -343,6 +397,7 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
         overlaps.extend(f"{agent_lbl}:{k}" for k, cnt in sorted(seen_names.items()) if cnt > 1)
 
     p_summary = ",".join(f"{k}:{v}" for k, v in sorted(plugin_counts.items())) if plugin_counts else "none"
+    disabled_note = f"; disabled_plugins={len(disabled_plugins)}" if disabled_plugins else ""
     if skill_count > max_skills_warn or mcp_total > max_mcps_warn or overlaps:
         parts = []
         if skill_count > max_skills_warn:
@@ -355,7 +410,7 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
             make_check(
                 "P-06",
                 "WARN",
-                f"Context footprint warning ({'; '.join(parts)}; MCPs={mcp_total}; plugins={p_summary})",
+                f"Context footprint warning ({'; '.join(parts)}; MCPs={mcp_total}; plugins={p_summary}{disabled_note})",
                 "Disable unused plugins/MCPs or tune thresholds in policies/context-budgets.json.",
             )
         )
@@ -364,7 +419,7 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
             make_check(
                 "P-06",
                 "PASS",
-                f"Context footprint within thresholds ({skill_count}/{max_skills_warn} skills, 0 overlaps, MCPs={mcp_total}/{max_mcps_warn}; plugins={p_summary})",
+                f"Context footprint within thresholds ({skill_count}/{max_skills_warn} skills, 0 overlaps, MCPs={mcp_total}/{max_mcps_warn}; plugins={p_summary}{disabled_note})",
             )
         )
 

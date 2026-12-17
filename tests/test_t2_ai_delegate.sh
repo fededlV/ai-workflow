@@ -80,12 +80,12 @@ else
 fi
 
 # --- S2.1.2: --record-only normalizes agy -> gemini, uses plan mode for reviewer ---
-rec_out="$("$DELEGATE" agy --prompt-id reviewer/adversarial-diff-review --spec demo --task T1 --model gemini-4-argon-high --effort high --record-only --mock-session-id conv-999 "Review T1" 2>&1 || true)"
+rec_out="$("$DELEGATE" agy --prompt-id reviewer/adversarial-diff-review --spec demo --task T1 --model gemini-4-neon-high --effort high --record-only --mock-session-id conv-999 "Review T1" 2>&1 || true)"
 if printf '%s' "$rec_out" | grep -Fq -- "--mode plan" \
     && printf '%s' "$rec_out" | grep -Fq -- "--output-format json" \
     && ! printf '%s' "$rec_out" | grep -Fq -- "-p --output-format" \
     && ! printf '%s' "$rec_out" | grep -Eq -- "--dangerously-skip-permissions|--yolo" \
-    && grep -Fq "| T1 | gemini | gemini-4-argon-high | conv-999 | - |" "$SPECS_DIR/demo/handoff.md" \
+    && grep -Fq "| T1 | gemini | gemini-4-neon-high | conv-999 | - |" "$SPECS_DIR/demo/handoff.md" \
     && grep -Eq "reviewer/adversarial-diff-review@v[0-9]+" "$SPECS_DIR/demo/handoff.md"; then
     pass "S2.1.2: --record-only normalizes agy->gemini, enforces --mode plan, passes -p <prompt> after flags, and updates handoff.md"
 else
@@ -101,9 +101,9 @@ else
     fail "S2.1.3a: real claude capture failed (out='$real_c_out')"
 fi
 
-real_g_out="$(AI_DELEGATE_AGY_BIN="$MOCK_BIN/mock-agy" "$DELEGATE" gemini --prompt-id reviewer/security-audit --spec demo --task T2 --model gemini-4-argon-high "Audit T2" 2>&1 || true)"
+real_g_out="$(AI_DELEGATE_AGY_BIN="$MOCK_BIN/mock-agy" "$DELEGATE" gemini --prompt-id reviewer/security-audit --spec demo --task T2 --model gemini-4-neon-high "Audit T2" 2>&1 || true)"
 if printf '%s' "$real_g_out" | grep -Fq "Clean" \
-    && grep -Fq "| T2 | gemini | gemini-4-argon-high | real-agy-84 | - |" "$SPECS_DIR/demo/handoff.md"; then
+    && grep -Fq "| T2 | gemini | gemini-4-neon-high | real-agy-84 | - |" "$SPECS_DIR/demo/handoff.md"; then
     pass "S2.1.3b: real agy execution extracts .conversation_id and prints .response"
 else
     fail "S2.1.3b: real agy capture failed (out='$real_g_out')"
@@ -127,7 +127,7 @@ else
     fail "S2.2.1: expected --resume sess-123, got '$res_c'"
 fi
 
-res_g="$("$DELEGATE" gemini --prompt-id reviewer/adversarial-diff-review --spec demo --task T1 --model gemini-4-argon-high --dry-run "Continue" 2>&1 || true)"
+res_g="$("$DELEGATE" gemini --prompt-id reviewer/adversarial-diff-review --spec demo --task T1 --model gemini-4-neon-high --dry-run "Continue" 2>&1 || true)"
 if printf '%s' "$res_g" | grep -Fq -- "--conversation conv-999"; then
     pass "S2.2.2: gemini continuation includes --conversation conv-999"
 else
@@ -593,6 +593,162 @@ if [ -z "$c22_bad" ]; then
     pass "S22.1b: other denials and edit delegations keep their behavior"
 else
     fail "S22.1b: an unrelated claude result changed:$c22_bad"
+fi
+
+# --- S23.2a/b/c: Policy-driven model/effort resolution & retired-model fail-fast ---
+s23_run() { # s23_run <args...> ; sets S23_RC, S23_OUT, S23_ERR
+    S23_RC=0
+    S23_OUT="$("$DELEGATE" "$@" 2>"$TMP_BASE/s23.err")" || S23_RC=$?
+    S23_ERR="$(cat "$TMP_BASE/s23.err")"
+}
+
+# S23.2a: Tier 1/2/3 automatic routing across gemini & claude (builder & verifier)
+s23_bad=""
+s23_expect_route() { # agent prompt_id tier want_model want_effort
+    local ag="$1" pid="$2" tr="$3" wm="$4" we="$5"
+    s23_run "$ag" --prompt-id "$pid" --tier "$tr" --dry-run "Probe"
+    if [ "$S23_RC" -ne 0 ] || [[ "$S23_OUT" != *"--model $wm"* ]]; then
+        s23_bad="$s23_bad [$ag/$pid/T$tr rc=$S23_RC out='$S23_OUT']"
+        return
+    fi
+    if [ -n "$we" ]; then
+        [[ "$S23_OUT" == *"--effort $we"* ]] || s23_bad="$s23_bad [$ag/$pid/T$tr missing --effort $we]"
+    else
+        [[ "$S23_OUT" != *"--effort "* ]] || s23_bad="$s23_bad [$ag/$pid/T$tr unexpected --effort]"
+    fi
+}
+s23_expect_route gemini builder/hotfix-tier1 1 gemini-4-hydrogen-low ""
+s23_expect_route gemini reviewer/adversarial-diff-review 1 gemini-4-hydrogen-medium ""
+s23_expect_route gemini builder/tdd-slice 2 gemini-4-carbon-medium ""
+s23_expect_route gemini architect/spec-challenge 2 gemini-4-neon-high ""
+s23_expect_route gemini builder/tdd-slice 3 gemini-4-carbon-high ""
+s23_expect_route gemini reviewer/adversarial-diff-review 3 gemini-4-neon-high ""
+s23_expect_route claude builder/hotfix-tier1 1 sonnet low
+s23_expect_route claude reviewer/adversarial-diff-review 1 sonnet medium
+s23_expect_route claude builder/tdd-slice 2 sonnet medium
+s23_expect_route claude architect/spec-challenge 2 opus high
+s23_expect_route claude builder/tdd-slice 3 sonnet high
+s23_expect_route claude reviewer/adversarial-diff-review 3 opus high
+if [ -z "$s23_bad" ]; then
+    pass "S23.2a: --tier 1/2/3 resolves deterministic models & effort for gemini and claude (builder & verifier)"
+else
+    fail "S23.2a: tier routing mismatch:$s23_bad"
+fi
+
+# S23.2a: Explicit --effort mapping on Gemini & override on Claude; explicit --model override; omitted --tier
+s23_eff_bad=""
+s23_run gemini --prompt-id reviewer/adversarial-diff-review --tier 3 --effort low --dry-run "Probe"
+{ [ "$S23_RC" -eq 0 ] && [[ "$S23_OUT" == *"--model gemini-4-neon-low"* ]] && [[ "$S23_OUT" != *"--effort "* ]]; } \
+    || s23_eff_bad="$s23_eff_bad [gem-low rc=$S23_RC out='$S23_OUT']"
+s23_run gemini --prompt-id reviewer/adversarial-diff-review --tier 3 --effort max --dry-run "Probe"
+{ [ "$S23_RC" -eq 2 ] && [[ "$S23_ERR" == *"DELEGATE_ERROR: unsupported effort 'max' for policy Gemini model 'gemini-4-neon-high'"* ]]; } \
+    || s23_eff_bad="$s23_eff_bad [gem-max rc=$S23_RC err='$S23_ERR']"
+s23_run claude --prompt-id reviewer/adversarial-diff-review --tier 3 --effort medium --dry-run "Probe"
+{ [ "$S23_RC" -eq 0 ] && [[ "$S23_OUT" == *"--model opus --effort medium"* ]]; } \
+    || s23_eff_bad="$s23_eff_bad [claude-eff rc=$S23_RC out='$S23_OUT']"
+s23_run claude --prompt-id reviewer/adversarial-diff-review --tier 3 --model sonnet --dry-run "Probe"
+{ [ "$S23_RC" -eq 0 ] && [[ "$S23_OUT" == *"--model sonnet"* ]] && [[ "$S23_OUT" != *"--effort "* ]]; } \
+    || s23_eff_bad="$s23_eff_bad [model-override rc=$S23_RC out='$S23_OUT']"
+s23_run claude --prompt-id builder/tdd-slice --effort high --dry-run "Probe"
+{ [ "$S23_RC" -eq 0 ] && [[ "$S23_OUT" != *"--model "* ]] && [[ "$S23_OUT" == *"--effort high"* ]]; } \
+    || s23_eff_bad="$s23_eff_bad [no-tier rc=$S23_RC out='$S23_OUT']"
+if [ -z "$s23_eff_bad" ]; then
+    pass "S23.2a/b: Gemini effort-suffix mapping & unsupported effort exit 2, Claude effort/model overrides, and omitted --tier preserve --effort"
+else
+    fail "S23.2a/b: effort/override checks failed:$s23_eff_bad"
+fi
+
+# S23.2a (Round 2 #1): Unmapped role warns and preserves caller --effort verbatim
+UNMAP_PROMPTS="$TMP_BASE/unmapped-prompts"
+mkdir -p "$UNMAP_PROMPTS/foo"
+cat > "$UNMAP_PROMPTS/foo/sample.md" << 'EOF'
+---
+id: foo/sample
+current: v1
+pinned: null
+versions:
+  - version: v1
+    source: manual
+    status: accepted
+---
+## v1
+Sample unmapped role prompt.
+EOF
+S23_RC=0
+S23_OUT="$(AI_WORKFLOW_PROMPTS_DIR="$UNMAP_PROMPTS" "$DELEGATE" claude --prompt-id foo/sample --tier 2 --effort high --dry-run "Probe" 2>"$TMP_BASE/s23.err")" || S23_RC=$?
+S23_ERR="$(cat "$TMP_BASE/s23.err")"
+if [ "$S23_RC" -eq 0 ] && [[ "$S23_ERR" == *"WARN: MODEL_ROUTING_UNMAPPED_ROLE: role 'foo'"* ]] \
+    && [[ "$S23_OUT" != *"--model "* ]] && [[ "$S23_OUT" == *"--effort high"* ]]; then
+    pass "S23.2a: unmapped role emits WARN: MODEL_ROUTING_UNMAPPED_ROLE, omits --model, and preserves --effort"
+else
+    fail "S23.2a: unmapped role failed (rc=$S23_RC out='$S23_OUT' err='$S23_ERR')"
+fi
+
+# S23.2b: Retired explicit models exit 2 before worktree creation or handoff.md mutation; --help documents exit 2 & --tier
+handoff_sha_s23="$(sha256sum "$SPECS_DIR/demo/handoff.md" | awk '{print $1}')"
+s23_ret_bad=""
+for bad_model in "gemini-4-argon-high" "GEMINI-4-ARGON-HIGH" "3.8 Flash"; do
+    rc=0
+    err="$(cd "$WT_REPO" && "$DELEGATE" gemini --prompt-id reviewer/adversarial-diff-review \
+        --spec demo --task T23R --worktree wt-nope --model "$bad_model" --record-only --mock-session-id s23 "Audit" 2>&1)" || rc=$?
+    if [ "$rc" -ne 2 ] || [[ "$err" != *"DELEGATE_ERROR: retired model '$bad_model'"* ]] \
+        || [ -e "$TMP_BASE/myrepo-worktrees/wt-nope" ]; then
+        s23_ret_bad="$s23_ret_bad [$bad_model rc=$rc err='$err']"
+    fi
+done
+handoff_sha_s23_after="$(sha256sum "$SPECS_DIR/demo/handoff.md" | awk '{print $1}')"
+help_out="$("$DELEGATE" --help 2>&1 || true)"
+if [ -z "$s23_ret_bad" ] && [ "$handoff_sha_s23" = "$handoff_sha_s23_after" ] \
+    && printf '%s' "$help_out" | grep -Fq "model routing" \
+    && printf '%s' "$help_out" | grep -Fq "retired-model"; then
+    pass "S23.2b: retired models exit 2 before worktree/handoff side effects and --help documents --tier routing & exit 2"
+else
+    fail "S23.2b: retired-model guard or --help failed (sha_eq=$(test "$handoff_sha_s23" = "$handoff_sha_s23_after" && echo y || echo n) bad='$s23_ret_bad')"
+fi
+
+# S23.2c: Missing/malformed policy fails open (preserving --effort), hardcoded retired floor still exits 2, retired route exits 2, AI_WORKFLOW_POLICIES_DIR ignored
+FAKE_ROOT="$TMP_BASE/fake-root"
+mkdir -p "$FAKE_ROOT/policies"
+ln -s "$REPO_ROOT/bin" "$FAKE_ROOT/bin"
+ln -s "$REPO_ROOT/policies/role-permissions.json" "$FAKE_ROOT/policies/role-permissions.json"
+
+s23_c_bad=""
+for mode in missing badjson badver badmodel; do
+    rm -f "$FAKE_ROOT/policies/model-routing.json"
+    case "$mode" in
+        badjson) printf '{not json\n' > "$FAKE_ROOT/policies/model-routing.json" ;;
+        badver)  jq '.schema_version = 2' "$REPO_ROOT/policies/model-routing.json" > "$FAKE_ROOT/policies/model-routing.json" ;;
+        badmodel) jq '.routes["2"].builder.claude.model = 123' "$REPO_ROOT/policies/model-routing.json" > "$FAKE_ROOT/policies/model-routing.json" ;;
+    esac
+    rc=0
+    out="$(AI_WORKFLOW_ROOT="$FAKE_ROOT" "$DELEGATE" claude --prompt-id builder/tdd-slice --tier 2 --effort high --dry-run "Probe" 2>"$TMP_BASE/s23.err")" || rc=$?
+    err="$(cat "$TMP_BASE/s23.err")"
+    { [ "$rc" -eq 0 ] && [[ "$err" == *"WARN:"* ]] && [[ "$out" != *"--model "* ]] && [[ "$out" == *"--effort high"* ]]; } \
+        || s23_c_bad="$s23_c_bad [$mode-open rc=$rc out='$out' err='$err']"
+    rc=0
+    err="$(AI_WORKFLOW_ROOT="$FAKE_ROOT" "$DELEGATE" gemini --prompt-id reviewer/adversarial-diff-review --model gemini-4-argon-high --dry-run "Probe" 2>&1)" || rc=$?
+    { [ "$rc" -eq 2 ] && [[ "$err" == *"DELEGATE_ERROR: retired model 'gemini-4-argon-high'"* ]]; } \
+        || s23_c_bad="$s23_c_bad [$mode-floor rc=$rc err='$err']"
+done
+
+jq '.routes["2"].builder.gemini.model = "gemini-4-argon-medium"' "$REPO_ROOT/policies/model-routing.json" > "$FAKE_ROOT/policies/model-routing.json"
+rc=0
+err="$(AI_WORKFLOW_ROOT="$FAKE_ROOT" "$DELEGATE" gemini --prompt-id builder/tdd-slice --tier 2 --dry-run "Probe" 2>&1)" || rc=$?
+{ [ "$rc" -eq 2 ] && [[ "$err" == *"DELEGATE_ERROR: retired model 'gemini-4-argon-medium'"* ]]; } \
+    || s23_c_bad="$s23_c_bad [retired-route rc=$rc err='$err']"
+
+TAMPER_POL="$TMP_BASE/tamper-policies"
+mkdir -p "$TAMPER_POL"
+jq '.routes["3"].verifier.gemini.model = "gemini-4-hydrogen-low"' "$REPO_ROOT/policies/model-routing.json" > "$TAMPER_POL/model-routing.json"
+rc=0
+out="$(AI_WORKFLOW_POLICIES_DIR="$TAMPER_POL" "$DELEGATE" gemini --prompt-id reviewer/adversarial-diff-review --tier 3 --dry-run "Probe" 2>&1)" || rc=$?
+{ [ "$rc" -eq 0 ] && [[ "$out" == *"--model gemini-4-neon-high"* ]]; } \
+    || s23_c_bad="$s23_c_bad [policies-dir-override rc=$rc out='$out']"
+
+if [ -z "$s23_c_bad" ]; then
+    pass "S23.2c: missing/malformed policy fails open preserving --effort, hardcoded floor & retired route exit 2, AI_WORKFLOW_POLICIES_DIR ignored"
+else
+    fail "S23.2c: policy resilience checks failed:$s23_c_bad"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

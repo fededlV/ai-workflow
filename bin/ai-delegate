@@ -51,13 +51,13 @@ OPTIONS:
   --record-only                    Record session in handoff.md without invoking external CLI
   --mock-session-id <id>           Session ID used with --record-only
   --allow-read <path>              Let gemini plan mode read one file in <git-common-dir>/ai-workflow/ (repeatable)
-  --tier <1|2|3>                   Optional workflow tier recorded in local telemetry
+  --tier <1|2|3>                   Workflow tier for policy model routing and local telemetry
   --findings <int>                 Optional verifier findings count recorded in local telemetry
   -h, --help                       Show this help
 
 EXIT CODES:
   0  Success
-  2  Usage or untrusted-input error
+  2  Usage, untrusted-input, retired-model, or unsupported policy-effort error
   5  Missing handoff.md for --spec
   7  Delegated CLI failed, returned no response, or could not read a file (DELEGATE_STATUS_ERROR)
   8  Git worktree conflict
@@ -379,6 +379,120 @@ print(f'<untrusted_data source="{safe_src}">\n{text}\n</untrusted_data>')
 PYEOF
 )"
 fi
+
+# Deterministic policy model/effort resolution and retired-model validation (before worktree & handoff side effects).
+# Reads only $AI_WF_ROOT/policies/model-routing.json via isolated python3 -I -B (ignores AI_WORKFLOW_POLICIES_DIR).
+RESOLVED_ROUTING="$(python3 -I -B - "$AI_WF_ROOT/policies/model-routing.json" "$AGENT" "$PROMPT_ROLE" "$TIER_LEVEL" "$MODEL" "$EFFORT" << 'PYEOF'
+import json, re, sys
+from pathlib import Path
+
+pfile, agent, role, tier, req_model, req_effort = sys.argv[1:7]
+FALLBACK_RETIRED = {
+    "gemini-4-argon-low",
+    "gemini-4-argon-medium",
+    "gemini-4-argon-high",
+    "gemini-4-argon",
+    "gemini-pro-orchestrator-argon",
+    "gemini-3.8-flash",
+    "3.8 flash",
+}
+VALID_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+
+def load_policy(path: Path):
+    if not path.is_file():
+        return None, f"missing policy: {path}"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return None, f"invalid JSON ({exc})"
+    if not isinstance(data, dict):
+        return None, "policy root is not an object"
+    sv = data.get("schema_version")
+    if isinstance(sv, bool) or sv != 1:
+        return None, f"invalid schema_version ({sv!r})"
+    agents, routes, rcm = data.get("agents"), data.get("routes"), data.get("role_class_map")
+    if not isinstance(agents, dict) or not isinstance(routes, dict) or not isinstance(rcm, dict) or not rcm:
+        return None, "missing or invalid agents/routes/role_class_map"
+    for a in ("gemini", "claude"):
+        acfg = agents.get(a)
+        if not isinstance(acfg, dict):
+            return None, f"missing agents.{a}"
+        km, rm = acfg.get("known_models"), acfg.get("retired_models")
+        if not isinstance(km, list) or not km or not all(isinstance(x, str) and x.strip() for x in km):
+            return None, f"invalid agents.{a}.known_models"
+        if not isinstance(rm, list) or not all(isinstance(x, str) and x.strip() for x in rm):
+            return None, f"invalid agents.{a}.retired_models"
+    if not all(isinstance(k, str) and k.strip() and v in ("builder", "verifier") for k, v in rcm.items()):
+        return None, "invalid role_class_map entries"
+    for t in ("1", "2", "3"):
+        tcfg = routes.get(t)
+        if not isinstance(tcfg, dict):
+            return None, f"missing routes[{t!r}]"
+        for rc in ("builder", "verifier"):
+            ccfg = tcfg.get(rc)
+            if not isinstance(ccfg, dict):
+                return None, f"missing routes[{t!r}][{rc!r}]"
+            for a in ("gemini", "claude"):
+                entry = ccfg.get(a)
+                if not isinstance(entry, dict):
+                    return None, f"missing routes[{t!r}][{rc!r}][{a!r}]"
+                m, e = entry.get("model"), entry.get("effort")
+                if not isinstance(m, str) or not m.strip():
+                    return None, f"invalid model at routes[{t!r}][{rc!r}][{a!r}]"
+                if e is not None and (not isinstance(e, str) or e not in VALID_EFFORTS):
+                    return None, f"invalid effort at routes[{t!r}][{rc!r}][{a!r}]"
+    return data, ""
+
+policy, policy_err = load_policy(Path(pfile))
+retired = set(FALLBACK_RETIRED)
+if policy is not None:
+    retired |= {m.lower() for m in policy["agents"][agent]["retired_models"]}
+
+out_model, out_effort = req_model, req_effort
+if not req_model and tier:
+    if policy is None:
+        print(f"WARN: MODEL_ROUTING_POLICY_INVALID: {policy_err}", file=sys.stderr)
+    elif role not in policy["role_class_map"]:
+        print(f"WARN: MODEL_ROUTING_UNMAPPED_ROLE: role '{role}'", file=sys.stderr)
+    else:
+        rclass = policy["role_class_map"][role]
+        entry = policy["routes"][tier][rclass][agent]
+        rmodel, reffort = entry["model"], entry["effort"]
+        if rmodel.lower() in retired:
+            print(f"DELEGATE_ERROR: retired model '{rmodel}'", file=sys.stderr)
+            raise SystemExit(2)
+        if agent == "claude":
+            out_model = rmodel
+            if not req_effort and reffort:
+                out_effort = reffort
+        else:
+            if not req_effort:
+                out_model, out_effort = rmodel, ""
+            else:
+                base = re.sub(r"-(low|medium|high|xhigh)$", "", rmodel)
+                cand = f"{base}-{req_effort}"
+                if cand in policy["agents"]["gemini"]["known_models"]:
+                    out_model, out_effort = cand, ""
+                else:
+                    print(f"DELEGATE_ERROR: unsupported effort '{req_effort}' for policy Gemini model '{rmodel}'", file=sys.stderr)
+                    raise SystemExit(2)
+
+if out_model and out_model.lower() in retired:
+    print(f"DELEGATE_ERROR: retired model '{out_model}'", file=sys.stderr)
+    raise SystemExit(2)
+
+print(f"M:{out_model}")
+print(f"E:{out_effort}")
+PYEOF
+)"
+MODEL=""
+EFFORT=""
+while IFS= read -r _mr_line; do
+    case "$_mr_line" in
+        M:*) MODEL="${_mr_line#M:}" ;;
+        E:*) EFFORT="${_mr_line#E:}" ;;
+    esac
+done <<< "$RESOLVED_ROUTING"
 
 # Worktree setup / validation
 EXEC_CWD="$PWD"

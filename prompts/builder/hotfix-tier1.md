@@ -1,6 +1,6 @@
 ---
 id: builder/hotfix-tier1
-model_targets: [sonnet, hydrogen, gemini-3.8-flash]
+model_targets: [sonnet, hydrogen, gemini-4-hydrogen-low]
 current: v1
 pinned: null
 max_lines: 60

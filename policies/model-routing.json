@@ -1,0 +1,153 @@
+{
+  "schema_version": 1,
+  "agents": {
+    "gemini": {
+      "known_models": [
+        "gemini-4-hydrogen-low",
+        "gemini-4-hydrogen-medium",
+        "gemini-4-hydrogen-high",
+        "gemini-4-hydrogen-xhigh",
+        "gemini-4-carbon-low",
+        "gemini-4-carbon-medium",
+        "gemini-4-carbon-high",
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+        "gemini-pro-orchestrator",
+        "gemini-pro-orchestrator-neon"
+      ],
+      "retired_models": [
+        "gemini-4-argon-low",
+        "gemini-4-argon-medium",
+        "gemini-4-argon-high",
+        "gemini-4-argon",
+        "gemini-pro-orchestrator-argon",
+        "gemini-3.8-flash",
+        "3.8 Flash"
+      ]
+    },
+    "claude": {
+      "known_models": [
+        "sonnet",
+        "opus",
+        "fable",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5",
+        "claude-fable-5-2"
+      ],
+      "retired_models": []
+    }
+  },
+  "role_class_map": {
+    "builder": "builder",
+    "qa": "builder",
+    "tech-writer": "builder",
+    "devops": "builder",
+    "reviewer": "verifier",
+    "architect": "verifier",
+    "ux": "verifier",
+    "product": "verifier",
+    "sre": "verifier",
+    "dba": "verifier",
+    "release-manager": "verifier"
+  },
+  "routes": {
+    "1": {
+      "builder": {
+        "gemini": {
+          "model": "gemini-4-hydrogen-low",
+          "effort": null
+        },
+        "claude": {
+          "model": "sonnet",
+          "effort": "low"
+        }
+      },
+      "verifier": {
+        "gemini": {
+          "model": "gemini-4-hydrogen-medium",
+          "effort": null
+        },
+        "claude": {
+          "model": "sonnet",
+          "effort": "medium"
+        }
+      },
+      "orchestrator": {
+        "gemini": {
+          "model": "gemini-4-hydrogen-low",
+          "effort": null
+        },
+        "claude": {
+          "model": "sonnet",
+          "effort": "low"
+        }
+      }
+    },
+    "2": {
+      "builder": {
+        "gemini": {
+          "model": "gemini-4-carbon-medium",
+          "effort": null
+        },
+        "claude": {
+          "model": "sonnet",
+          "effort": "medium"
+        }
+      },
+      "verifier": {
+        "gemini": {
+          "model": "gemini-4-neon-high",
+          "effort": null
+        },
+        "claude": {
+          "model": "opus",
+          "effort": "high"
+        }
+      },
+      "orchestrator": {
+        "gemini": {
+          "model": "gemini-pro-orchestrator",
+          "effort": null
+        },
+        "claude": {
+          "model": "sonnet",
+          "effort": "medium"
+        }
+      }
+    },
+    "3": {
+      "builder": {
+        "gemini": {
+          "model": "gemini-4-carbon-high",
+          "effort": null
+        },
+        "claude": {
+          "model": "sonnet",
+          "effort": "high"
+        }
+      },
+      "verifier": {
+        "gemini": {
+          "model": "gemini-4-neon-high",
+          "effort": null
+        },
+        "claude": {
+          "model": "opus",
+          "effort": "high"
+        }
+      },
+      "orchestrator": {
+        "gemini": {
+          "model": "gemini-pro-orchestrator-neon",
+          "effort": null
+        },
+        "claude": {
+          "model": "opus",
+          "effort": "medium"
+        }
+      }
+    }
+  }
+}

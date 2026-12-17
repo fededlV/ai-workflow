@@ -23,11 +23,16 @@ BAD_POL="$TMP_ROOT/bad_policies"
 mkdir -p "$BAD_POL"
 cp "$REPO_ROOT/policies/role-permissions.json" "$BAD_POL/"
 cp "$REPO_ROOT/policies/mcp-allowlist.json" "$BAD_POL/"
-printf '{"schema_version":1,"max_global_rule_bytes":"ten-k","max_global_skills_warn":25,"max_global_mcps_warn":5}\n' > "$BAD_POL/context-budgets.json"
-if AI_WORKFLOW_POLICIES_DIR="$BAD_POL" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies >/dev/null 2>&1; then
-    fail "S13.3a: validate_schemas.py --policies should reject non-integer context-budgets.json"
-else
+cp "$REPO_ROOT/policies/model-routing.json" "$BAD_POL/"
+printf '{"schema_version":1,"max_global_rule_bytes":"ten-k","max_global_skills_warn":25,"max_global_mcps_warn":5,"max_skill_lines":60,"max_skill_bytes":4000,"max_sdlc_skills_total_bytes":24000,"max_global_mcps_fail":8}\n' > "$BAD_POL/context-budgets.json"
+set +e
+bad_pol_out="$(AI_WORKFLOW_POLICIES_DIR="$BAD_POL" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies 2>&1)"
+bad_pol_rc=$?
+set -e
+if [ "$bad_pol_rc" -ne 0 ] && printf '%s' "$bad_pol_out" | grep -Fq "FAIL: context-budgets.json: 'max_global_rule_bytes' must be a positive integer"; then
     pass "S13.3a(neg): validate_schemas.py --policies rejects non-integer context-budgets.json"
+else
+    fail "S13.3a: validate_schemas.py --policies should reject non-integer context-budgets.json (rc=$bad_pol_rc, out=$bad_pol_out)"
 fi
 
 # S13.3b: Dual-agent skill footprint (40 skills across AG + enabled Claude plugins, 30 decoy marketplace skills,

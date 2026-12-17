@@ -103,6 +103,7 @@ bash tests/test_smart_bootstrap.sh
 bash tests/test_devops_cloud_guardrails.sh
 bash tests/test_ai_app_mobile_packs.sh
 bash tests/test_e2e_fixtures.sh
+bash tests/test_model_routing.sh
 
 echo ""
 echo "ALL SUITES PASSED (T0–T5)"

@@ -63,15 +63,18 @@ done
 # S9.2(b): Negative policy schema checks (--policies rejects reviewer:edit and mode:yolo)
 BAD_POL1="$TMP_BASE/bad_pol_rev"
 mkdir -p "$BAD_POL1"
+cp "$REPO_ROOT/policies/model-routing.json" "$REPO_ROOT/policies/context-budgets.json" "$REPO_ROOT/policies/mcp-allowlist.json" "$BAD_POL1/"
 sed 's/"mode": "plan"/"mode": "edit"/g' "$REPO_ROOT/policies/role-permissions.json" > "$BAD_POL1/role-permissions.json"
 BAD_POL2="$TMP_BASE/bad_pol_yolo"
 mkdir -p "$BAD_POL2"
+cp "$REPO_ROOT/policies/model-routing.json" "$REPO_ROOT/policies/context-budgets.json" "$REPO_ROOT/policies/mcp-allowlist.json" "$BAD_POL2/"
 sed 's/"mode": "plan"/"mode": "yolo"/' "$REPO_ROOT/policies/role-permissions.json" > "$BAD_POL2/role-permissions.json"
 set +e
-AI_WORKFLOW_POLICIES_DIR="$BAD_POL1" python3 "$REPO_ROOT/tests/validate_schemas.py" --policies >/dev/null 2>&1; rc_bp1=$?
-AI_WORKFLOW_POLICIES_DIR="$BAD_POL2" python3 "$REPO_ROOT/tests/validate_schemas.py" --policies >/dev/null 2>&1; rc_bp2=$?
+bp1_out="$(AI_WORKFLOW_POLICIES_DIR="$BAD_POL1" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies 2>&1)"; rc_bp1=$?
+bp2_out="$(AI_WORKFLOW_POLICIES_DIR="$BAD_POL2" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies 2>&1)"; rc_bp2=$?
 set -e
-if [ "$rc_bp1" -ne 0 ] && [ "$rc_bp2" -ne 0 ]; then
+if [ "$rc_bp1" -ne 0 ] && printf '%s' "$bp1_out" | grep -Fq "FAIL: role-permissions.json: role 'reviewer' must have mode 'plan'" \
+    && [ "$rc_bp2" -ne 0 ] && printf '%s' "$bp2_out" | grep -Fq "FAIL: role-permissions.json: role 'product' invalid mode 'yolo'"; then
     pass "S9.2(b): validate_schemas.py --policies rejects reviewer:edit and invalid mode:yolo"
 else
     fail "S9.2(b): --policies should reject invalid fixtures (bp1=$rc_bp1, bp2=$rc_bp2)"
