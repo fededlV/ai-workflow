@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/023-model-routing-and-footprint-hygiene/spec.md`
 - **Tasks:** `specs/023-model-routing-and-footprint-hygiene/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete`
 - **Author Agent:** `antigravity`
 - **Created:** `2026-12-17`
 
@@ -47,6 +47,9 @@
     3. Match `P-06`'s exact enabled-skill sources in `verify_budgets.py` with a parity check against `test_telemetry_budgets.sh`'s 40-skill fixture, document explicit fallback defaults (`60`/`4000`/`24000`/`8`) on invalid budget policy, and isolate `HOME` per `verify_budgets.py` test (`T5`).
     4. Restrict policy `effort` to `low|medium|high|xhigh|max|null` (requiring `null` for Gemini routes) in `validate_schemas.py` (`T1a`) and add `"sdlc-model-router": 35` to `SKILL_MAX_LINES` (`T3`).
     5. Note for `T7`: counting enabled `gentle-ai-engram` brings live total active MCPs to `6` (`> 5`), so `P-06` may still emit `WARN` (`doctor` exit `3`) until Spec 024/025 cleans up duplicate Engram; `P-03`, `P-03-STALE`, and `BUDGETS` will all be `PASS`.
+- **Adversarial Audit Round 1 (Claude `opus --effort high`, `audit-r1`): `REVIEW_VERDICT: PASS` (0 Blocking, 6 Non-Blocking Observations).**
+  - Every implemented criterion (`S23.1a`–`S23.6a`) verified `PASS`; `S23.4c` and `S23.6c` deferred to `Route: human-only` `T7`.
+  - Non-blocking follow-ups noted for future hygiene: catch `UnicodeDecodeError` alongside `(OSError, JSONDecodeError)` in `doctor.py` / `verify_budgets.py`, expand `GLOSSARY.md` entry for `verify_budgets.py`.
 
 ---
 
@@ -56,6 +59,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | claude | - | 7974e144-a4cf-40ff-baa7-e2e11ec7b96a | - | 2026-12-17 |
 | challenge-r2 | claude | - | e11fb926-f058-4c19-b31d-36164f0e2215 | - | 2026-12-17 |
+| audit-r1 | claude | opus | 7a187785-26c7-4b8f-b3f1-5581cc633b00 | - | 2026-12-17 |
 
 ---
 
@@ -65,6 +69,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | architect/spec-challenge@v3 | - | - | - | NOT_READY |
 | challenge-r2 | architect/spec-challenge@v3 | - | - | - | READY |
+| audit-r1 | reviewer/adversarial-diff-review@v3 | - | opus | - | PASS |
 
 ---
 
