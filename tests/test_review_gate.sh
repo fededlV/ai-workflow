@@ -124,7 +124,7 @@ for phase in Build Verify Complete; do
     set_field specs/demo/handoff.md "Current Phase" "$phase"
     gate
     case "$phase" in
-        Build) check "S21.7: Build never blocks" silent ;;
+        Build) check "S22.3b: Build does not block a session that does not own the spec" silent ;;
         Verify) check "S21.7: Verify blocks with the audit command and mktemp evidence" blocks "ai-workflow review audit demo --evidence"
                 check "S21.7: the Verify reason keeps evidence outside the repository" blocks "mktemp" ;;
         Complete) check "S21.7: Complete without any audit blocks" blocks "Verify" ;;
@@ -384,6 +384,95 @@ touch .ai-workflow.yml
 : > "$T"; call Bash "$commit_cmd"
 gate_ag "$(jq -cn --arg t "$T" '{transcript_path:$t,conversationId:"ag1"}')"
 check "S22.2b: Antigravity does not get the transcript reminder" allowed
+
+# --- S22.3a/b: Build gate, for the session that owns the spec ---
+rm -rf .git/ai-workflow specs/two .ai-workflow.yml
+mk_spec bld "Tier 2" Approved Build
+git add -A && git commit -qm "build fixture"
+BT=specs/bld/tasks.md
+GS=.git/ai-workflow/gate-state
+sha() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+own() { # own <slug> <session> <agent>
+    mkdir -p ".git/ai-workflow/reviews/$1"
+    printf '{"schema_version":1,"session_sha256":"%s","agent":"%s","updated":1}' "$(sha "$2")" "$3" > ".git/ai-workflow/reviews/$1/session-owner.json"
+}
+turn() { gate "$(jq -cn --arg s "$1" '{session_id:$s}')"; }          # a stop that ends a new user turn
+task() { printf '### %s\n- **Route:** `%s`\n- **Status:** %s\n\n' "$1" "${3:-worker}" "$2"; }
+tasks() { printf '# Tasks\n\n## Task Breakdown\n\n' > "$BT"; cat >> "$BT"; rm -rf "$GS"; } # also forgets the last request
+
+parse_bad=""
+expect() { # expect <label> <"pending IDs" | verify | silent> [text expected on stderr]
+    turn own1
+    case "$2" in
+        verify) blocks "Every task of spec bld" || parse_bad="$parse_bad [$1: $OUT $ERR]" ;;
+        silent) silent || parse_bad="$parse_bad [$1: $OUT]" ;;
+        *) blocks "pending tasks: $2. " || parse_bad="$parse_bad [$1: $OUT $ERR]" ;;
+    esac
+    if [ -n "${3:-}" ]; then
+        grep -Fq "$3" <<< "$ERR" || parse_bad="$parse_bad [$1: no '$3' in '$ERR']"
+    elif [ -n "$ERR" ]; then
+        parse_bad="$parse_bad [$1: unexpected '$ERR']"
+    fi
+}
+own bld own1 claude
+{ task '`T1`: First' '`[ ] pending`'; task 'T1a - Second' 'in progress'; task '`T2` — Third' '[ ] todo'; task 'T3. Fourth' ''; task 'T4' '[ ] pending'
+  printf '### Notes\ntext\n### Background for v2 users\n- **Status:** x\n'; } | tasks
+expect "heading forms" "T1, T1a, T2, T3, T4"
+{ task 'T1: a' '`[x] done`'; task 'T2: b' 'Done.'; task 'T3: c' '[ ] COMPLETED'; task 'T4: d' 'skipped (no need)'; task 'T5: e' '[X]'; } | tasks
+expect "done forms" verify
+{ task 'T1: a' '[x] done'; task 'T2: b' '[ ] pending' '`human-only`'; task 'T3: c' 'blocked' 'Human-Only *(later)*'; } | tasks
+expect "only human tasks left" verify
+{ task 'T1: a' '[ ] pending' 'worker, not human-only'; } | tasks
+expect "human-only must come first" "T1"
+{ task 'T1: a' '[x] done'; task 'T2: b' '`[ ] blocked`'; task 'T3: c' '[!] waiting'; } | tasks
+expect "blocked" silent "blocked tasks need the user: T2, T3"
+{ task 'T1: a' '[!]'; task 'T2: b' '[ ] pending'; } | tasks
+expect "pending next to blocked" "T2"
+{ task 'T1: a' '[x] done'; printf '### Task 2: b\n- **Status:** [x] done\n'; } | tasks
+expect "malformed ID" silent "### Task 2: b"
+{ task 'T1: a' '[x] done'; printf '### T2 b\n- **Status:** [x] done\n'; } | tasks
+expect "no separator" silent "### T2 b"
+{ task 'T1: a' '[x] done'; printf '### T2: b\n\n## Other\n- **Status:** [x] done\n'; } | tasks
+expect "no status" silent "### T2: b"
+{ task 'T1: a' '[ ] pending'; printf '### Task 2: b\n'; } | tasks
+expect "pending next to malformed" "T1" "### Task 2: b"
+printf -- '- [x] one\n- [ ] two\n  - [ ] nested\n## Later\n- [ ] other\n' | tasks
+expect "checklist" "two"
+printf -- '- [x] one\n- [X] two\n## Later\n- [ ] other\n' | tasks
+expect "finished checklist" verify
+printf -- '- [ ] loose\n' > "$BT"; rm -rf "$GS"
+expect "checklist without the heading" "loose"
+printf 'nothing\n' | tasks
+expect "no tasks" silent "no readable tasks"
+check "S22.3a: tasks.md parsing${parse_bad}" test -z "$parse_bad"
+
+{ task 'T1: a' '[ ] pending'; task 'T2: b' '[ ] pending'; } | tasks
+turn other; check "S22.3b: another session is not disturbed" silent
+gate; check "S22.3b: a stop without a session is not disturbed" silent
+gate_ag '{"conversationId":"own1"}'; check "S22.3b: the other agent is not disturbed" allowed
+own bld own1 antigravity
+gate_ag '{"conversationId":"own1"}'; check "S22.3b: the owner can be an Antigravity session" continues "pending tasks: T1, T2. "
+own bld own1 claude; rm -rf "$GS"
+turn own1; check "S22.3b: the owner is told how to pause" blocks "If the user asked you to pause"
+state_ok() {
+    [ "$(python3 -c 'import os,sys; print(*(oct(os.stat(p).st_mode & 0o777) for p in sys.argv[1:]))' "$GS" "$GS/$(sha own1).json")" = "0o700 0o600" ] \
+        && jq -e '.count == 1 and .last_fp == null and (.last_build_fp | startswith("bld:build:"))' "$GS/$(sha own1).json" >/dev/null
+}
+check "S22.3b: the request is stored per session, readable only by the user" state_ok
+turn own1; check "S22.3b: a pause turn without progress may stop" silent
+turn own1; check "S22.3b: and so may the next one" silent
+git commit -q --allow-empty -m slice
+turn own1; check "S22.3b: a new commit is progress" blocks "pending tasks: T1, T2. "
+sed -i '0,/\[ \] pending/s//[x] done/' "$BT"
+turn own1; check "S22.3b: a finished task is progress" blocks "pending tasks: T2. "
+sed -i 's/\[ \] pending/[x] done/' "$BT"
+turn own1; check "S22.3: finishing the tasks leads to Verify" blocks "set Current Phase to Verify"
+turn own1; check "S22.3b: the move to Verify is requested once" silent
+touch -d '40 days ago' "$GS/old.json" 2>/dev/null || touch -t 202001010000 "$GS/old.json"
+git commit -q --allow-empty -m more
+turn own1; check "S22.3b: session states older than 30 days are removed" test ! -e "$GS/old.json"
+sed -i '/Review Gate/d' specs/bld/spec.md; git commit -q --allow-empty -m legacy
+turn own1; check "S22.3: specs without Review Gate are never gated in Build" silent
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

@@ -63,11 +63,11 @@
   - `bin/lib/review_gate.py`
   - `tests/test_review_gate.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_review_gate.sh` for: `tasks.md` parser (`### \`T1\`:`, `### T1 - Title`, `### \`T2\` — Title`, `### T3. Title`, ignoring prose `### Notes`, stripping leading `[ ]` before status word like `[ ] blocked`, warning & suppressing `build-to-verify` on malformed task-like or `### Task 2:` headings or missing `- **Status:**`, `Route: human-only` exclusion, `blocked` stop with warning, fallback checklist, empty fail-open); per-session `gate-state/<sha256>.json` persistence + 30-day pruning; `session-owner.json` scoping (unrelated session silent, second host silent, owner session blocks with pause-friendly wording, `last_build_fp` preserved across user turns so a pause turn stops immediately, `build-to-verify` when only `human-only` tasks remain, legacy specs without `Review Gate: auto` untouched).
-  - [ ] Minimal implementation in `bin/lib/review_gate.py` passes GREEN (`<= 400` lines).
-  - [ ] Verification command exits `0`.
+  - [x] RED tests in `tests/test_review_gate.sh` for: `tasks.md` parser (`### \`T1\`:`, `### T1 - Title`, `### \`T2\` — Title`, `### T3. Title`, ignoring prose `### Notes`, stripping leading `[ ]` before status word like `[ ] blocked`, warning & suppressing `build-to-verify` on malformed task-like or `### Task 2:` headings or missing `- **Status:**`, `Route: human-only` exclusion, `blocked` stop with warning, fallback checklist, empty fail-open); per-session `gate-state/<sha256>.json` persistence + 30-day pruning; `session-owner.json` scoping (unrelated session silent, second host silent, owner session blocks with pause-friendly wording, `last_build_fp` preserved across user turns so a pause turn stops immediately, `build-to-verify` when only `human-only` tasks remain, legacy specs without `Review Gate: auto` untouched).
+  - [x] Minimal implementation in `bin/lib/review_gate.py` passes GREEN (`<= 400` lines).
+  - [x] Verification command exits `0`.
 - **Verification Command:** `bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3c`: Progress-Aware Continuation Loops (`Challenge`/`Verify`) & Ownership Enforcement (`S22.3b`, `S22.3c`)
 - **Covers Spec IDs:** `S22.3b`, `S22.3c`
