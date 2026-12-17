@@ -4,6 +4,10 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **Model routing policy & footprint hygiene (`specs/023`):**
+  - Added schema-validated `policies/model-routing.json` and automatic `--tier` model/effort resolution (with Gemini effort-suffix mapping and pre-worktree retired-model fail-fast) in `bin/ai-delegate`.
+  - Added `validate_no_retired_models()` regression gate in `tests/validate_schemas.py` and skill size caps plus active MCP/skill footprint checks (`--strict-footprint`) in `tests/verify_budgets.py` and `policies/context-budgets.json`.
+  - Updated `bin/lib/doctor.py` (`P-03`, `P-03-STALE`, `P-06`) to respect `~/.gemini/config/config.json` disabled plugins and scan both `.mcp.json` and `mcp_config.json`.
 - **Symmetric orchestration and gates (`specs/022`):**
   - The `Stop` review gate also runs in Antigravity (`--with-hooks`). In both agents it continues an approved build task by task, and asks for fixes after `NOT_READY` or `FAIL`. Only the session that owns the spec is asked. A turn ends when nothing changed, after 8 continuations, or after 3 failed rounds.
   - `ai-workflow review challenge|audit --reviewer <gemini|agy|claude>`. Without the flag, the reviewer comes from `AI_WORKFLOW_REVIEWER`, the new `Author Agent` line in `handoff.md`, or `AI_WORKFLOW_HOST_AGENT`, and defaults to Gemini. Receipts record the reviewer.
@@ -16,6 +20,7 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
   - `ai-delegate --allow-read` lets `gemini` in `plan` mode read exact files in `<git-common-dir>/ai-workflow/`.
 
 ### Changed
+- **Retired `Argon` & `3.8 Flash` in active skills, prompt metadata, and glossary (`specs/023`):** Updated `sdlc-model-router/SKILL.md`, 16 `prompts/**/*.md` `model_targets` headers, and `GLOSSARY.md` to the verified `Gemini 4` (`Hydrogen`/`Carbon`/`Neon`/`Orchestrator`) and `Claude 5.5` (`Sonnet`/`Opus`) ladder.
 - **`ai-delegate claude` in `plan` mode (`specs/022`):** Only `Read`, `Grep` and `Glob` are available, without MCP servers. Invalid JSON, a Claude error, a denied read or an empty result exits `7`.
 - `ai-workflow review` rejects abbreviated flags, such as `--force` for `--force-round` (`specs/022`).
 - **`ai-delegate` rejects reviews that did not happen (`specs/021`):** A `SUCCESS` envelope with an empty response or a denied `read_file` now exits `7` (`EMPTY_RESPONSE`, `READ_DENIED`) instead of `0`.

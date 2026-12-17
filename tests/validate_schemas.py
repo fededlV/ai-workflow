@@ -55,9 +55,39 @@ REQUIRED_SKILLS = [
 ]
 
 SKILL_MAX_LINES = {
+    "sdlc-model-router": 35,
     "sdlc-testing-strategy": 40,
     "sdlc-orchestrator": 55,
 }
+
+RETIRED_MODEL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"gemini-4-argon", re.IGNORECASE),
+    re.compile(r"gemini-3\.8-flash", re.IGNORECASE),
+    re.compile(r"\bArgon\b", re.IGNORECASE),
+    re.compile(r"3\.8\s+Flash", re.IGNORECASE),
+)
+
+
+def validate_no_retired_models(targets: list[Path]) -> list[str]:
+    errors: list[str] = []
+    repo_resolved = REPO_ROOT.resolve()
+    for target in targets:
+        if not target.is_file():
+            continue
+        try:
+            label = target.resolve().relative_to(repo_resolved).as_posix()
+        except ValueError:
+            label = str(target)
+        for lineno, line in enumerate(target.read_text(encoding="utf-8").splitlines(), start=1):
+            matched_spans: list[tuple[int, int]] = []
+            for pat in RETIRED_MODEL_PATTERNS:
+                for m in pat.finditer(line):
+                    span = m.span()
+                    if any(s <= span[0] and span[1] <= e for s, e in matched_spans):
+                        continue
+                    matched_spans.append(span)
+                    errors.append(f"{label}:{lineno}: retired model token '{m.group(0)}'")
+    return errors
 
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$")
 SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
@@ -224,10 +254,12 @@ def validate_prompts(prompts_dir: Path) -> int:
         if not pfile.is_file():
             errors.append(f"Missing required prompt file: {pid}.md")
 
-    for pfile in sorted(prompts_dir.rglob("*.md")):
+    prompt_files = sorted(prompts_dir.rglob("*.md"))
+    for pfile in prompt_files:
         if pfile.name == "README.md":
             continue
         errors.extend(validate_prompt_file(pfile, prompts_dir))
+    errors.extend(validate_no_retired_models(prompt_files))
 
     if errors:
         for err in errors:
@@ -344,6 +376,9 @@ def validate_skills(plugin_dir: Path) -> int:
         sdesc = smeta.get("description", "")
         if not isinstance(sdesc, str) or not sdesc.strip() or len(sdesc) > 1024:
             errors.append(f"{skill}/SKILL.md invalid description")
+
+    if skills_dir.is_dir():
+        errors.extend(validate_no_retired_models(sorted(skills_dir.glob("*/SKILL.md"))))
 
     if errors:
         for err in errors:
@@ -913,6 +948,18 @@ def main() -> int:
         rc = max(rc, validate_prompts(prompts_dir))
     if run_all or args.skills:
         rc = max(rc, validate_skills(plugin_dir))
+    if run_all:
+        active_docs: list[Path] = [REPO_ROOT / "GLOBAL_RULES.md", REPO_ROOT / "GLOSSARY.md"]
+        rules_dir = REPO_ROOT / "rules"
+        if rules_dir.is_dir():
+            active_docs.extend(sorted(rules_dir.glob("*.md")))
+        retired_doc_errors = validate_no_retired_models(active_docs)
+        if retired_doc_errors:
+            for err in retired_doc_errors:
+                print(f"FAIL: {err}", file=sys.stderr)
+            rc = 1
+        else:
+            print(f"PASS: zero retired model references in active docs ({len(active_docs)} files)")
     if run_all or args.no_duplication:
         rc = max(rc, validate_no_duplication(REPO_ROOT / "GLOBAL_RULES.md", plugin_dir))
     if run_all or args.evals:

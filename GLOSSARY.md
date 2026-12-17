@@ -2,9 +2,9 @@
 
 Ubiquitous terminology for the **AI-Workflow v2.5** multi-agent software development environment:
 
-- **Director Agent:** The primary interactive model in the user's active chat session (recommended default: `Gemini 4 Hydrogen` in Antigravity or `Claude Sonnet 5.5` in Claude Code). Performs objective triage, hydrates prompts, delegates execution/verification according to the Tier matrix, and reports results.
+- **Director Agent:** The primary interactive model in the user's active chat session (recommended default: `Gemini 4 Carbon`/`Neon` — or `Hydrogen` for lightweight Tier 1 — in Antigravity, or `Claude Sonnet 5.5` in Claude Code). Performs objective triage, hydrates prompts, delegates execution/verification according to the Tier matrix, and reports results.
 - **Builder Agent (Executor):** The model or subagent executing a vertical slice (`T#`) via TDD (`Red -> Green -> Refactor`), chosen for optimal quality-to-cost ratio for the active Tier.
-- **Superior Verifier (`adversarial-verifier`):** A strictly read-only agent running on a higher-capability model (`Gemini 4 Argon` or `Claude Opus 5.5`) that audits diffs against `spec.md` (`S#`) and emits structured RDD findings without ever editing code.
+- **Superior Verifier (`adversarial-verifier`):** A strictly read-only agent running on a higher-capability model (`Gemini 4 Neon` or `Claude Opus 5.5`) that audits diffs against `spec.md` (`S#`) and emits structured RDD findings without ever editing code.
 - **Objective Tier Triage (`Tier 1 | Tier 2 | Tier 3`):**
   - **Tier 1 (Fast Track):** Changes `<= 100` lines that do not touch any path in `## High-Risk Surfaces` and do not alter public contracts. Uses Zero-Hop prompt synthesis and local verification (tests + lint + diff bounds) with no superior model call unless checks fail.
   - **Tier 2 (Standard Feature):** New behavior or UI outside `## High-Risk Surfaces`. Uses concise `spec.md` + `tasks.md`, intermediate Builder, and same-family flagship Verifier in RDD (crossing vendors only if the `risk` lens reports findings).

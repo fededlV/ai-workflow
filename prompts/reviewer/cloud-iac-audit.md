@@ -2,7 +2,7 @@
 id: reviewer/cloud-iac-audit
 model_targets:
   - claude-opus-5.5
-  - gemini-4-argon
+  - gemini-4-neon-high
 current: v1
 pinned: null
 max_lines: 60

@@ -1,6 +1,6 @@
 ---
 id: reviewer/security-audit
-model_targets: [opus, gemini-4-argon-high]
+model_targets: [opus, gemini-4-neon-high]
 current: v1
 pinned: null
 max_lines: 60
