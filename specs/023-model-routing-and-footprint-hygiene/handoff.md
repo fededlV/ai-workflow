@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1a`, `T1b`, `T2`, `T3`, `T4`, `T5`, `T6`
-- **Pending Tasks:** `T7 (human-only)`
+- **Completed Tasks:** `T1a`, `T1b`, `T2`, `T3`, `T4`, `T5`, `T6`, `T7`
+- **Pending Tasks:** `None`
 
 ---
 
@@ -50,6 +50,7 @@
 - **Adversarial Audit Round 1 (Claude `opus --effort high`, `audit-r1`): `REVIEW_VERDICT: PASS` (0 Blocking, 6 Non-Blocking Observations).**
   - Every implemented criterion (`S23.1a`–`S23.6a`) verified `PASS`; `S23.4c` and `S23.6c` deferred to `Route: human-only` `T7`.
   - Non-blocking follow-ups noted for future hygiene: catch `UnicodeDecodeError` alongside `(OSError, JSONDecodeError)` in `doctor.py` / `verify_budgets.py`, expand `GLOSSARY.md` entry for `verify_budgets.py`.
+- **Live `$HOME` Install (`T7`, `2026-12-17`, merge `057dfd9`):** Merged `feat/023-model-routing-and-footprint-hygiene` into `main`, synced links, removed unused disabled `context7` Antigravity plugin and stale `context7_context7` cache. Live `ai-workflow doctor --global --json` verified `P-03: PASS`, `P-03-STALE: PASS`, `BUDGETS: PASS` (`summary: 13 pass, 1 warn, 0 fail`; `P-06` dropped from `238` to `43` enabled skills with `disabled_plugins=11`).
 
 ---
 

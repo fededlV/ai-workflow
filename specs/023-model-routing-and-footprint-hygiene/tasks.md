@@ -125,8 +125,8 @@
   - `~/.gemini/config/plugins/context7` (uninstall unused disabled plugin)
   - `~/.gemini/antigravity/mcp/context7_context7` (remove stale duplicate MCP cache)
 - **Acceptance Criteria:**
-  - [ ] Merge `feat/023-model-routing-and-footprint-hygiene` into `main` and run `ai-workflow sync-links`.
-  - [ ] Run `agy plugin uninstall context7` (or remove `~/.gemini/config/plugins/context7`) and remove stale `~/.gemini/antigravity/mcp/context7_context7`.
-  - [ ] Run unmodified `bash tests/run_all.sh` (exits `0`, `ALL SUITES PASSED`) and `ai-workflow doctor --global --json` (`P-03: PASS`, `P-03-STALE: PASS`, `BUDGETS: PASS`).
+  - [x] Merge `feat/023-model-routing-and-footprint-hygiene` into `main` and run `ai-workflow sync-links`.
+  - [x] Run `agy plugin uninstall context7` (or remove `~/.gemini/config/plugins/context7`) and remove stale `~/.gemini/antigravity/mcp/context7_context7`.
+  - [x] Run unmodified `bash tests/run_all.sh` (exits `0`, `ALL SUITES PASSED`) and `ai-workflow doctor --global --json` (`P-03: PASS`, `P-03-STALE: PASS`, `BUDGETS: PASS`).
 - **Verification Command:** `bash tests/run_all.sh && ai-workflow doctor --global --json | jq -e '(.checks[] | select(.id=="P-03") | .status) == "PASS" and (.checks[] | select(.id=="P-03-STALE") | .status) == "PASS" and (.checks[] | select(.id=="BUDGETS") | .status) == "PASS"'`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
