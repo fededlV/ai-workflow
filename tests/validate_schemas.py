@@ -608,6 +608,20 @@ REQUIRED_ROLES = {
 STRICT_PLAN_ROLES = {"reviewer", "architect", "ux", "product"}
 ALLOWED_ROLE_MODES = {"plan", "edit"}
 ALLOWED_ROLE_NETWORKS = {"none", "allowlist", "full"}
+REQUIRED_ROUTING_AGENTS = {"gemini", "claude"}
+REQUIRED_ROUTING_TIERS = {"1", "2", "3"}
+REQUIRED_ROLE_CLASSES = {"builder", "verifier", "orchestrator"}
+ALLOWED_ROLE_CLASS_MAP_VALUES = {"builder", "verifier"}
+ALLOWED_ROUTING_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+CONTEXT_BUDGET_INT_KEYS = (
+    "max_global_rule_bytes",
+    "max_global_skills_warn",
+    "max_global_mcps_warn",
+    "max_skill_lines",
+    "max_skill_bytes",
+    "max_sdlc_skills_total_bytes",
+    "max_global_mcps_fail",
+)
 
 
 def validate_policies(policies_dir: Path) -> int:
@@ -676,19 +690,196 @@ def validate_policies(policies_dir: Path) -> int:
                 csv = cdata.get("schema_version")
                 if isinstance(csv, bool) or csv != 1:
                     errors.append(f"context-budgets.json: schema_version must be 1 (got {csv!r})")
-                for k in ("max_global_rule_bytes", "max_global_skills_warn", "max_global_mcps_warn"):
+                for k in CONTEXT_BUDGET_INT_KEYS:
                     val = cdata.get(k)
                     if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
                         errors.append(f"context-budgets.json: '{k}' must be a positive integer (got {val!r})")
+                mcps_warn = cdata.get("max_global_mcps_warn")
+                mcps_fail = cdata.get("max_global_mcps_fail")
+                if (
+                    not isinstance(mcps_warn, bool)
+                    and isinstance(mcps_warn, int)
+                    and mcps_warn > 0
+                    and not isinstance(mcps_fail, bool)
+                    and isinstance(mcps_fail, int)
+                    and mcps_fail > 0
+                    and mcps_fail < mcps_warn
+                ):
+                    errors.append(
+                        f"context-budgets.json: 'max_global_mcps_fail' ({mcps_fail}) must be >= 'max_global_mcps_warn' ({mcps_warn})"
+                    )
         except Exception as exc:
             errors.append(f"context-budgets.json: invalid JSON ({exc})")
+
+    mr_file = policies_dir / "model-routing.json"
+    if not mr_file.is_file():
+        errors.append(f"model-routing.json: missing required policy file ({mr_file})")
+    else:
+        try:
+            mrdata = json.loads(mr_file.read_text(encoding="utf-8"))
+        except Exception as exc:
+            errors.append(f"model-routing.json: invalid JSON ({exc})")
+            mrdata = None
+        if mrdata is not None and not isinstance(mrdata, dict):
+            errors.append("model-routing.json: root must be a JSON object")
+        elif isinstance(mrdata, dict):
+            msv = mrdata.get("schema_version")
+            if isinstance(msv, bool) or msv != 1:
+                errors.append(f"model-routing.json: schema_version must be 1 (got {msv!r})")
+
+            known_by_agent: dict[str, set[str]] = {}
+            retired_by_agent_lower: dict[str, set[str]] = {}
+            mr_agents = mrdata.get("agents")
+            if not isinstance(mr_agents, dict):
+                errors.append("model-routing.json: 'agents' must be a JSON object")
+            else:
+                missing_a = REQUIRED_ROUTING_AGENTS - set(mr_agents.keys())
+                extra_a = set(mr_agents.keys()) - REQUIRED_ROUTING_AGENTS
+                if missing_a:
+                    errors.append(f"model-routing.json: missing agents {sorted(missing_a)}")
+                if extra_a:
+                    errors.append(f"model-routing.json: unknown agents {sorted(extra_a)}")
+                for aname in sorted(REQUIRED_ROUTING_AGENTS & set(mr_agents.keys())):
+                    acfg = mr_agents[aname]
+                    if not isinstance(acfg, dict):
+                        errors.append(f"model-routing.json: agents.{aname} must be a JSON object")
+                        continue
+                    km = acfg.get("known_models")
+                    if (
+                        not isinstance(km, list)
+                        or not km
+                        or not all(isinstance(x, str) and x.strip() for x in km)
+                    ):
+                        errors.append(
+                            f"model-routing.json: agents.{aname}.known_models must be a non-empty list of non-empty strings"
+                        )
+                    else:
+                        known_by_agent[aname] = set(km)
+                    rm = acfg.get("retired_models")
+                    if not isinstance(rm, list) or not all(isinstance(x, str) and x.strip() for x in rm):
+                        errors.append(
+                            f"model-routing.json: agents.{aname}.retired_models must be a list of non-empty strings"
+                        )
+                    else:
+                        retired_by_agent_lower[aname] = {x.lower() for x in rm}
+                    if aname in known_by_agent and aname in retired_by_agent_lower:
+                        overlap = sorted(
+                            m for m in known_by_agent[aname] if m.lower() in retired_by_agent_lower[aname]
+                        )
+                        if overlap:
+                            errors.append(
+                                f"model-routing.json: agents.{aname}.known_models overlaps retired_models: {overlap}"
+                            )
+
+            rcm = mrdata.get("role_class_map")
+            if not isinstance(rcm, dict):
+                errors.append("model-routing.json: 'role_class_map' must be a JSON object")
+            else:
+                missing_rc = REQUIRED_ROLES - set(rcm.keys())
+                extra_rc = set(rcm.keys()) - REQUIRED_ROLES
+                if missing_rc:
+                    errors.append(f"model-routing.json: role_class_map missing roles {sorted(missing_rc)}")
+                if extra_rc:
+                    errors.append(f"model-routing.json: role_class_map unknown roles {sorted(extra_rc)}")
+                for rname, rclass in sorted(rcm.items()):
+                    if not isinstance(rclass, str) or rclass not in ALLOWED_ROLE_CLASS_MAP_VALUES:
+                        errors.append(
+                            f"model-routing.json: role_class_map['{rname}'] must be in {sorted(ALLOWED_ROLE_CLASS_MAP_VALUES)} (got {rclass!r})"
+                        )
+
+            routes = mrdata.get("routes")
+            if not isinstance(routes, dict):
+                errors.append("model-routing.json: 'routes' must be a JSON object")
+            else:
+                missing_t = REQUIRED_ROUTING_TIERS - set(routes.keys())
+                extra_t = set(routes.keys()) - REQUIRED_ROUTING_TIERS
+                if missing_t:
+                    errors.append(f"model-routing.json: routes missing tiers {sorted(missing_t)}")
+                if extra_t:
+                    errors.append(f"model-routing.json: routes unknown tiers {sorted(extra_t)}")
+                for tier in sorted(REQUIRED_ROUTING_TIERS & set(routes.keys())):
+                    tcfg = routes[tier]
+                    if not isinstance(tcfg, dict):
+                        errors.append(f"model-routing.json: routes['{tier}'] must be a JSON object")
+                        continue
+                    missing_cls = REQUIRED_ROLE_CLASSES - set(tcfg.keys())
+                    extra_cls = set(tcfg.keys()) - REQUIRED_ROLE_CLASSES
+                    if missing_cls:
+                        errors.append(
+                            f"model-routing.json: routes['{tier}'] missing role classes {sorted(missing_cls)}"
+                        )
+                    if extra_cls:
+                        errors.append(
+                            f"model-routing.json: routes['{tier}'] unknown role classes {sorted(extra_cls)}"
+                        )
+                    for rclass in sorted(REQUIRED_ROLE_CLASSES & set(tcfg.keys())):
+                        ccfg = tcfg[rclass]
+                        if not isinstance(ccfg, dict):
+                            errors.append(
+                                f"model-routing.json: routes['{tier}']['{rclass}'] must be a JSON object"
+                            )
+                            continue
+                        missing_ra = REQUIRED_ROUTING_AGENTS - set(ccfg.keys())
+                        extra_ra = set(ccfg.keys()) - REQUIRED_ROUTING_AGENTS
+                        if missing_ra:
+                            errors.append(
+                                f"model-routing.json: routes['{tier}']['{rclass}'] missing agents {sorted(missing_ra)}"
+                            )
+                        if extra_ra:
+                            errors.append(
+                                f"model-routing.json: routes['{tier}']['{rclass}'] unknown agents {sorted(extra_ra)}"
+                            )
+                        for aname in sorted(REQUIRED_ROUTING_AGENTS & set(ccfg.keys())):
+                            entry = ccfg[aname]
+                            if not isinstance(entry, dict):
+                                errors.append(
+                                    f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'] must be a JSON object"
+                                )
+                                continue
+                            extra_ek = set(entry.keys()) - {"model", "effort"}
+                            if extra_ek:
+                                errors.append(
+                                    f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'] has unknown keys {sorted(extra_ek)}"
+                                )
+                            model = entry.get("model")
+                            if not isinstance(model, str) or not model.strip():
+                                errors.append(
+                                    f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].model must be a non-empty string (got {model!r})"
+                                )
+                            else:
+                                if aname in retired_by_agent_lower and model.lower() in retired_by_agent_lower[aname]:
+                                    errors.append(
+                                        f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].model '{model}' is in retired_models"
+                                    )
+                                if aname in known_by_agent and model not in known_by_agent[aname]:
+                                    errors.append(
+                                        f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].model '{model}' not in agents.{aname}.known_models"
+                                    )
+                            if "effort" not in entry:
+                                errors.append(
+                                    f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'] missing 'effort' key"
+                                )
+                            else:
+                                effort = entry["effort"]
+                                if aname == "gemini":
+                                    if effort is not None:
+                                        errors.append(
+                                            f"model-routing.json: routes['{tier}']['{rclass}']['gemini'].effort must be null (got {effort!r})"
+                                        )
+                                else:
+                                    if effort is not None and (
+                                        not isinstance(effort, str) or effort not in ALLOWED_ROUTING_EFFORTS
+                                    ):
+                                        errors.append(
+                                            f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].effort invalid: {effort!r}"
+                                        )
 
     if errors:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
-    extras = []
+    extras = ["model-routing.json"]
     if mcp_file.is_file():
         extras.append("mcp-allowlist.json")
     if cb_file.is_file():

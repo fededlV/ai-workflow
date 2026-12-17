@@ -23,7 +23,7 @@
   - [ ] `tests/validate_schemas.py --policies` validates `model-routing.json` (schema version, known/retired models, effort values, 11 `role_class_map` keys, all tiers/classes/agents) and the new `context-budgets.json` keys (`max_global_mcps_fail >= max_global_mcps_warn`).
   - [ ] Existing negative fixtures in `tests/test_telemetry_budgets.sh` and `tests/test_agent_security.sh` copy valid sibling policies and assert their exact `FAIL:` messages.
 - **Verification Command:** `python3 -B tests/validate_schemas.py --policies && bash tests/test_telemetry_budgets.sh && bash tests/test_agent_security.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T1b`: Add dedicated policy & budget schema regression suite `tests/test_model_routing.sh` and register in `tests/run_all.sh`
 - **Covers Spec IDs:** `S23.1b`, `S23.5a`
