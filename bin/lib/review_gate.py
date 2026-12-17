@@ -252,7 +252,7 @@ def build_gate(spec: rr.Spec) -> Gate | None:
 def fix_gate(spec: rr.Spec, kind: str, receipt: rr.Receipt) -> Gate:
     """Ask for the fixes after a review that did not pass."""
     if kind == "challenge":
-        work = "Address its findings in spec.md and tasks.md, and re-run the challenge"
+        work = "Do not change Status: approval is human. Address its findings in spec.md and tasks.md, and re-run the challenge"
     else:
         work = "Fix its findings, run the verification commands again, and re-run the audit with the new evidence"
     return Gate(
@@ -261,7 +261,7 @@ def fix_gate(spec: rr.Spec, kind: str, receipt: rr.Receipt) -> Gate:
         f"{receipt.content_sha256}:{receipt.round}",
         f"The last {kind} of spec {spec.slug} returned {receipt.verdict} (failed round {receipt.failed_rounds} of "
         f"{rr.MAX_FAILED_ROUNDS}). {work} with `--reviewer {receipt.reviewer}` until it returns {rr.PASSING[kind]}. "
-        f"Do not change Status: approval is human. {PAUSE}",
+        f"{PAUSE}",
     )
 
 
@@ -487,8 +487,13 @@ def parse_agent(argv: list[str]) -> str:
     """Return the agent, or "" when it is not valid. argparse would exit 2, which Claude Code reads as "keep working"."""
     if not argv:
         return "claude"
-    values = argv[1:] if argv[0] == "--agent" else [argv[0].removeprefix("--agent=")]
-    return values[0] if len(values) == 1 and values[0] in rr.OPPOSITE else ""
+    if len(argv) == 1 and argv[0].startswith("--agent="):
+        value = argv[0].removeprefix("--agent=")
+    elif len(argv) == 2 and argv[0] == "--agent":
+        value = argv[1]
+    else:
+        return ""
+    return value if value in rr.OPPOSITE else ""
 
 
 def read_and_evaluate(agent: str) -> str:

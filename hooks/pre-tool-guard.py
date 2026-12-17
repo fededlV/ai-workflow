@@ -808,6 +808,44 @@ def is_segment_cloud_backstop_safe(seg: list[str]) -> bool:
     return check_cloud_ops_segment(prog, seg)[0] == "allow_cloud"
 
 
+# Per interpreter: option letters that take a value, whether the value may be attached to the letter, option letters
+# after which no script file runs (a syntax check, a module or inline code), and long options that take a value.
+PYTHON_OPTIONS = ("XW", True, "mc", ("--check-hash-based-pycs",))
+SHELL_OPTIONS = ("oO", False, "nc", ("--rcfile", "--init-file"))
+STDBUF_OPTIONS = ("ioe", True, "", ("--input", "--output", "--error"))
+
+
+def script_index(name: str, seg: list[str]) -> int:
+    """Return the index of the script or command that the interpreter seg[0] runs, or -1."""
+    if name.startswith("python"):
+        options = PYTHON_OPTIONS
+    elif name in ("sh", "bash", "zsh", "dash", "ksh", "fish"):
+        options = SHELL_OPTIONS
+    else:
+        options = STDBUF_OPTIONS if name == "stdbuf" else ("", True, "", ())
+    value_letters, attached, stop_letters, long_options = options
+    idx = 1
+    while idx < len(seg):
+        tok = seg[idx]
+        if tok == "--" or (tok == "-" and options is SHELL_OPTIONS):
+            idx += 1
+            break
+        if len(tok) < 2 or tok[0] not in "-+":
+            break
+        idx += 1
+        if tok.startswith("--"):
+            idx += tok in long_options
+            continue
+        for pos, letter in enumerate(tok[1:], start=1):
+            if letter in stop_letters:
+                return -1
+            if letter in value_letters:
+                idx += not attached or pos == len(tok) - 1  # the value is the next token
+                if attached:
+                    break
+    return idx if idx < len(seg) else -1
+
+
 def find_gated_script(seg: list[str]) -> tuple[str, list[str]]:
     """Return (name, arguments) when seg runs one of HUMAN_GATED_SCRIPTS, directly or through interpreters."""
     while seg:
@@ -816,8 +854,8 @@ def find_gated_script(seg: list[str]) -> tuple[str, list[str]]:
             return (name, seg[1:])
         if not is_interpreter_prog(name):
             break
-        idx, _ = first_positional(seg, {"-X", "-W", "-o", "-O"})
-        if idx < 0 or any(flag in seg[1:idx] for flag in ("-n", "-m")):  # a syntax check or a module, not the script
+        idx = script_index(name, seg)
+        if idx < 0:
             break
         seg = seg[idx:]
     return ("", [])

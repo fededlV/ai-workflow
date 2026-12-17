@@ -413,6 +413,19 @@ for cmd in \
     'python3 -B hooks/sync_hooks.py' \
     'python3.14 -X dev hooks/sync_hooks.py . 1 0 /tmp/b' \
     './hooks/sync_hooks.py . /tmp/h 0 1' \
+    'python3 -O hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 -X -n hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 -W -m hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 -BX dev hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 -Xdev -Wignore hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 --check-hash-based-pycs never hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 -O bin/lib/review_runner.py challenge demo --force-round' \
+    'python3 -W -n bin/lib/review_runner.py challenge demo --force-round' \
+    'bash -eo pipefail install.sh --with-hooks' \
+    'bash +O extglob install.sh --with-hooks' \
+    'bash --rcfile /dev/null install.sh --with-hooks' \
+    'bash - install.sh --with-hooks' \
+    'stdbuf -o L bash install.sh --with-hooks' \
     'ai-workflow review challenge demo --force-round' \
     'ai-workflow review audit demo --evidence /tmp/x --force' \
     'python3 -B bin/lib/review_runner.py challenge demo --force-round' \
@@ -433,6 +446,8 @@ for cmd in \
     'bash install.sh --dry-run' \
     './install.sh --with-hooks --dry-run' \
     'bash -n install.sh' \
+    'bash -n install.sh --with-hooks' \
+    'bash -xn install.sh --with-hooks' \
     'python3 -m py_compile hooks/sync_hooks.py' \
     'python3 hooks/sync_hooks.py . "$HOME" 1 /tmp/b' \
     'grep -n -- --with-hooks install.sh' \

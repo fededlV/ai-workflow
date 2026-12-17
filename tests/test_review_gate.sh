@@ -298,12 +298,16 @@ mk_spec two "Tier 3" Draft Challenge
 author two -
 
 bad_ok=1
-for args in "--agent" "--agent gemini" "--agent=gpt" "--agnt claude" "--agent claude extra" "-h"; do
+for args in "--agent" "--agent gemini" "--agent=gpt" "--agnt claude" "--agent claude extra" "-h" \
+    "claude" "antigravity" "--agent=claude extra" "--agent=antigravity --bogus" "--agent=" "extra --agent claude"; do
     RC=0
     OUT="$(printf '{"cwd":"%s"}' "$R" | python3 -B "$GATE" $args 2>"$TMP/err")" || RC=$?
     { silent && [ "$(grep -c WARN "$TMP/err")" -eq 1 ]; } || { bad_ok=0; echo "'$args' rc=$RC out=$OUT" >&2; }
 done
 check "S22.2a: an invalid --agent warns once, exits 0 and prints nothing" test "$bad_ok" -eq 1
+RC=0
+OUT="$(printf '{"cwd":"%s"}' "$R" | python3 -B "$GATE" --agent=antigravity 2>/dev/null)" || RC=$?
+check "S22.2a: --agent=<name> is accepted" continues "challenge two"
 
 gate; check "S22.2b: without an author, Claude asks Gemini" blocks "ai-workflow review challenge two --reviewer gemini"
 gate_ag; check "S22.2b: without an author, Antigravity asks Claude" continues "ai-workflow review challenge two --reviewer claude"
@@ -489,6 +493,7 @@ check "S22.3b: the request is stored with a count of 1" run_state 1 challenge-ru
 go_on own1; check "S22.3b: the same request without progress lets the agent stop" silent
 MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge loop
 go_on own1; check "S22.3: NOT_READY asks the owner for fixes in the same turn" blocks "returned NOT_READY (failed round 1 of 3)"
+check "S22.3: the request for challenge fixes keeps approval human" blocks "Do not change Status"
 check "S22.3: the request for fixes allows a pause" blocks "If the user asked you to pause"
 check "S22.3b: the second request of the turn is counted" run_state 2 challenge-fix
 go_on own1; check "S22.3b: no fix, no second request" silent

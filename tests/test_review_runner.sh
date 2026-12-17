@@ -357,7 +357,7 @@ AI_WORKFLOW_REVIEWER=claude pick "env claude" claude claude
 AI_WORKFLOW_REVIEWER=agy pick "env agy" gemini antigravity
 AI_WORKFLOW_REVIEWER=gpt pick "env invalid" error claude
 AI_WORKFLOW_REVIEWER=gpt AI_WORKFLOW_HOST_AGENT=gpt pick "flag hides invalid sources" claude robot --reviewer claude
-AI_WORKFLOW_HOST_AGENT=gpt pick "env hides invalid sources" error robot
+AI_WORKFLOW_HOST_AGENT=gpt pick "author is validated before the host" error robot
 AI_WORKFLOW_REVIEWER=gemini AI_WORKFLOW_HOST_AGENT=gpt pick "env before author and host" gemini robot
 pick "author claude" gemini claude
 pick "author antigravity" claude antigravity
