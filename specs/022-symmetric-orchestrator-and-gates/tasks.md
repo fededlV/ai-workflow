@@ -116,11 +116,11 @@
   - `tests/validate_schemas.py`
   - `tests/test_t4_skills.sh`
 - **Acceptance Criteria:**
-  - [ ] RED schema check added in `tests/validate_schemas.py` (`REQUIRED_SKILLS` + `SKILL_MAX_LINES["sdlc-orchestrator"] = 55`) and `tests/test_t4_skills.sh` (`sdlc-orchestrator` symlink check + `>55` line negative test).
-  - [ ] `sdlc-orchestrator/SKILL.md`, `plugin.json`, companion skills, and compact global rule updates pass `validate_schemas.py`, `verify_budgets.py`, and `test_t4_skills.sh` in a throwaway `HOME` prepared by `./bin/ai-workflow sync-links` with zero `>= 50`-char prose duplication.
-  - [ ] Verification command exits `0`.
+  - [x] RED schema check added in `tests/validate_schemas.py` (`REQUIRED_SKILLS` + `SKILL_MAX_LINES["sdlc-orchestrator"] = 55`) and `tests/test_t4_skills.sh` (`sdlc-orchestrator` symlink check + `>55` line negative test).
+  - [x] `sdlc-orchestrator/SKILL.md`, `plugin.json`, companion skills, and compact global rule updates pass `validate_schemas.py`, `verify_budgets.py`, and `test_t4_skills.sh` in a throwaway `HOME` prepared by `./bin/ai-workflow sync-links` with zero `>= 50`-char prose duplication.
+  - [x] Verification command exits `0`.
 - **Verification Command:** `(set -euo pipefail; TMP_H="$(mktemp -d)"; trap 'rm -rf "$TMP_H"' EXIT; HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null; python3 -B tests/validate_schemas.py; HOME="$TMP_H" python3 -B tests/verify_budgets.py; HOME="$TMP_H" bash tests/test_t4_skills.sh)`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T6`: Update Templates, ADR 0008, `AGENTS.md`, and Workflow Docs (`S22.5b`, `S22.5c`)
 - **Covers Spec IDs:** `S22.5b`, `S22.5c`
