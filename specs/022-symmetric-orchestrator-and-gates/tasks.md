@@ -94,11 +94,11 @@
   - `hooks/pre-tool-guard.py`
   - `tests/test_hooks.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_hooks.sh` verifying: (1) `sync_hooks.py` installs flat `Stop` inside `ai-workflow-guard` in `~/.gemini/config/hooks.json`, preserves Orca hooks byte-identically, is idempotent, respects `--dry-run`, and emits `{"decision":""}` with exit `0` when `review_gate.py` is missing; (2) `pre-tool-guard.py` returns `ask` using basename matching for `ai-workflow sync-links --with-hooks` (without `--dry-run`), `bash install.sh --with-hooks` / `./install.sh --with-hooks` (without `--dry-run`), `cd hooks && python3 sync_hooks.py` / `hooks/sync_hooks.py` (with `dry_run != 1`), and `ai-workflow review ... --force*` / `review_runner.py ... --force*`, while keeping plain `review challenge|audit|status`, `sync-links --dry-run`, and `install.sh --dry-run` `allow`; (3) allowed file edit on `specs/<slug>/{spec,handoff,tasks}.md` with `session_id`/`conversationId` atomically writes `session-owner.json` (fail-open) and **skips** claiming when `AI_WORKFLOW_DELEGATED=1`.
-  - [ ] Minimal implementation passes all tests GREEN.
-  - [ ] Verification command exits `0`.
+  - [x] RED tests in `tests/test_hooks.sh` verifying: (1) `sync_hooks.py` installs flat `Stop` inside `ai-workflow-guard` in `~/.gemini/config/hooks.json`, preserves Orca hooks byte-identically, is idempotent, respects `--dry-run`, and emits `{"decision":""}` with exit `0` when `review_gate.py` is missing; (2) `pre-tool-guard.py` returns `ask` using basename matching for `ai-workflow sync-links --with-hooks` (without `--dry-run`), `bash install.sh --with-hooks` / `./install.sh --with-hooks` (without `--dry-run`), `cd hooks && python3 sync_hooks.py` / `hooks/sync_hooks.py` (with `dry_run != 1`), and `ai-workflow review ... --force*` / `review_runner.py ... --force*`, while keeping plain `review challenge|audit|status`, `sync-links --dry-run`, and `install.sh --dry-run` `allow`; (3) allowed file edit on `specs/<slug>/{spec,handoff,tasks}.md` with `session_id`/`conversationId` atomically writes `session-owner.json` (fail-open) and **skips** claiming when `AI_WORKFLOW_DELEGATED=1`.
+  - [x] Minimal implementation passes all tests GREEN.
+  - [x] Verification command exits `0`.
 - **Verification Command:** `bash tests/test_hooks.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5`: Add `sdlc-orchestrator` Skill & Align Global/Skill Contracts (`S22.4`)
 - **Covers Spec IDs:** `S22.4a`, `S22.4b`
