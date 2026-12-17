@@ -48,11 +48,11 @@
   - `bin/lib/review_gate.py`
   - `tests/test_review_gate.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_review_gate.sh` for: invalid `--agent` fail-open exit `0` (`M3`); `--agent antigravity` (`{"decision":"continue",...}` vs `{"decision":""}` including fail-open/exemptions, `terminationReason != NO_TOOL_CALL`, `fullyIdle: false`, `workspacePaths`, `conversationId`, explicit `--reviewer <expected>` in block reasons, `S21.9` disabled on Antigravity); `Author Agent`-anchored `expected_reviewer` rejecting same-vendor receipts in `Challenge`/`Verify`, warning + skipping on invalid `Author Agent`, and warning when `Author Agent` differs from `session-owner.json`; `Complete` accepting `PASS` from either reviewer on BOTH hosts (Claude-audited `Complete` stays silent under `--agent claude`, Gemini-audited `Complete` stays silent under `--agent antigravity`); and reviewer-aware strings in Verify, Complete, and `save_closure()`.
-  - [ ] Minimal implementation in `bin/lib/review_gate.py` passes GREEN (`<= 400` lines).
-  - [ ] Verification command exits `0`.
+  - [x] RED tests in `tests/test_review_gate.sh` for: invalid `--agent` fail-open exit `0` (`M3`); `--agent antigravity` (`{"decision":"continue",...}` vs `{"decision":""}` including fail-open/exemptions, `terminationReason != NO_TOOL_CALL`, `fullyIdle: false`, `workspacePaths`, `conversationId`, explicit `--reviewer <expected>` in block reasons, `S21.9` disabled on Antigravity); `Author Agent`-anchored `expected_reviewer` rejecting same-vendor receipts in `Challenge`/`Verify`, warning + skipping on invalid `Author Agent`, and warning when `Author Agent` differs from `session-owner.json`; `Complete` accepting `PASS` from either reviewer on BOTH hosts (Claude-audited `Complete` stays silent under `--agent claude`, Gemini-audited `Complete` stays silent under `--agent antigravity`); and reviewer-aware strings in Verify, Complete, and `save_closure()`.
+  - [x] Minimal implementation in `bin/lib/review_gate.py` passes GREEN (`<= 400` lines).
+  - [x] Verification command exits `0`.
 - **Verification Command:** `bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3b`: Deterministic `tasks.md` Parser, Gate-State Persistence, & Session-Owned `Build` Gate (`S22.3`, `S22.3a`, `S22.3b`)
 - **Covers Spec IDs:** `S22.3`, `S22.3a`, `S22.3b`

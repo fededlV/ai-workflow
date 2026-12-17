@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Claude Code Stop hook: ask for due reviews and save closures to Engram (Spec 021).
+"""Stop hook for Claude Code and Antigravity: ask for due reviews and save closures to Engram (Specs 021 and 022).
 
-Never calls a model or the network, and fails open: any unexpected error lets Claude stop.
+Never calls a model or the network, and fails open: any unexpected error lets the agent stop.
 """
 
 from __future__ import annotations
@@ -30,15 +30,40 @@ def warn(message: str) -> None:
     print(f"WARN: review gate: {message}", file=sys.stderr)
 
 
-def review_due(spec: rr.Spec, kind: str) -> bool:
-    """Return whether the current content has no receipt. Raises ReviewError when it cannot be reviewed."""
+def read_owner(spec: rr.Spec) -> dict[str, Any]:
+    """Return the session that last edited the spec (written by pre-tool-guard.py), or an empty dict."""
+    try:
+        data = json.loads((spec.state / "session-owner.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def expected_reviewer(spec: rr.Spec, agent: str) -> str:
+    """Return the reviewer from the vendor that did not write the content. Without an author, agent is the author."""
+    author = spec.author_agent
+    if not author:
+        return rr.OPPOSITE[agent]
+    if author not in rr.OPPOSITE:
+        raise rr.ReviewError(f"Author Agent in handoff.md must be claude or antigravity, not {author!r}")
+    owner = read_owner(spec).get("agent")
+    if owner and owner != author:
+        warn(f"{spec.slug}: Author Agent is {author}, but {owner} last edited the spec; update handoff.md if it is stale")
+    return rr.OPPOSITE[author]
+
+
+def review_due(spec: rr.Spec, kind: str, reviewer: str) -> bool:
+    """Return whether the current content has no receipt from reviewer. Raises ReviewError when it cannot be reviewed."""
     current = rr.content_hash(spec, kind)  # first, so a spec that cannot be reviewed is skipped, not blocked
     receipt, _ = rr.read_receipt(spec, kind)
-    return receipt is None or receipt.content_sha256 != current
+    return receipt is None or receipt.reviewer != reviewer or receipt.content_sha256 != current
 
 
 def audit_passed(spec: rr.Spec) -> bool:
-    """Use the local receipt, or the verdict of the last attempt in handoff.md (for example, in a new clone)."""
+    """Use the local receipt, or the verdict of the last attempt in handoff.md (for example, in a new clone).
+
+    Either reviewer counts, so a finished spec does not reopen when the other agent works in the repository.
+    """
     receipt, _ = rr.read_receipt(spec, "audit")
     if receipt is not None:
         return receipt.verdict == "PASS"
@@ -47,8 +72,8 @@ def audit_passed(spec: rr.Spec) -> bool:
     return any(number == last and cells[-1] == "PASS" for number, cells in rows)
 
 
-def block_reason(spec: rr.Spec) -> str:
-    """Return why Claude should continue with this spec, or an empty string."""
+def block_reason(spec: rr.Spec, agent: str) -> str:
+    """Return why the agent should continue with this spec, or an empty string."""
     stage = (spec.status, spec.phase)
     if stage == ("Draft", "Challenge"):
         kind = "challenge"
@@ -67,12 +92,13 @@ def block_reason(spec: rr.Spec) -> str:
     receipt, _ = rr.read_receipt(spec, kind)
     if receipt and receipt.failed_rounds >= rr.MAX_FAILED_ROUNDS:
         raise rr.ReviewError(f"{kind} round limit reached; the human decides how to proceed")
+    reviewer = expected_reviewer(spec, agent)
     if spec.phase == "Complete":
         return (
-            f"Spec {spec.slug} is marked Complete, but its Gemini audit has not passed. Set Current Phase to Verify "
+            f"Spec {spec.slug} is marked Complete, but its {reviewer.capitalize()} audit has not passed. Set Current Phase to Verify "
             f"in specs/{spec.slug}/handoff.md, fix any findings, and finish the audit."
         )
-    if not review_due(spec, kind):
+    if not review_due(spec, kind, reviewer):
         return ""
     failure = rr.failure_marker(spec, kind)
     if failure.exists() and 0 <= time.time() - failure.stat().st_mtime < OUTAGE_PAUSE:
@@ -80,14 +106,14 @@ def block_reason(spec: rr.Spec) -> str:
     if kind == "challenge":
         return (
             f"Spec {spec.slug} is ready for its Spec-Challenge and has no review of its current content. Run "
-            f"`ai-workflow review challenge {spec.slug}` from the repository (it can take several minutes; run it in "
-            "the background). Then address the findings and report the verdict. Do not change Status: approval is human."
+            f"`ai-workflow review challenge {spec.slug} --reviewer {reviewer}` from the repository (it can take several "
+            "minutes; run it in the background). Then address the findings and report the verdict. Do not change Status: approval is human."
         )
     return (
-        f"Spec {spec.slug} is in Verify and its current changes have no Gemini audit. Run the project's verification "
-        "commands, save their output to a file created with `mktemp` outside the repository, and run "
-        f"`ai-workflow review audit {spec.slug} --evidence <file>` (it can take several minutes; run it in the "
-        "background). Then address the findings and report the verdict."
+        f"Spec {spec.slug} is in Verify and its current changes have no {reviewer.capitalize()} audit. Run the "
+        "project's verification commands, save their output to a file created with `mktemp` outside the repository, and run "
+        f"`ai-workflow review audit {spec.slug} --evidence <file> --reviewer {reviewer}` (it can take several minutes; "
+        "run it in the background). Then address the findings and report the verdict."
     )
 
 
@@ -111,7 +137,7 @@ def save_closure(spec: rr.Spec, deadline: float) -> bool:
     objective = section(spec.spec_text, "Objective") or section(spec.spec_text, "")
     rows = [line for line in section(spec.handoff_text, "Durable Decisions").splitlines() if line.startswith("|")]
     decisions = [row for row in rows[2:] if re.search(r"[A-Za-z]{3}", row.replace("<date>", ""))]
-    content = f"**What**: Completed spec {spec.slug}; Gemini audit PASS.\n**Why**: {objective[:4000]}\n"
+    content = f"**What**: Completed spec {spec.slug}; {receipt.reviewer.capitalize()} audit PASS.\n**Why**: {objective[:4000]}\n"
     content += f"**Where**: specs/{spec.slug}/\n"
     if decisions:
         content += "**Learned**: Durable decisions:\n" + "\n".join(decisions)
@@ -209,41 +235,71 @@ def load_gated_specs(repo: rr.Repo) -> list[rr.Spec]:
     return specs
 
 
-def evaluate(payload: dict[str, Any]) -> str:
-    """Return the reason to keep Claude working, or an empty string."""
+def working_directory(payload: dict[str, Any]) -> Path:
+    paths = payload.get("workspacePaths")
+    candidates = [payload.get("cwd"), *(paths if isinstance(paths, list) else [])]
+    return Path(next((path for path in candidates if path and isinstance(path, str)), os.getcwd()))
+
+
+def evaluate(payload: dict[str, Any], agent: str) -> str:
+    """Return the reason to keep the agent working, or an empty string."""
+    if agent == "antigravity" and (
+        payload.get("terminationReason") not in (None, "", "NO_TOOL_CALL") or payload.get("fullyIdle") is False
+    ):
+        return ""  # Antigravity only accepts a block when the model ended its own turn
+    if payload.get("continuationActive" if agent == "antigravity" else "stop_hook_active"):
+        return ""
     try:
-        repo = rr.Repo.find(Path(payload.get("cwd") or os.getcwd()))
+        repo = rr.Repo.find(working_directory(payload))
     except rr.ReviewError:
         return ""
     specs = load_gated_specs(repo)
     for spec in specs:
         try:
-            reason = block_reason(spec)
+            reason = block_reason(spec, agent)
         except Exception as exc:  # one broken spec must not hide the others
             warn(f"skipped {spec.slug}: {exc}")
             continue
         if reason:
             return reason
-    return "" if save_closures(specs) else memory_reminder(repo, payload)
+    if save_closures(specs) or agent != "claude":  # the reminder reads Claude Code's transcript format
+        return ""
+    return memory_reminder(repo, payload)
 
 
-def main() -> int:
+def parse_agent(argv: list[str]) -> str:
+    """Return the agent, or "" when it is not valid. argparse would exit 2, which Claude Code reads as "keep working"."""
+    if not argv:
+        return "claude"
+    values = argv[1:] if argv[0] == "--agent" else [argv[0].removeprefix("--agent=")]
+    return values[0] if len(values) == 1 and values[0] in rr.OPPOSITE else ""
+
+
+def read_and_evaluate(agent: str) -> str:
     if os.environ.get("AI_WORKFLOW_DELEGATED") == "1":
-        return 0
+        return ""
     if os.environ.get("AI_WORKFLOW_REVIEW_GATE", "on").strip().lower() == "off":
-        return 0
+        return ""
     try:
         payload = json.load(sys.stdin)
-        if not isinstance(payload, dict) or payload.get("stop_hook_active"):
-            return 0
-        reason = evaluate(payload)
+        return evaluate(payload, agent) if isinstance(payload, dict) else ""
     except Exception as exc:  # fail-open by contract: a gate error must never trap the session
         warn(f"{exc.__class__.__name__}: {exc}")
+        return ""
+
+
+def main(argv: list[str]) -> int:
+    agent = parse_agent(argv)
+    if not agent:
+        warn(f"expected --agent claude or --agent antigravity, got: {' '.join(argv)}")
         return 0
-    if reason:
+    reason = read_and_evaluate(agent)
+    if agent == "antigravity":  # strict output: no other keys, and always a decision
+        print(json.dumps({"decision": "continue", "reason": reason}) if reason else '{"decision":""}')
+    elif reason:
         print(json.dumps({"decision": "block", "reason": reason}))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

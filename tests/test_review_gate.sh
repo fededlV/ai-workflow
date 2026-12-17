@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Spec 021 S21.7–S21.9: Claude Stop gate, closure save and Engram reminder.
+# Spec 021 S21.7–S21.9 and Spec 022 S22.2–S22.3: Stop gate for both agents, closure save and Engram reminder.
 set -euo pipefail
 export AI_WORKFLOW_TELEMETRY=off PYTHONDONTWRITEBYTECODE=1
-unset AI_WORKFLOW_ENGRAM AI_WORKFLOW_REVIEW_GATE AI_WORKFLOW_DELEGATED AI_WORKFLOW_SPECS_DIR AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT
+unset AI_WORKFLOW_REVIEWER AI_WORKFLOW_HOST_AGENT AI_WORKFLOW_ENGRAM AI_WORKFLOW_REVIEW_GATE AI_WORKFLOW_DELEGATED AI_WORKFLOW_SPECS_DIR AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GATE="$REPO_ROOT/bin/lib/review_gate.py"
@@ -31,7 +31,12 @@ cat > "$TMP/bin/agy" << 'MOCK'
 #!/usr/bin/env bash
 jq -cn --arg r "$MOCK_RESPONSE" '{conversation_id:"c",status:"SUCCESS",response:$r}'
 MOCK
+cat > "$TMP/bin/mock-claude" << 'MOCK'
+#!/usr/bin/env bash
+jq -cn --arg r "$MOCK_RESPONSE" '{session_id:"c",result:$r}'
+MOCK
 chmod +x "$TMP/bin/"*
+export AI_DELEGATE_CLAUDE_BIN="$TMP/bin/mock-claude"
 export PATH="$TMP/bin:$PATH" ENGRAM_CALLS="$TMP/engram-calls" AI_DELEGATE_AGY_BIN="$TMP/bin/agy" MOCK_RESPONSE=""
 : > "$ENGRAM_CALLS"
 
@@ -58,6 +63,17 @@ gate() { # gate [extra payload JSON] ; runs outside the repository so cwd must c
     ERR="$(cat "$TMP/err")"
 }
 blocks() { [ "$RC" -eq 0 ] && jq -e --arg s "$1" '.decision == "block" and (.reason | contains($s))' <<< "$OUT" >/dev/null 2>&1; }
+gate_ag() { # gate_ag [extra payload JSON] ; the same stop, as Antigravity reports it
+    local extra="${1:-}"
+    [ -n "$extra" ] || extra='{}'
+    RC=0
+    OUT="$(cd "$TMP" && jq -cn --arg cwd "$R" --argjson x "$extra" \
+        '{cwd:$cwd,continuationActive:false,terminationReason:"NO_TOOL_CALL",fullyIdle:true} + $x' \
+        | python3 -B "$GATE" --agent antigravity 2>"$TMP/err")" || RC=$?
+    ERR="$(cat "$TMP/err")"
+}
+continues() { [ "$RC" -eq 0 ] && jq -e --arg s "$1" '.decision == "continue" and (.reason | contains($s)) and (keys == ["decision","reason"])' <<< "$OUT" >/dev/null 2>&1; }
+allowed() { [ "$RC" -eq 0 ] && [ "$OUT" = '{"decision":""}' ]; }
 silent() { [ "$RC" -eq 0 ] && [ -z "$OUT" ]; }
 review() { "$AI_WF" review "$@" >/dev/null 2>&1 || true; }
 
@@ -271,6 +287,103 @@ printf '{"schema_version":1,"slug":"demo","kind":"audit","content_sha256":"x","v
 sess r3; check "S21.9: a closure saved in the same stop counts as saved knowledge" silent
 set_field specs/demo/handoff.md "Current Phase" Verify
 sess r4; check "S21.7: a due review comes before the reminder" blocks "review audit demo"
+
+# --- S22.2: both agents, and reviewers from the other vendor ---
+rm -rf .git/ai-workflow specs/demo .ai-workflow.yml "$ENGRAM_CALLS"
+: > "$ENGRAM_CALLS"
+author() { # author <slug> <value> ; sets the Author Agent line
+    sed -i '/Author Agent/d; s/^- \*\*Current Phase:.*/&\n- **Author Agent:** `'"$2"'`/' "specs/$1/handoff.md"
+}
+mk_spec two "Tier 3" Draft Challenge
+author two -
+
+bad_ok=1
+for args in "--agent" "--agent gemini" "--agent=gpt" "--agnt claude" "--agent claude extra" "-h"; do
+    RC=0
+    OUT="$(printf '{"cwd":"%s"}' "$R" | python3 -B "$GATE" $args 2>"$TMP/err")" || RC=$?
+    { silent && [ "$(grep -c WARN "$TMP/err")" -eq 1 ]; } || { bad_ok=0; echo "'$args' rc=$RC out=$OUT" >&2; }
+done
+check "S22.2a: an invalid --agent warns once, exits 0 and prints nothing" test "$bad_ok" -eq 1
+
+gate; check "S22.2b: without an author, Claude asks Gemini" blocks "ai-workflow review challenge two --reviewer gemini"
+gate_ag; check "S22.2b: without an author, Antigravity asks Claude" continues "ai-workflow review challenge two --reviewer claude"
+AI_WORKFLOW_REVIEWER=gemini gate_ag
+check "S22.2b: the command names the reviewer even when the environment overrides it" continues "--reviewer claude"
+
+ag_bad=""
+ag_quiet() { allowed || ag_bad="$ag_bad [$1: rc=$RC $OUT]"; }
+gate_ag '{"continuationActive":true}'; ag_quiet "continuation"
+gate_ag '{"terminationReason":"ERROR"}'; ag_quiet "terminationReason"
+gate_ag '{"fullyIdle":false}'; ag_quiet "not idle"
+AI_WORKFLOW_DELEGATED=1 gate_ag; ag_quiet "delegated"
+AI_WORKFLOW_REVIEW_GATE=off gate_ag; ag_quiet "off"
+gate_ag "{\"cwd\":\"$TMP\"}"; ag_quiet "not a repository"
+for input in 'not json' '[]' ''; do
+    RC=0; OUT="$(printf '%s' "$input" | python3 -B "$GATE" --agent antigravity 2>/dev/null)" || RC=$?; ag_quiet "stdin '$input'"
+done
+check "S22.2a: Antigravity always gets a strict decision when it may stop${ag_bad}" test -z "$ag_bad"
+ws_ok=1
+gate_ag "{\"cwd\":null,\"workspacePaths\":[\"\",5,\"$R\"],\"terminationReason\":\"\",\"fullyIdle\":null}"
+continues "challenge two" || ws_ok=0
+gate_ag "{\"cwd\":\"\",\"workspacePaths\":\"$R\"}"
+allowed || ws_ok=0
+check "S22.2b: the repository comes from cwd or the first workspace path" test "$ws_ok" -eq 1
+
+author_bad=""
+for pair in claude:gemini antigravity:claude; do
+    author two "${pair%%:*}"
+    gate; blocks "--reviewer ${pair##*:}" || author_bad="$author_bad [${pair%%:*} in Claude]"
+    gate_ag; continues "--reviewer ${pair##*:}" || author_bad="$author_bad [${pair%%:*} in Antigravity]"
+done
+check "S22.2b: the author decides the reviewer in both agents${author_bad}" test -z "$author_bad"
+MOCK_RESPONSE="REVIEW_VERDICT: READY" review challenge two --reviewer gemini
+author two antigravity
+gate; check "S22.2b: a same-vendor receipt is not accepted" blocks "--reviewer claude"
+MOCK_RESPONSE="REVIEW_VERDICT: READY" review challenge two --reviewer claude
+ready_ok=1
+gate; silent || ready_ok=0
+gate_ag; allowed || ready_ok=0
+check "S22.2b: READY from the other vendor satisfies both agents" test "$ready_ok" -eq 1
+printf '{"schema_version":1,"session_sha256":"x","agent":"claude","updated":1}' > .git/ai-workflow/reviews/two/session-owner.json
+gate
+owner_warns() { silent && [ "$(grep -c 'WARN.*two.*Author Agent' <<< "$ERR")" -eq 1 ]; }
+check "S22.2b: an author that does not match the session owner is reported" owner_warns
+author two robot
+gate; check "S22.2b: an invalid author skips the spec with one warning" owner_warns
+rm .git/ai-workflow/reviews/two/session-owner.json
+
+# Finished specs stay finished in both agents, whoever reviewed them.
+set_field specs/two/spec.md Status Approved
+set_field specs/two/handoff.md "Current Phase" Verify
+author two antigravity
+gate; check "S22.1c: the Verify reason names the expected reviewer" blocks "no Claude audit"
+gate; check "S22.2b: the Verify reason includes --reviewer" blocks "ai-workflow review audit two --evidence <file> --reviewer claude"
+complete_bad=""
+for pair in claude:gemini antigravity:claude; do
+    author two "${pair%%:*}"
+    set_field specs/two/handoff.md "Current Phase" Verify
+    rm -rf .git/ai-workflow
+    set_field specs/two/handoff.md "Current Phase" Complete
+    sed -i '/^| audit-r/d' specs/two/handoff.md
+    gate; blocks "its $(sed 's/./\U&/' <<< "${pair##*:}") audit has not passed" || complete_bad="$complete_bad [unverified ${pair##*:}: $OUT]"
+    MOCK_RESPONSE="REVIEW_VERDICT: PASS" AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer "${pair##*:}"
+    for state in receipt clone; do
+        [ "$state" = receipt ] || rm -rf .git/ai-workflow
+        AI_WORKFLOW_ENGRAM=off gate; silent || complete_bad="$complete_bad [${pair##*:} $state in Claude]"
+        AI_WORKFLOW_ENGRAM=off gate_ag; allowed || complete_bad="$complete_bad [${pair##*:} $state in Antigravity]"
+    done
+done
+check "S22.2b: Complete accepts a PASS from either reviewer in both agents${complete_bad}" test -z "$complete_bad"
+
+MOCK_RESPONSE="REVIEW_VERDICT: PASS" AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer claude
+: > "$ENGRAM_CALLS"
+gate_ag
+claude_closure() { allowed && grep -Fq "Completed spec two; Claude audit PASS." "$ENGRAM_CALLS"; }
+check "S22.1c: Antigravity saves the closure and attributes it to the reviewer" claude_closure
+touch .ai-workflow.yml
+: > "$T"; call Bash "$commit_cmd"
+gate_ag "$(jq -cn --arg t "$T" '{transcript_path:$t,conversationId:"ag1"}')"
+check "S22.2b: Antigravity does not get the transcript reminder" allowed
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
