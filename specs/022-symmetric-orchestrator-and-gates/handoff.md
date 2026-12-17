@@ -59,6 +59,13 @@ All 13 findings addressed before Round 3:
 - `T7` regression in the worktree at `781db20`: exit `0`, 385 checks passed, 0 failed. `tests/test_t0_rdd_env.sh` is left for `T8`.
 - `T7` live proof in a throwaway repository, `ai-workflow review challenge split-cents --reviewer claude`, run from the throwaway clone with the same file tree as `781db20`: Claude session `f4619bba-c5cf-4772-ac4d-5b887eac6081`, `REVIEW_VERDICT: NOT_READY` for a deliberately incomplete spec, exit `1`, receipt with `"reviewer": "claude"`.
 
+### Audit Disposition
+- **audit-r1 (Gemini): FAIL, 3 blocking, 2 non-blocking. All accepted.**
+  - `B1`, fixed in `49dea3e`: the human gate in `pre-tool-guard.py` parses interpreter options per family, so `python3 -O`, `-X -n`, `bash -eo pipefail` and similar forms no longer hide the script.
+  - `B2`, fixed in `49dea3e`: `review_gate.py` accepts only no arguments, `--agent <name>` or `--agent=<name>`.
+  - `B3`, fixed in the evidence: the live proof was repeated from this worktree at `49dea3e` (Claude session `af53affd-7abf-48f7-9194-6a25c648b88d`, `NOT_READY`, exit `1`, `"reviewer": "claude"`), and its raw output is part of the audit evidence. Regression: exit `0`, 387 checks passed.
+  - Both non-blocking notes are fixed: the approval reminder is only in `challenge-fix`, and the mislabeled runner test was renamed.
+
 ### Challenge Rounds
 - `challenge-r1`: `NOT_READY` (3 Blocking, 7 Important, 5 Minor — addressed).
 - `challenge-r2`: `NOT_READY` (3 Blocking, 5 Important, 5 Minor — addressed).
