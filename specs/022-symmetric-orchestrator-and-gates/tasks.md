@@ -17,11 +17,11 @@
   - `bin/ai-delegate`
   - `tests/test_t2_ai_delegate.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests added in `tests/test_t2_ai_delegate.sh` for Claude `plan` mode `--tools Read,Grep,Glob --strict-mcp-config --`, and fail-closed exit `7` (empty stdout, even when CLI exits `1`) on `INVALID_JSON`, `CLAUDE_ERROR` (`.is_error == true`), `READ_DENIED` (`.permission_denials` contains `Read`), and `EMPTY_RESPONSE`, while keeping `edit`-mode and `S21.2c` unchanged.
-  - [ ] Minimal implementation in `bin/ai-delegate` passes all tests GREEN.
-  - [ ] Verification command exits `0`.
+  - [x] RED tests added in `tests/test_t2_ai_delegate.sh` for Claude `plan` mode `--tools Read,Grep,Glob --strict-mcp-config --`, and fail-closed exit `7` (empty stdout, even when CLI exits `1`) on `INVALID_JSON`, `CLAUDE_ERROR` (`.is_error == true`), `READ_DENIED` (`.permission_denials` contains `Read`), and `EMPTY_RESPONSE`, while keeping `edit`-mode and `S21.2c` unchanged.
+  - [x] Minimal implementation in `bin/ai-delegate` passes all tests GREEN.
+  - [x] Verification command exits `0`.
 - **Verification Command:** `bash -n bin/ai-delegate && bash tests/test_t2_ai_delegate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T2`: Bidirectional Cross-Vendor `review_runner.py` & `allow_abbrev=False` (`S22.1a`, `S22.1c`)
 - **Covers Spec IDs:** `S22.1a`, `S22.1c`

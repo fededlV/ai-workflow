@@ -526,5 +526,74 @@ else
     fail "S21.2d: delegated marker missing (claude='$env_c' gemini='$env_g')"
 fi
 
+# --- S22.1b: claude plan mode has a strict read-only tool list and fails closed ---
+cat > "$MOCK_BIN/mock-claude-args" << 'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$MOCK_ARGV_OUT"
+printf '{"session_id":"c22","is_error":false,"permission_denials":[],"result":"Reviewed"}\n'
+EOF
+chmod +x "$MOCK_BIN/mock-claude-args"
+C22_ARGV="$TMP_BASE/c22.argv"
+c22_args() { MOCK_ARGV_OUT="$C22_ARGV" AI_DELEGATE_CLAUDE_BIN="$MOCK_BIN/mock-claude-args" "$DELEGATE" claude --prompt-id "$1" "The prompt" 2>/dev/null; }
+c22_ok=1
+[ "$(c22_args reviewer/adversarial-diff-review)" = "Reviewed" ] || c22_ok=0
+[ "$(tail -n 5 "$C22_ARGV" | paste -sd'|')" = "--tools|Read,Grep,Glob|--strict-mcp-config|--|The prompt" ] || c22_ok=0
+grep -A1 -Fx -- --permission-mode "$C22_ARGV" | grep -Fxq plan || c22_ok=0
+if [ "$c22_ok" -eq 1 ]; then
+    pass "S22.1b: claude plan mode passes only Read,Grep,Glob, no MCP servers, and -- before the prompt"
+else
+    fail "S22.1b: claude plan arguments are wrong ($(paste -sd'|' "$C22_ARGV"))"
+fi
+c22_args builder/tdd-slice >/dev/null || true
+if grep -Fxq acceptEdits "$C22_ARGV" && ! grep -Eq -- '^(--tools|--strict-mcp-config|--)$' "$C22_ARGV"; then
+    pass "S22.1b: claude edit mode arguments are unchanged"
+else
+    fail "S22.1b: claude edit arguments changed ($(paste -sd'|' "$C22_ARGV"))"
+fi
+
+c22_bad=""
+c22_mock() { # c22_mock <prompt-id> <cli exit code> <stdout> ; sets C22_RC, C22_OUT and C22_ERR
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q\nexit %s\n' "$3" "$2" > "$MOCK_BIN/mock-claude-c22"
+    chmod +x "$MOCK_BIN/mock-claude-c22"
+    C22_RC=0
+    C22_OUT="$(AI_DELEGATE_CLAUDE_BIN="$MOCK_BIN/mock-claude-c22" "$DELEGATE" claude --prompt-id "$1" "Audit" 2>"$TMP_BASE/c22.err")" || C22_RC=$?
+    C22_ERR="$(cat "$TMP_BASE/c22.err")"
+}
+c22_reject() { # c22_reject <status> <stdout> ; the CLI's own exit code never replaces 7
+    local cli_rc
+    for cli_rc in 0 1; do
+        c22_mock reviewer/adversarial-diff-review "$cli_rc" "$2"
+        if [ "$C22_RC" -ne 7 ] || [ -n "$C22_OUT" ] || [[ "$C22_ERR" != *"DELEGATE_STATUS_ERROR: status=$1 "* ]]; then
+            c22_bad="$c22_bad [$1 cli=$cli_rc rc=$C22_RC out='$C22_OUT' err='$C22_ERR']"
+        fi
+    done
+}
+c22_reject INVALID_JSON 'Credit balance is too low'
+c22_reject INVALID_JSON ''
+c22_reject INVALID_JSON '["REVIEW_VERDICT: PASS"]'
+c22_reject INVALID_JSON '{"result":"one"}{"result":"two"}'
+c22_reject CLAUDE_ERROR '{"session_id":"e","is_error":true,"result":"API Error: 500"}'
+c22_reject READ_DENIED '{"session_id":"e","is_error":false,"result":"REVIEW_VERDICT: PASS","permission_denials":[{"tool_name":"Grep"},{"tool_name":"Read"}]}'
+c22_reject EMPTY_RESPONSE '{"session_id":"e","is_error":false}'
+c22_reject EMPTY_RESPONSE '{"session_id":"e","result":""}'
+c22_reject EMPTY_RESPONSE '{"session_id":"e","result":" \n\t "}'
+if [ -z "$c22_bad" ]; then
+    pass "S22.1b: invalid, failed, read-denied and empty claude reviews exit 7 with empty stdout"
+else
+    fail "S22.1b: a claude review did not fail closed:$c22_bad"
+fi
+c22_bad=""
+c22_mock reviewer/adversarial-diff-review 0 '{"session_id":"e","result":"Fine","permission_denials":[{"tool_name":"Grep"}]}'
+[ "$C22_RC:$C22_OUT" = "0:Fine" ] || c22_bad="$c22_bad [other denial rc=$C22_RC out='$C22_OUT']"
+c22_mock builder/tdd-slice 0 '{"session_id":"e","is_error":true,"result":"","permission_denials":[{"tool_name":"Read"}]}'
+[ "$C22_RC" -eq 0 ] || c22_bad="$c22_bad [edit rc=$C22_RC]"
+c22_mock builder/tdd-slice 1 'not json'
+[ "$C22_RC" -eq 1 ] || c22_bad="$c22_bad [edit failure rc=$C22_RC]"
+if [ -z "$c22_bad" ]; then
+    pass "S22.1b: other denials and edit delegations keep their behavior"
+else
+    fail "S22.1b: an unrelated claude result changed:$c22_bad"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

@@ -460,6 +460,11 @@ if [ "$AGENT" = "claude" ]; then
     CMD+=(--permission-mode "$CLAUDE_PERM_MODE")
     [ -n "$RESUME_SESSION_ID" ] && CMD+=(--resume "$RESUME_SESSION_ID")
     CMD+=(--append-system-prompt-file "$SYS_PROMPT_TMP")
+    if [ "$RESOLVED_ROLE_MODE" = "plan" ]; then
+        # Strict allowlist: no shell, edit, agent or MCP tools. Without `--`, --tools would consume the prompt.
+        CMD+=(--tools Read,Grep,Glob --strict-mcp-config)
+        [ -n "$USER_PROMPT" ] && CMD+=(--)
+    fi
     [ -n "$USER_PROMPT" ] && CMD+=("$USER_PROMPT")
 else
     CMD+=("$AGY_BIN" --output-format json)
@@ -635,6 +640,24 @@ if [ "$EXTRACTED_STATUS" = "SUCCESS" ] && [ "$RESOLVED_ROLE_MODE" = "plan" ]; th
     fi
     if [ "$EXTRACTED_STATUS" != "SUCCESS" ]; then
         EXTRACTED_TEXT=""
+    fi
+fi
+
+# Claude reports failures inside its JSON envelope. In plan mode they always exit 7, whatever the CLI's exit code was.
+if [ "$AGENT" = "claude" ] && [ "$RESOLVED_ROLE_MODE" = "plan" ]; then
+    EXTRACTED_STATUS="$(printf '%s' "$RAW_OUT" | jq -rs '
+        if length != 1 or (.[0] | type) != "object" then "INVALID_JSON"
+        else .[0]
+            | if .is_error == true then "CLAUDE_ERROR"
+              elif (.permission_denials | type) == "array"
+                  and any(.permission_denials[]; type == "object" and .tool_name == "Read") then "READ_DENIED"
+              elif (.result | type) != "string" or (.result | test("\\S") | not) then "EMPTY_RESPONSE"
+              else "SUCCESS" end
+        end' 2>/dev/null || echo INVALID_JSON)"
+    if [ "$EXTRACTED_STATUS" != "SUCCESS" ]; then
+        EXTRACTED_TEXT=""
+        CLI_RC=7
+        [ "$EXTRACTED_STATUS" != "INVALID_JSON" ] || EXTRACTED_ID=""
     fi
 fi
 
