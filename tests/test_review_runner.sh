@@ -104,12 +104,14 @@ MOCK_RESPONSE=$'Looks fine\nREVIEW_VERDICT: READY\n' run challenge demo
 ready_ok() {
     [ "$RC" -eq 0 ] && grep -Fq "Looks fine" <<< "$OUT" \
         && jq -e '.verdict == "READY" and .round == 1 and .failed_rounds == 0 and .prompt == "architect/spec-challenge@v3"' "$STATE/challenge.json" >/dev/null \
-        && grep -Eq '^\| challenge-r1 \| gemini \|' "$HANDOFF" \
-        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v3 \|.*\| READY \|$' "$HANDOFF" \
+        && tr '\0' '\n' < "$MOCK_ARGV" | grep -A1 -Fx -- --model | grep -Fxq gemini-4-neon-high \
+        && ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fxq -- --effort \
+        && grep -Eq '^\| challenge-r1 \| gemini \| gemini-4-neon-high \|' "$HANDOFF" \
+        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v3 \| - \| gemini-4-neon-high \|.*\| READY \|$' "$HANDOFF" \
         && [ "$(grep -c 'Status:.*Draft' "$SPEC")" -eq 1 ] \
         && [ "$(stat -c '%a' "$STATE" 2>/dev/null || stat -f '%Lp' "$STATE")" = 700 ]
 }
-check "S21.3: READY exits 0, writes a receipt, records the verdict and leaves Status alone" ready_ok
+check "S21.3/S23.2a: READY exits 0, routes gemini-4-neon-high (no --effort), writes receipt & handoff model, leaves Status alone" ready_ok
 run status demo
 check "S21.6: the new receipt is current" grep -Fxq "challenge: current verdict=READY round=1 failed_rounds=0" <<< "$OUT"
 
@@ -187,6 +189,7 @@ git config diff.noprefix true
 index_before="$(git ls-files -s | sha256sum) $(git status --porcelain | sha256sum)"
 objects_before="$(git count-objects)"
 MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV"
+cp "$HANDOFF" "$TMP/handoff-audit-g"
 git checkout -q -- specs/demo/handoff.md
 index_after="$(git ls-files -s | sha256sum) $(git status --porcelain | sha256sum)"
 PATCH="$STATE/audit-r1.patch"
@@ -197,10 +200,13 @@ audit_ok() {
     ! grep -Fq "ignored/x.txt" "$PATCH" && ! grep -Fq "specs/demo/handoff.md" "$PATCH" \
         && cmp -s "$EV" "$STATE/audit-r1.evidence" \
         && [ "$(python3 -c 'import os,sys; print(*(oct(os.stat(p).st_mode & 0o777) for p in sys.argv[1:]))' "$PATCH" "$STATE/audit-r1.evidence")" = "0o600 0o600" ] \
+        && tr '\0' '\n' < "$MOCK_ARGV" | grep -A1 -Fx -- --model | grep -Fxq gemini-4-neon-high \
+        && ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fxq -- --effort \
+        && grep -Eq '^\| audit-r1 \| gemini \| gemini-4-neon-high \|' "$TMP/handoff-audit-g" \
         && tr '\0' '\n' < "$MOCK_ARGV" | grep -Fq "\"read_file($PATCH)\",\"read_file($STATE/audit-r1.evidence)\"" \
         && jq -e '.verdict == "PASS" and .prompt == "reviewer/adversarial-diff-review@v3"' "$STATE/audit.json" >/dev/null
 }
-check "S21.4: audit sends committed, staged, unstaged and untracked changes as readable files" audit_ok
+check "S21.4/S23.2a: audit routes gemini-4-neon-high (no --effort), records model in handoff, and sends readable diff files" audit_ok
 check "S21.4d: the user's index, working tree and object store are unchanged" test "$index_before$objects_before" = "$index_after$(git count-objects)"
 
 run status demo
@@ -379,17 +385,32 @@ done
 { [ ! -e "$MOCK_CALLS" ] && [ ! -e "$MOCK_CLAUDE_CALLS" ]; } || abbrev_ok=0
 check "S22.1a: abbreviated flags exit 2" test "$abbrev_ok" -eq 1
 
+cp "$TMP/handoff-s22" "$HANDOFF"
+rm -f "$STATE/challenge.json"
+MOCK_RESPONSE="REVIEW_VERDICT: READY" run challenge demo --reviewer claude
+claude_challenge_ok() {
+    [ "$RC" -eq 0 ] \
+        && grep -A1 -Fx -- --model "$MOCK_CLAUDE_ARGV" | grep -Fxq opus \
+        && grep -A1 -Fx -- --effort "$MOCK_CLAUDE_ARGV" | grep -Fxq high \
+        && grep -Eq '^\| challenge-r1 \| claude \| opus \| claude-s \|' "$HANDOFF" \
+        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v3 \| - \| opus \|.*\| READY \|$' "$HANDOFF"
+}
+check "S23.2a: Claude challenge passes --model opus --effort high and records opus in handoff.md" claude_challenge_ok
+
 set_field "$SPEC" Status Approved
 cp "$TMP/handoff-s22" "$HANDOFF"
 : > "$ENGRAM_CALLS"
 MOCK_RESPONSE="REVIEW_VERDICT: PASS" saving audit demo --evidence "$EV" --reviewer claude --force-round
 claude_audit_ok() {
     [ "$RC" -eq 0 ] && ! grep -Fxq -- --allow-read "$MOCK_CLAUDE_ARGV" && grep -Fxq Read,Grep,Glob "$MOCK_CLAUDE_ARGV" \
-        && grep -Fq "$STATE/audit-r" "$MOCK_CLAUDE_ARGV" && grep -Eq '^\| audit-r[0-9]+ \| claude \|.*claude-s' "$HANDOFF" \
+        && grep -A1 -Fx -- --model "$MOCK_CLAUDE_ARGV" | grep -Fxq opus \
+        && grep -A1 -Fx -- --effort "$MOCK_CLAUDE_ARGV" | grep -Fxq high \
+        && grep -Fq "$STATE/audit-r" "$MOCK_CLAUDE_ARGV" \
+        && grep -Eq '^\| audit-r[0-9]+ \| claude \| opus \| claude-s \|' "$HANDOFF" \
         && jq -e '.schema_version == 1 and .reviewer == "claude"' "$STATE/audit.json" >/dev/null \
         && grep -Fq "**What**: Claude audit of spec demo: PASS" "$ENGRAM_CALLS"
 }
-check "S22.1c: a Claude audit is recorded and attributed to Claude, without --allow-read" claude_audit_ok
+check "S22.1c/S23.2a: Claude audit routes opus + --effort high, records model & attribution, without --allow-read" claude_audit_ok
 run status demo
 check "S22.1c: the status format does not change" grep -Eq '^audit: current verdict=PASS round=[0-9]+ failed_rounds=0$' <<< "$OUT"
 jq 'del(.reviewer)' "$STATE/audit.json" > "$TMP/old.json" && cp "$TMP/old.json" "$STATE/audit.json"
