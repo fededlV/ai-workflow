@@ -100,7 +100,7 @@
   - [ ] RED tests verify: (a) skill exceeding `max_skill_lines` or `max_skill_bytes`, or total `sdlc-studio` skills exceeding `max_sdlc_skills_total_bytes`, exits `1`; (b) active unique MCP count boundary on one agent passes at `8` and fails at `9` (exit `1`); (c) soft breaches (`> max_global_skills_warn`, `> max_global_mcps_warn`, duplicate active MCPs) emit `WARN:` and exit `0` in default mode, and exit `1` with `--strict-footprint`; (d) disabled plugins in `~/.gemini/config/config.json` are excluded from active counts.
   - [ ] Minimal implementation in `tests/verify_budgets.py` passes GREEN and keeps `tests/test_doctor.sh` (`S2.3b`, `S2.3d`) passing (`exit 3`, `0 FAIL`).
 - **Verification Command:** `TMP_H="$(mktemp -d)" && trap 'rm -rf "$TMP_H"' EXIT && HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null && HOME="$TMP_H" python3 -B tests/verify_budgets.py --strict-footprint && HOME="$TMP_H" bash tests/test_doctor.sh && bash tests/test_model_routing.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T6`: Worktree-safe pre-install full regression & live dry-run proof
 - **Covers Spec IDs:** `S23.6a`
