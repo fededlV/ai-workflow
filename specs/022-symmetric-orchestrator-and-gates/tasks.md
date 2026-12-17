@@ -138,11 +138,11 @@
   - `GLOSSARY.md`
   - `CHANGELOG.md`
 - **Acceptance Criteria:**
-  - [ ] `templates/specs/_template/tasks.md` updated with orchestrator `Route:` guidance (`worker | parallel-worktree | inline (Tier 1 only) | human-only`) and `templates/specs/_template/handoff.md` updated with `- **Author Agent:** \`<claude | antigravity>\``.
-  - [ ] `docs/adr/0008-symmetric-orchestrator-and-autonomous-gates.md` marked `Accepted` with approval date; `AGENTS.md` (`8 SDLC skills`, `Dual-agent Stop review gate`), `install.sh` help text (`dual-agent Stop review gate`), `docs/enforcement-matrix.md`, `README.md` (scoped `permissions.allow`/`permissions.ask`), `GLOSSARY.md`, and `CHANGELOG.md` updated.
-  - [ ] Verification command exits `0`.
-- **Verification Command:** `bash tests/test_t3_templates.sh && bash tests/test_lifecycle_templates.sh`
-- **Status:** `[ ] pending`
+  - [x] `templates/specs/_template/tasks.md` updated with orchestrator `Route:` guidance (`worker | parallel-worktree | inline (Tier 1 only) | human-only`) and `templates/specs/_template/handoff.md` updated with `- **Author Agent:** \`<claude | antigravity>\``.
+  - [x] `docs/adr/0008-symmetric-orchestrator-and-autonomous-gates.md` marked `Accepted` with approval date; `AGENTS.md` (`8 SDLC skills`, `Dual-agent Stop review gate`), `install.sh` help text (`dual-agent Stop review gate`), `docs/enforcement-matrix.md`, `README.md` (scoped `permissions.allow`/`permissions.ask`), `GLOSSARY.md`, and `CHANGELOG.md` updated.
+  - [x] Verification command exits `0`.
+- **Verification Command:** `(set -euo pipefail; TMP_H="$(mktemp -d)"; trap 'rm -rf "$TMP_H"' EXIT; HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null; bash tests/test_t3_templates.sh; HOME="$TMP_H" bash tests/test_lifecycle_templates.sh)`
+- **Status:** `[x] done`
 
 ### `T7`: Worktree-Safe Pre-Install Full Regression & Live Cross-Vendor Proof (`S22.6a`)
 - **Covers Spec IDs:** `S22.6a`
@@ -156,7 +156,7 @@
   - [ ] Fail-fast pre-install verification subshell exits `0` (all syntax checks, `validate_schemas.py`, every `tests/test_*.sh` except `test_t0_rdd_env.sh`, with `verify_budgets.py`, `test_t4_skills.sh`, and `test_doctor.sh` executed under throwaway `HOME` synced from `./bin/ai-workflow`).
   - [ ] Live proof in throwaway repo runs `./bin/ai-workflow review challenge <slug> --reviewer claude` and records receipt (`"reviewer": "claude"`) + session ID in `handoff.md`.
   - [ ] `tasks.md` (`T1`–`T7` marked `[x] done`, `T8` remaining `Route: human-only`) is committed **before** entering `Verify`.
-- **Verification Command:** `(set -euo pipefail; export PYTHONDONTWRITEBYTECODE=1 AI_WORKFLOW_TELEMETRY=off AI_WORKFLOW_ENGRAM=off; for s in install.sh bin/ai-workflow bin/ai-delegate bin/project-bootstrap scripts/restore-backup.sh; do bash -n "$s"; done; python3 -B tests/validate_schemas.py; for t in tests/test_*.sh; do case "$t" in tests/test_t0_rdd_env.sh|tests/test_t4_skills.sh|tests/test_doctor.sh) continue ;; esac; bash "$t"; done; TMP_H="$(mktemp -d)"; trap 'rm -rf "$TMP_H"' EXIT; HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null; HOME="$TMP_H" python3 -B tests/verify_budgets.py; HOME="$TMP_H" bash tests/test_t4_skills.sh; HOME="$TMP_H" bash tests/test_doctor.sh)`
+- **Verification Command:** `(set -euo pipefail; export PYTHONDONTWRITEBYTECODE=1 AI_WORKFLOW_TELEMETRY=off AI_WORKFLOW_ENGRAM=off; for s in install.sh bin/ai-workflow bin/ai-delegate bin/project-bootstrap scripts/restore-backup.sh; do bash -n "$s"; done; python3 -B tests/validate_schemas.py; TMP_H="$(mktemp -d)"; trap 'rm -rf "$TMP_H"' EXIT; export HOME="$TMP_H"; ./bin/ai-workflow sync-links >/dev/null; python3 -B tests/verify_budgets.py; for t in tests/test_*.sh; do [ "$t" = tests/test_t0_rdd_env.sh ] || bash "$t"; done)`
 - **Status:** `[ ] pending`
 
 ### `T8`: Human Live `$HOME` Installation, Scoped Permissions, & Post-Install Full Suite (`A5`, `S22.5b`, `S22.6c`)

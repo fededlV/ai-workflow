@@ -1,7 +1,7 @@
 # ADR 0008: Symmetric Dual-Agent Stop Gates and Token-Lean Spec Orchestration
 
 - **Date:** `2026-12-17`
-- **Status:** `Proposed` (pending human approval of `specs/022-symmetric-orchestrator-and-gates/spec.md`)
+- **Status:** `Accepted` (by `fede`, `2026-12-17`, through the approval of `specs/022`)
 - **Related Specs:** `specs/022-symmetric-orchestrator-and-gates/spec.md`
 - **Supersedes (partially):** `docs/adr/0007-claude-stop-review-gate.md` (Claude-only gate, one-way Gemini runner, `Build`-silent and single-continuation rules)
 

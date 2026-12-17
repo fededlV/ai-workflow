@@ -4,6 +4,11 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **Symmetric orchestration and gates (`specs/022`):**
+  - The `Stop` review gate also runs in Antigravity (`--with-hooks`). In both agents it continues an approved build task by task, and asks for fixes after `NOT_READY` or `FAIL`. Only the session that owns the spec is asked. A turn ends when nothing changed, after 8 continuations, or after 3 failed rounds.
+  - `ai-workflow review challenge|audit --reviewer <gemini|agy|claude>`. Without the flag, the reviewer comes from `AI_WORKFLOW_REVIEWER`, the new `Author Agent` line in `handoff.md`, or `AI_WORKFLOW_HOST_AGENT`, and defaults to Gemini. Receipts record the reviewer.
+  - `sdlc-orchestrator` skill for approved Tier 2/3 specs. Inline Default now covers Tier 1 only.
+  - The tool guard asks before `sync-links --with-hooks`, `install.sh --with-hooks`, `sync_hooks.py`, and forced review rounds.
 - **Automated cross-vendor reviews and Engram saves (`specs/021`):**
   - `ai-workflow review challenge|audit|status` runs Gemini's Spec-Challenge and adversarial audit, with secret scanning, content-bound receipts, and a limit of 3 consecutive failed rounds.
   - A Claude Code `Stop` hook (`--with-hooks`) asks for the review that is due on specs with `Review Gate: auto`, which `new-spec` now adds together with `Baseline Commit`.
@@ -11,6 +16,8 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
   - `ai-delegate --allow-read` lets `gemini` in `plan` mode read exact files in `<git-common-dir>/ai-workflow/`.
 
 ### Changed
+- **`ai-delegate claude` in `plan` mode (`specs/022`):** Only `Read`, `Grep` and `Glob` are available, without MCP servers. Invalid JSON, a Claude error, a denied read or an empty result exits `7`.
+- `ai-workflow review` rejects abbreviated flags, such as `--force` for `--force-round` (`specs/022`).
 - **`ai-delegate` rejects reviews that did not happen (`specs/021`):** A `SUCCESS` envelope with an empty response or a denied `read_file` now exits `7` (`EMPTY_RESPONSE`, `READ_DENIED`) instead of `0`.
 - `architect/spec-challenge` and `reviewer/adversarial-diff-review` are now `v3` and end with a `REVIEW_VERDICT` line.
 - **Headless `agy` `plan`-mode zero-shell permissions & non-`SUCCESS` diagnostics (`specs/020`):**

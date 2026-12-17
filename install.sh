@@ -13,7 +13,7 @@ USAGE:
 
 OPTIONS:
     --dry-run             Run preflight checks and preview sync-links actions (zero writes)
-    --with-hooks          Also install opt-in PreToolUse guardrails (Claude Code & Antigravity) and the Claude Stop review gate
+    --with-hooks          Also install opt-in PreToolUse guardrails (Claude Code & Antigravity) and the dual-agent Stop review gate
     --force-backup        Back up conflicting files before replacing them with managed symlinks
     --backup-dir <dir>    Custom backup directory (forwarded to sync-links)
     --skip-doctor         Skip post-install `ai-workflow doctor --global` verification

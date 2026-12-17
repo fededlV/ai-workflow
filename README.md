@@ -83,7 +83,7 @@ Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
 | `ai-workflow add <module> [path] [--dry-run] [--force]` | Add any of the 16 optional modules on demand |
 | `ai-workflow upgrade [path] [--dry-run] [--packs <csv>]` | Non-destructively upgrade `.ai-workflow.yml` and additive pack files |
 | `ai-workflow new-spec <slug> [--type feature\|refactor\|audit\|migration\|incident\|deprecation]` | Scaffold `specs/<slug>/{spec.md,tasks.md,handoff.md}` |
-| `ai-workflow review <challenge\|audit\|status> <slug>` | Run Gemini's Spec-Challenge or adversarial audit, or check whether their receipts are current |
+| `ai-workflow review <challenge\|audit\|status> <slug> [--reviewer gemini\|claude]` | Run the cross-vendor Spec-Challenge or adversarial audit, or check whether their receipts are current |
 | `ai-workflow status [path]` | Inspect manifest, packs, and active specifications |
 | `ai-workflow doctor (--global\|--project [path]) [--json]` | Read-only health, secret-hygiene, and context-budget check |
 | `ai-workflow metrics [--project <path>] [--since <N>d] [--json]` | Local workflow telemetry and DORA summary |
@@ -96,12 +96,29 @@ Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
 ## Guardrails, Rollback & Verification
 
 - **Opt-in `PreToolUse` guardrails:** Run `./install.sh --with-hooks` to register `hooks/pre-tool-guard.py` for Claude Code and Antigravity (blocks destructive `terraform`/`tofu`/`kubectl`/`helm`/`ansible`/`aws`/`gcloud`/`az` mutations and secret reads while allowing read-only/plan commands).
-- **Automated reviews (Claude Code, `--with-hooks`):** A `Stop` hook (`bin/lib/review_gate.py`) asks Claude to run the review that is due for specs with `Review Gate: auto`, which `new-spec` adds by default. It reads `Current Phase` in `handoff.md`:
-  - `Challenge` (Tier 3, `Draft`): `ai-workflow review challenge <slug>`.
-  - `Verify` (Tier 2/3, `Approved`): `ai-workflow review audit <slug> --evidence <file>`.
+- **Automated loops (Claude Code and Antigravity, `--with-hooks`):** A `Stop` hook (`bin/lib/review_gate.py`) asks the agent for the work that is due on specs with `Review Gate: auto`, which `new-spec` adds by default. It reads `Current Phase` in `handoff.md`:
+  - `Challenge` (Tier 3, `Draft`): `ai-workflow review challenge <slug>`, with fixes until `READY`.
+  - `Build` (Tier 2/3, `Approved`): the next pending task in `tasks.md`, then `Verify`. `blocked` and `Route: human-only` tasks are left to you.
+  - `Verify` (Tier 2/3, `Approved`): `ai-workflow review audit <slug> --evidence <file>`, with fixes until `PASS`.
   - `Complete`: requires an audit with `PASS`.
-  - Reviews send the spec and its diff to Gemini after a secret scan. Human approval is never automated. Remove the `Review Gate` line to opt a spec out, or set `AI_WORKFLOW_REVIEW_GATE=off` to disable the hook.
+  - The reviewer is the vendor that is not the `Author Agent` in `handoff.md`.
+  - Build and fix requests go only to the session that last edited the spec files. A turn ends when nothing changed, after 8 continuations, or after 3 failed rounds, and you can always ask the agent to pause.
+  - Reviews send the spec and its diff to the reviewer (Gemini or Claude) after a secret scan. Human approval is never automated. Set `Review Gate: manual` to opt a spec out, or set `AI_WORKFLOW_REVIEW_GATE=off` to disable the hook.
 - **Automatic Engram saves:** Each review verdict and each completed spec is saved to the repository's Engram project. Claude is also reminded once per session when it commits without saving anything. Set `AI_WORKFLOW_ENGRAM=off` to disable both.
+- **Optional Claude Code permissions:** These rules let an approved build run without prompts. `sync-links` never adds them; copy them into `~/.claude/settings.json` yourself:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(ai-workflow review challenge:*)", "Bash(ai-workflow review audit:*)", "Bash(ai-workflow review status:*)",
+      "Bash(ai-workflow prompts resolve:*)", "Bash(ai-delegate:*)", "Bash(git add:*)", "Bash(git commit:*)"
+    ],
+    "ask": ["Bash(git push:*)", "Bash(ai-workflow sync-links:*)", "Bash(ai-workflow review *--force*)"]
+  }
+}
+```
+
 - **Manual `$HOME` rollback:** When running `./install.sh --force-backup`, replaced items are backed up under `~/.ai-setup-backup/sync-links-<timestamp>/` (or `--backup-dir`). To restore manually, remove the managed symlink at `<dst>` and restore by item type:
   - **Regular files:** `cp -P <backup>/<name> <dst>`
   - **Directories (e.g., skill folders):** `cp -RP <backup>/<name> <dst>`
