@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`, `T2`, `T3a`, `T3b`, `T3c`, `T4`, `T5`, `T6`, `T7`
-- **Pending Tasks:** `T8` (`human-only`)
+- **Completed Tasks:** `T1`, `T2`, `T3a`, `T3b`, `T3c`, `T4`, `T5`, `T6`, `T7`, `T8`
+- **Pending Tasks:** `None`
 
 ---
 
@@ -58,6 +58,8 @@ All 13 findings addressed before Round 3:
 - The `T6` and `T7` verification commands now use a throwaway `HOME` for every suite. Five suites besides those named in `S22.6a` run `verify_budgets.py`, which compares the live `~/.claude/CLAUDE.md` with the new rule block and fails before installation.
 - `T7` regression in the worktree at `781db20`: exit `0`, 385 checks passed, 0 failed. `tests/test_t0_rdd_env.sh` is left for `T8`.
 - `T7` live proof in a throwaway repository, `ai-workflow review challenge split-cents --reviewer claude`, run from the throwaway clone with the same file tree as `781db20`: Claude session `f4619bba-c5cf-4772-ac4d-5b887eac6081`, `REVIEW_VERDICT: NOT_READY` for a deliberately incomplete spec, exit `1`, receipt with `"reviewer": "claude"`.
+
+- `T8`: PR #2 was merged as `19bd3eb` and the human ran `ai-workflow sync-links --with-hooks`. A second dry run reported 0 changes, and `bash tests/run_all.sh` on the live `$HOME` exited `0` (396 checks passed, `S13.4` included).
 
 ### Audit Disposition
 - **audit-r1 (Gemini): FAIL, 3 blocking, 2 non-blocking. All accepted.**

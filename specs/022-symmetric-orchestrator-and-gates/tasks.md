@@ -169,8 +169,8 @@
   - `~/.claude/settings.json` *(human adds scoped `permissions.allow` + `permissions.ask` rules per `S22.5b`)*
   - `~/.claude/CLAUDE.md` & `~/.claude/skills/sdlc-orchestrator` *(via `ai-workflow sync-links --with-hooks`)*
 - **Acceptance Criteria:**
-  - [ ] Human merges branch to `main`, runs `ai-workflow sync-links --with-hooks --dry-run`, then `ai-workflow sync-links --with-hooks`.
+  - [x] Human merges branch to `main`, runs `ai-workflow sync-links --with-hooks --dry-run`, then `ai-workflow sync-links --with-hooks`.
   - [ ] Human optionally adds the scoped `permissions.allow` and `permissions.ask` rules (`S22.5b`) to `~/.claude/settings.json`.
-  - [ ] Unmodified `bash tests/run_all.sh` (including `tests/test_t0_rdd_env.sh` and `S13.4` zero-side-effect snapshot) exits `0` (`ALL SUITES PASSED (T0–T5)`) against live `$HOME`.
+  - [x] Unmodified `bash tests/run_all.sh` (including `tests/test_t0_rdd_env.sh` and `S13.4` zero-side-effect snapshot) exits `0` (`ALL SUITES PASSED (T0–T5)`) against live `$HOME`.
 - **Verification Command:** `ai-workflow sync-links --with-hooks --dry-run && bash tests/run_all.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
