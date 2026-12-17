@@ -73,6 +73,7 @@ All 13 findings addressed before Round 3:
 | challenge-r1 | claude | opus | 5c9d257c-93a3-48f0-9067-9a4a9d7f9c15 | - | 2026-12-17 |
 | challenge-r2 | claude | opus | d4316a84-6a21-445e-9bf8-922d99d31510 | - | 2026-12-17 |
 | challenge-r3 | claude | opus | 9295fbcf-d47f-414e-8e1f-70fa371dec0c | - | 2026-12-17 |
+| audit-r1 | gemini | - | 3c5159e9-d73b-4271-a33a-ea6c65a4b3ee | - | 2026-12-17 |
 
 ---
 
@@ -83,6 +84,7 @@ All 13 findings addressed before Round 3:
 | challenge-r1 | architect/spec-challenge@v3 | - | opus | - | NOT_READY |
 | challenge-r2 | architect/spec-challenge@v3 | - | opus | - | NOT_READY |
 | challenge-r3 | architect/spec-challenge@v3 | - | opus | - | READY |
+| audit-r1 | reviewer/adversarial-diff-review@v3 | - | - | - | FAIL |
 
 ---
 
