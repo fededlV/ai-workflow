@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Spec 021 S21.7–S21.9: Claude Stop gate, closure save and Engram reminder.
+# Spec 021 S21.7–S21.9 and Spec 022 S22.2–S22.3: Stop gate for both agents, closure save and Engram reminder.
 set -euo pipefail
 export AI_WORKFLOW_TELEMETRY=off PYTHONDONTWRITEBYTECODE=1
-unset AI_WORKFLOW_ENGRAM AI_WORKFLOW_REVIEW_GATE AI_WORKFLOW_DELEGATED AI_WORKFLOW_SPECS_DIR AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT
+unset AI_WORKFLOW_REVIEWER AI_WORKFLOW_HOST_AGENT AI_WORKFLOW_ENGRAM AI_WORKFLOW_REVIEW_GATE AI_WORKFLOW_DELEGATED AI_WORKFLOW_SPECS_DIR AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GATE="$REPO_ROOT/bin/lib/review_gate.py"
@@ -31,7 +31,12 @@ cat > "$TMP/bin/agy" << 'MOCK'
 #!/usr/bin/env bash
 jq -cn --arg r "$MOCK_RESPONSE" '{conversation_id:"c",status:"SUCCESS",response:$r}'
 MOCK
+cat > "$TMP/bin/mock-claude" << 'MOCK'
+#!/usr/bin/env bash
+jq -cn --arg r "$MOCK_RESPONSE" '{session_id:"c",result:$r}'
+MOCK
 chmod +x "$TMP/bin/"*
+export AI_DELEGATE_CLAUDE_BIN="$TMP/bin/mock-claude"
 export PATH="$TMP/bin:$PATH" ENGRAM_CALLS="$TMP/engram-calls" AI_DELEGATE_AGY_BIN="$TMP/bin/agy" MOCK_RESPONSE=""
 : > "$ENGRAM_CALLS"
 
@@ -58,6 +63,17 @@ gate() { # gate [extra payload JSON] ; runs outside the repository so cwd must c
     ERR="$(cat "$TMP/err")"
 }
 blocks() { [ "$RC" -eq 0 ] && jq -e --arg s "$1" '.decision == "block" and (.reason | contains($s))' <<< "$OUT" >/dev/null 2>&1; }
+gate_ag() { # gate_ag [extra payload JSON] ; the same stop, as Antigravity reports it
+    local extra="${1:-}"
+    [ -n "$extra" ] || extra='{}'
+    RC=0
+    OUT="$(cd "$TMP" && jq -cn --arg cwd "$R" --argjson x "$extra" \
+        '{cwd:$cwd,continuationActive:false,terminationReason:"NO_TOOL_CALL",fullyIdle:true} + $x' \
+        | python3 -B "$GATE" --agent antigravity 2>"$TMP/err")" || RC=$?
+    ERR="$(cat "$TMP/err")"
+}
+continues() { [ "$RC" -eq 0 ] && jq -e --arg s "$1" '.decision == "continue" and (.reason | contains($s)) and (keys == ["decision","reason"])' <<< "$OUT" >/dev/null 2>&1; }
+allowed() { [ "$RC" -eq 0 ] && [ "$OUT" = '{"decision":""}' ]; }
 silent() { [ "$RC" -eq 0 ] && [ -z "$OUT" ]; }
 review() { "$AI_WF" review "$@" >/dev/null 2>&1 || true; }
 
@@ -92,7 +108,7 @@ gate; check "S21.7: a running review does not block" silent
 kill "$locker"; wait "$locker" 2>/dev/null || true
 
 MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge demo
-gate; check "S21.7: a current NOT_READY receipt lets Claude report findings" silent
+gate; check "S22.3b: a current NOT_READY does not block a session that does not own the spec" silent
 printf 'fix\n' >> specs/demo/tasks.md
 gate; check "S21.7: editing after NOT_READY makes the challenge due again" blocks "ai-workflow review challenge demo"
 MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge demo
@@ -108,7 +124,7 @@ for phase in Build Verify Complete; do
     set_field specs/demo/handoff.md "Current Phase" "$phase"
     gate
     case "$phase" in
-        Build) check "S21.7: Build never blocks" silent ;;
+        Build) check "S22.3b: Build does not block a session that does not own the spec" silent ;;
         Verify) check "S21.7: Verify blocks with the audit command and mktemp evidence" blocks "ai-workflow review audit demo --evidence"
                 check "S21.7: the Verify reason keeps evidence outside the repository" blocks "mktemp" ;;
         Complete) check "S21.7: Complete without any audit blocks" blocks "Verify" ;;
@@ -147,7 +163,7 @@ gate; check "S21.7: the review is requested again after the pause" blocks "audit
 
 MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit demo --evidence "$TMP/ev"
 check "S21.7: a completed review ends the pause" test ! -e "$PAUSE"
-gate; check "S21.7: a current FAIL lets Claude report findings" silent
+gate; check "S22.3b: a current FAIL does not block a session that does not own the spec" silent
 set_field specs/demo/handoff.md "Current Phase" Complete
 gate; check "S21.7: Complete after FAIL blocks" blocks "Verify"
 mv .git/ai-workflow "$TMP/state"
@@ -271,6 +287,295 @@ printf '{"schema_version":1,"slug":"demo","kind":"audit","content_sha256":"x","v
 sess r3; check "S21.9: a closure saved in the same stop counts as saved knowledge" silent
 set_field specs/demo/handoff.md "Current Phase" Verify
 sess r4; check "S21.7: a due review comes before the reminder" blocks "review audit demo"
+
+# --- S22.2: both agents, and reviewers from the other vendor ---
+rm -rf .git/ai-workflow specs/demo .ai-workflow.yml "$ENGRAM_CALLS"
+: > "$ENGRAM_CALLS"
+author() { # author <slug> <value> ; sets the Author Agent line
+    sed -i '/Author Agent/d; s/^- \*\*Current Phase:.*/&\n- **Author Agent:** `'"$2"'`/' "specs/$1/handoff.md"
+}
+mk_spec two "Tier 3" Draft Challenge
+author two -
+
+bad_ok=1
+for args in "--agent" "--agent gemini" "--agent=gpt" "--agnt claude" "--agent claude extra" "-h" \
+    "claude" "antigravity" "--agent=claude extra" "--agent=antigravity --bogus" "--agent=" "extra --agent claude"; do
+    RC=0
+    OUT="$(printf '{"cwd":"%s"}' "$R" | python3 -B "$GATE" $args 2>"$TMP/err")" || RC=$?
+    { silent && [ "$(grep -c WARN "$TMP/err")" -eq 1 ]; } || { bad_ok=0; echo "'$args' rc=$RC out=$OUT" >&2; }
+done
+check "S22.2a: an invalid --agent warns once, exits 0 and prints nothing" test "$bad_ok" -eq 1
+RC=0
+OUT="$(printf '{"cwd":"%s"}' "$R" | python3 -B "$GATE" --agent=antigravity 2>/dev/null)" || RC=$?
+check "S22.2a: --agent=<name> is accepted" continues "challenge two"
+
+gate; check "S22.2b: without an author, Claude asks Gemini" blocks "ai-workflow review challenge two --reviewer gemini"
+gate_ag; check "S22.2b: without an author, Antigravity asks Claude" continues "ai-workflow review challenge two --reviewer claude"
+AI_WORKFLOW_REVIEWER=gemini gate_ag
+check "S22.2b: the command names the reviewer even when the environment overrides it" continues "--reviewer claude"
+
+ag_bad=""
+ag_quiet() { allowed || ag_bad="$ag_bad [$1: rc=$RC $OUT]"; }
+gate_ag '{"continuationActive":true}'; ag_quiet "continuation"
+gate_ag '{"terminationReason":"ERROR"}'; ag_quiet "terminationReason"
+gate_ag '{"fullyIdle":false}'; ag_quiet "not idle"
+AI_WORKFLOW_DELEGATED=1 gate_ag; ag_quiet "delegated"
+AI_WORKFLOW_REVIEW_GATE=off gate_ag; ag_quiet "off"
+gate_ag "{\"cwd\":\"$TMP\"}"; ag_quiet "not a repository"
+for input in 'not json' '[]' ''; do
+    RC=0; OUT="$(printf '%s' "$input" | python3 -B "$GATE" --agent antigravity 2>/dev/null)" || RC=$?; ag_quiet "stdin '$input'"
+done
+check "S22.2a: Antigravity always gets a strict decision when it may stop${ag_bad}" test -z "$ag_bad"
+ws_ok=1
+gate_ag "{\"cwd\":null,\"workspacePaths\":[\"\",5,\"$R\"],\"terminationReason\":\"\",\"fullyIdle\":null}"
+continues "challenge two" || ws_ok=0
+gate_ag "{\"cwd\":\"\",\"workspacePaths\":\"$R\"}"
+allowed || ws_ok=0
+check "S22.2b: the repository comes from cwd or the first workspace path" test "$ws_ok" -eq 1
+
+author_bad=""
+for pair in claude:gemini antigravity:claude; do
+    author two "${pair%%:*}"
+    gate; blocks "--reviewer ${pair##*:}" || author_bad="$author_bad [${pair%%:*} in Claude]"
+    gate_ag; continues "--reviewer ${pair##*:}" || author_bad="$author_bad [${pair%%:*} in Antigravity]"
+done
+check "S22.2b: the author decides the reviewer in both agents${author_bad}" test -z "$author_bad"
+MOCK_RESPONSE="REVIEW_VERDICT: READY" review challenge two --reviewer gemini
+author two antigravity
+gate; check "S22.2b: a same-vendor receipt is not accepted" blocks "--reviewer claude"
+MOCK_RESPONSE="REVIEW_VERDICT: READY" review challenge two --reviewer claude
+ready_ok=1
+gate; silent || ready_ok=0
+gate_ag; allowed || ready_ok=0
+check "S22.2b: READY from the other vendor satisfies both agents" test "$ready_ok" -eq 1
+printf '{"schema_version":1,"session_sha256":"x","agent":"claude","updated":1}' > .git/ai-workflow/reviews/two/session-owner.json
+gate
+owner_warns() { silent && [ "$(grep -c 'WARN.*two.*Author Agent' <<< "$ERR")" -eq 1 ]; }
+check "S22.2b: an author that does not match the session owner is reported" owner_warns
+author two robot
+gate; check "S22.2b: an invalid author skips the spec with one warning" owner_warns
+rm .git/ai-workflow/reviews/two/session-owner.json
+
+# Finished specs stay finished in both agents, whoever reviewed them.
+set_field specs/two/spec.md Status Approved
+set_field specs/two/handoff.md "Current Phase" Verify
+author two antigravity
+gate; check "S22.1c: the Verify reason names the expected reviewer" blocks "no Claude audit"
+gate; check "S22.2b: the Verify reason includes --reviewer" blocks "ai-workflow review audit two --evidence <file> --reviewer claude"
+complete_bad=""
+for pair in claude:gemini antigravity:claude; do
+    author two "${pair%%:*}"
+    set_field specs/two/handoff.md "Current Phase" Verify
+    rm -rf .git/ai-workflow
+    set_field specs/two/handoff.md "Current Phase" Complete
+    sed -i '/^| audit-r/d' specs/two/handoff.md
+    gate; blocks "its $(sed 's/./\U&/' <<< "${pair##*:}") audit has not passed" || complete_bad="$complete_bad [unverified ${pair##*:}: $OUT]"
+    MOCK_RESPONSE="REVIEW_VERDICT: PASS" AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer "${pair##*:}"
+    for state in receipt clone; do
+        [ "$state" = receipt ] || rm -rf .git/ai-workflow
+        AI_WORKFLOW_ENGRAM=off gate; silent || complete_bad="$complete_bad [${pair##*:} $state in Claude]"
+        AI_WORKFLOW_ENGRAM=off gate_ag; allowed || complete_bad="$complete_bad [${pair##*:} $state in Antigravity]"
+    done
+done
+check "S22.2b: Complete accepts a PASS from either reviewer in both agents${complete_bad}" test -z "$complete_bad"
+
+MOCK_RESPONSE="REVIEW_VERDICT: PASS" AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer claude
+: > "$ENGRAM_CALLS"
+gate_ag
+claude_closure() { allowed && grep -Fq "Completed spec two; Claude audit PASS." "$ENGRAM_CALLS"; }
+check "S22.1c: Antigravity saves the closure and attributes it to the reviewer" claude_closure
+touch .ai-workflow.yml
+: > "$T"; call Bash "$commit_cmd"
+gate_ag "$(jq -cn --arg t "$T" '{transcript_path:$t,conversationId:"ag1"}')"
+check "S22.2b: Antigravity does not get the transcript reminder" allowed
+
+# --- S22.3a/b: Build gate, for the session that owns the spec ---
+rm -rf .git/ai-workflow specs/two .ai-workflow.yml
+mk_spec bld "Tier 2" Approved Build
+git add -A && git commit -qm "build fixture"
+BT=specs/bld/tasks.md
+GS=.git/ai-workflow/gate-state
+sha() { printf '%s' "$1" | sha256sum | cut -d' ' -f1; }
+own() { # own <slug> <session> <agent>
+    mkdir -p ".git/ai-workflow/reviews/$1"
+    printf '{"schema_version":1,"session_sha256":"%s","agent":"%s","updated":1}' "$(sha "$2")" "$3" > ".git/ai-workflow/reviews/$1/session-owner.json"
+}
+turn() { gate "$(jq -cn --arg s "$1" '{session_id:$s}')"; }          # a stop that ends a new user turn
+task() { printf '### %s\n- **Route:** `%s`\n- **Status:** %s\n\n' "$1" "${3:-worker}" "$2"; }
+tasks() { printf '# Tasks\n\n## Task Breakdown\n\n' > "$BT"; cat >> "$BT"; rm -rf "$GS"; } # also forgets the last request
+
+parse_bad=""
+expect() { # expect <label> <"pending IDs" | verify | silent> [text expected on stderr]
+    turn own1
+    case "$2" in
+        verify) blocks "Every task of spec bld" || parse_bad="$parse_bad [$1: $OUT $ERR]" ;;
+        silent) silent || parse_bad="$parse_bad [$1: $OUT]" ;;
+        *) blocks "pending tasks: $2. " || parse_bad="$parse_bad [$1: $OUT $ERR]" ;;
+    esac
+    if [ -n "${3:-}" ]; then
+        grep -Fq "$3" <<< "$ERR" || parse_bad="$parse_bad [$1: no '$3' in '$ERR']"
+    elif [ -n "$ERR" ]; then
+        parse_bad="$parse_bad [$1: unexpected '$ERR']"
+    fi
+}
+own bld own1 claude
+{ task '`T1`: First' '`[ ] pending`'; task 'T1a - Second' 'in progress'; task '`T2` — Third' '[ ] todo'; task 'T3. Fourth' ''; task 'T4' '[ ] pending'
+  printf '### Notes\ntext\n### Background for v2 users\n- **Status:** x\n'; } | tasks
+expect "heading forms" "T1, T1a, T2, T3, T4"
+{ task 'T1: a' '`[x] done`'; task 'T2: b' 'Done.'; task 'T3: c' '[ ] COMPLETED'; task 'T4: d' 'skipped (no need)'; task 'T5: e' '[X]'; } | tasks
+expect "done forms" verify
+{ task 'T1: a' '[x] done'; task 'T2: b' '[ ] pending' '`human-only`'; task 'T3: c' 'blocked' 'Human-Only *(later)*'; } | tasks
+expect "only human tasks left" verify
+{ task 'T1: a' '[ ] pending' 'worker, not human-only'; } | tasks
+expect "human-only must come first" "T1"
+{ task 'T1: a' '[x] done'; task 'T2: b' '`[ ] blocked`'; task 'T3: c' '[!] waiting'; } | tasks
+expect "blocked" silent "blocked tasks need the user: T2, T3"
+{ task 'T1: a' '[!]'; task 'T2: b' '[ ] pending'; } | tasks
+expect "pending next to blocked" "T2"
+{ task 'T1: a' '[x] done'; printf '### Task 2: b\n- **Status:** [x] done\n'; } | tasks
+expect "malformed ID" silent "### Task 2: b"
+{ task 'T1: a' '[x] done'; printf '### T2 b\n- **Status:** [x] done\n'; } | tasks
+expect "no separator" silent "### T2 b"
+{ task 'T1: a' '[x] done'; printf '### T2: b\n\n## Other\n- **Status:** [x] done\n'; } | tasks
+expect "no status" silent "### T2: b"
+{ task 'T1: a' '[ ] pending'; printf '### Task 2: b\n'; } | tasks
+expect "pending next to malformed" "T1" "### Task 2: b"
+printf -- '- [x] one\n- [ ] two\n  - [ ] nested\n## Later\n- [ ] other\n' | tasks
+expect "checklist" "two"
+printf -- '- [x] one\n- [X] two\n## Later\n- [ ] other\n' | tasks
+expect "finished checklist" verify
+printf -- '- [ ] loose\n' > "$BT"; rm -rf "$GS"
+expect "checklist without the heading" "loose"
+printf 'nothing\n' | tasks
+expect "no tasks" silent "no readable tasks"
+check "S22.3a: tasks.md parsing${parse_bad}" test -z "$parse_bad"
+
+{ task 'T1: a' '[ ] pending'; task 'T2: b' '[ ] pending'; } | tasks
+turn other; check "S22.3b: another session is not disturbed" silent
+gate; check "S22.3b: a stop without a session is not disturbed" silent
+gate_ag '{"conversationId":"own1"}'; check "S22.3b: the other agent is not disturbed" allowed
+own bld own1 antigravity
+gate_ag '{"conversationId":"own1"}'; check "S22.3b: the owner can be an Antigravity session" continues "pending tasks: T1, T2. "
+own bld own1 claude; rm -rf "$GS"
+turn own1; check "S22.3b: the owner is told how to pause" blocks "If the user asked you to pause"
+state_ok() {
+    [ "$(python3 -c 'import os,sys; print(*(oct(os.stat(p).st_mode & 0o777) for p in sys.argv[1:]))' "$GS" "$GS/$(sha own1).json")" = "0o700 0o600" ] \
+        && jq -e '.count == 1 and .last_fp == null and (.last_build_fp | startswith("bld:build:"))' "$GS/$(sha own1).json" >/dev/null
+}
+check "S22.3b: the request is stored per session, readable only by the user" state_ok
+turn own1; check "S22.3b: a pause turn without progress may stop" silent
+turn own1; check "S22.3b: and so may the next one" silent
+git commit -q --allow-empty -m slice
+turn own1; check "S22.3b: a new commit is progress" blocks "pending tasks: T1, T2. "
+sed -i '0,/\[ \] pending/s//[x] done/' "$BT"
+turn own1; check "S22.3b: a finished task is progress" blocks "pending tasks: T2. "
+sed -i 's/\[ \] pending/[x] done/' "$BT"
+turn own1; check "S22.3: finishing the tasks leads to Verify" blocks "set Current Phase to Verify"
+turn own1; check "S22.3b: the move to Verify is requested once" silent
+touch -d '40 days ago' "$GS/old.json" 2>/dev/null || touch -t 202001010000 "$GS/old.json"
+git commit -q --allow-empty -m more
+turn own1; check "S22.3b: session states older than 30 days are removed" test ! -e "$GS/old.json"
+sed -i '/Review Gate/d' specs/bld/spec.md; git commit -q --allow-empty -m legacy
+turn own1; check "S22.3: specs without Review Gate are never gated in Build" silent
+
+# --- S22.3b/c: progress within one turn ---
+go_on() { gate "$(jq -cn --arg s "$1" '{session_id:$s,stop_hook_active:true}')"; } # a stop after a blocked stop
+rm -rf .git/ai-workflow specs/bld
+mk_spec loop "Tier 3" Draft Challenge
+author loop claude
+git add -A && git commit -qm "loop fixture"
+export AI_WORKFLOW_ENGRAM=off
+LT=specs/loop/tasks.md
+own loop own1 claude
+turn own1; check "S22.3b: the first stop asks for the challenge" blocks "ai-workflow review challenge loop"
+run_state() { jq -e --argjson n "$1" --arg k "loop:$2:" '.count == $n and (.last_fp | startswith($k))' "$GS/$(sha own1).json" >/dev/null; }
+check "S22.3b: the request is stored with a count of 1" run_state 1 challenge-run
+go_on own1; check "S22.3b: the same request without progress lets the agent stop" silent
+MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge loop
+go_on own1; check "S22.3: NOT_READY asks the owner for fixes in the same turn" blocks "returned NOT_READY (failed round 1 of 3)"
+check "S22.3: the request for challenge fixes keeps approval human" blocks "Do not change Status"
+check "S22.3: the request for fixes allows a pause" blocks "If the user asked you to pause"
+check "S22.3b: the second request of the turn is counted" run_state 2 challenge-fix
+go_on own1; check "S22.3b: no fix, no second request" silent
+turn own1; check "S22.3b: a new turn asks again" blocks "returned NOT_READY"
+turn other; check "S22.3b: fixes are not asked from another session" silent
+gate_ag '{"conversationId":"own1"}'; check "S22.3b: fixes are not asked from the other agent" allowed
+printf 'fix\n' >> "$LT"
+go_on own1; check "S22.3: fixed content asks for another challenge in the same turn" blocks "ai-workflow review challenge loop"
+MOCK_RESPONSE="REVIEW_VERDICT: READY" review challenge loop
+go_on own1; check "S22.3c: READY waits for the human" silent
+turn own1; check "S22.3c: READY waits for the human in new turns too" silent
+
+set_field specs/loop/spec.md Status Approved
+set_field specs/loop/handoff.md "Current Phase" Verify
+printf 'change\n' >> app.txt
+turn own1; check "S22.3: Verify asks for the audit" blocks "ai-workflow review audit loop"
+MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit loop --evidence "$TMP/ev"
+go_on own1; check "S22.3: FAIL asks the owner for fixes in the same turn" blocks "returned FAIL (failed round 1 of 3)"
+turn other; check "S22.3b: audit fixes are not asked from another session" silent
+printf 'fix\n' >> app.txt
+go_on own1; check "S22.3: fixed code asks for another audit in the same turn" blocks "ai-workflow review audit loop"
+for _ in 1 2; do MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit loop --evidence "$TMP/ev"; done
+turn own1
+fix_limit_ok() { silent && grep -Fq "round limit reached" <<< "$ERR"; }
+check "S22.3c: the third failed round goes to the human" fix_limit_ok
+rm .git/ai-workflow/reviews/loop/audit.json
+
+turn own1
+cap=1
+while [ "$cap" -lt 20 ]; do
+    printf 'again\n' >> app.txt
+    go_on own1
+    blocks "review audit loop" || break
+    cap=$((cap + 1))
+done
+check "S22.3b: one turn is continued at most 8 times (${cap})" test "$cap" -eq 8
+turn own1; check "S22.3b: a new turn starts a new count" blocks "review audit loop"
+
+# Build and reviews share the turn: finishing the last task leads to the audit without a new user turn.
+set_field specs/loop/handoff.md "Current Phase" Build
+{ printf '# Tasks\n\n## Task Breakdown\n\n'; task 'T1: a' '[ ] pending'; } > "$LT"
+turn own1; go_on own1; check "S22.3b: an idle Build continuation may stop" silent
+sed -i 's/\[ \] pending/[x] done/' "$LT"
+go_on own1; check "S22.3: a finished Build continues to Verify in the same turn" blocks "set Current Phase to Verify"
+set_field specs/loop/handoff.md "Current Phase" Verify
+go_on own1; check "S22.3: and then to the audit" blocks "review audit loop"
+
+# Session state that cannot be used never traps the session.
+printf 'x\n' >> app.txt
+safe_bad=""
+safe() { silent || safe_bad="$safe_bad [$1: $OUT]"; }
+gate '{"stop_hook_active":true}'; safe "no session"
+go_on fresh; blocks "review audit loop" || safe_bad="$safe_bad [a first request during a continuation]"
+for broken in '{' '[]' '{"count":"1","last_fp":null,"last_build_fp":null}' '{"count":1}'; do
+    printf '%s' "$broken" > "$GS/$(sha own1).json"
+    go_on own1; safe "state $broken"
+done
+turn own1; blocks "review audit loop" || safe_bad="$safe_bad [a new turn replaces a broken state]"
+rm -rf "$GS" && : > "$GS"
+turn own1
+{ blocks "review audit loop" && grep -Fq "WARN" <<< "$ERR"; } || safe_bad="$safe_bad [unwritable state on a new turn: $OUT $ERR]"
+go_on own1; safe "unwritable state on a continuation"
+rm "$GS"
+check "S22.3b: missing sessions and unusable state let the agent stop${safe_bad}" test -z "$safe_bad"
+
+# Closures and the reminder also run when a continuation ends.
+unset AI_WORKFLOW_ENGRAM
+MOCK_RESPONSE="REVIEW_VERDICT: PASS" AI_WORKFLOW_ENGRAM=off review audit loop --evidence "$TMP/ev"
+set_field specs/loop/handoff.md "Current Phase" Complete
+: > "$ENGRAM_CALLS"
+go_on own1
+late_closure() { silent && grep -Fxq "sdlc/loop/closure" "$ENGRAM_CALLS"; }
+check "S22.3b: a spec completed during a continuation is saved at once" late_closure
+touch .ai-workflow.yml
+: > "$T"; call Bash "$commit_cmd"
+remind() { gate "$(jq -cn --arg t "$T" --arg s "$1" '{transcript_path:$t,session_id:$s,stop_hook_active:true}')"; }
+mkdir -p "$GS"
+printf '{"count":8,"last_fp":"x","last_build_fp":null}' > "$GS/$(sha rem1).json"
+remind rem1; check "S22.3b: the reminder respects the limit of the turn" silent
+printf '{"count":7,"last_fp":"x","last_build_fp":null}' > "$GS/$(sha rem1).json"
+remind rem1; check "S22.3b: the reminder also runs on a continuation" blocks "mem_save"
+remind rem1; check "S22.3b: and only once per session" silent
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

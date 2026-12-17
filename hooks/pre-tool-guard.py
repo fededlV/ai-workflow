@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""Dual-agent PreToolUse mechanical guard for Claude Code & Antigravity (Spec 003 / 010)."""
+"""Dual-agent PreToolUse mechanical guard for Claude Code & Antigravity (Specs 003, 010 and 022)."""
 
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
 import os
 import re
 import shlex
 import sys
+import time
 from pathlib import Path
 
+FILE_EDIT_TOOLS = (
+    "Edit", "Write", "MultiEdit", "edit_file", "write_file", "replace_file_content",
+    "multi_replace_file_content", "write_to_file",
+)
+HUMAN_GATED_SCRIPTS = ("ai-workflow", "install.sh", "sync_hooks.py", "review_runner.py")
 FORBIDDEN_FLAGS = {"--yolo", "--dangerously-skip-permissions"}
 PROTECTED_PATHS = (
     ".claude/settings.json",
@@ -801,6 +808,109 @@ def is_segment_cloud_backstop_safe(seg: list[str]) -> bool:
     return check_cloud_ops_segment(prog, seg)[0] == "allow_cloud"
 
 
+# Per interpreter: option letters that take a value, whether the value may be attached to the letter, option letters
+# after which no script file runs (a syntax check, a module or inline code), and long options that take a value.
+PYTHON_OPTIONS = ("XW", True, "mc", ("--check-hash-based-pycs",))
+SHELL_OPTIONS = ("oO", False, "nc", ("--rcfile", "--init-file"))
+STDBUF_OPTIONS = ("ioe", True, "", ("--input", "--output", "--error"))
+
+
+def script_index(name: str, seg: list[str]) -> int:
+    """Return the index of the script or command that the interpreter seg[0] runs, or -1."""
+    if name.startswith("python"):
+        options = PYTHON_OPTIONS
+    elif name in ("sh", "bash", "zsh", "dash", "ksh", "fish"):
+        options = SHELL_OPTIONS
+    else:
+        options = STDBUF_OPTIONS if name == "stdbuf" else ("", True, "", ())
+    value_letters, attached, stop_letters, long_options = options
+    idx = 1
+    while idx < len(seg):
+        tok = seg[idx]
+        if tok == "--" or (tok == "-" and options is SHELL_OPTIONS):
+            idx += 1
+            break
+        if len(tok) < 2 or tok[0] not in "-+":
+            break
+        idx += 1
+        if tok.startswith("--"):
+            idx += tok in long_options
+            continue
+        for pos, letter in enumerate(tok[1:], start=1):
+            if letter in stop_letters:
+                return -1
+            if letter in value_letters:
+                idx += not attached or pos == len(tok) - 1  # the value is the next token
+                if attached:
+                    break
+    return idx if idx < len(seg) else -1
+
+
+def find_gated_script(seg: list[str]) -> tuple[str, list[str]]:
+    """Return (name, arguments) when seg runs one of HUMAN_GATED_SCRIPTS, directly or through interpreters."""
+    while seg:
+        name = os.path.basename(seg[0])
+        if name in HUMAN_GATED_SCRIPTS:
+            return (name, seg[1:])
+        if not is_interpreter_prog(name):
+            break
+        idx = script_index(name, seg)
+        if idx < 0:
+            break
+        seg = seg[idx:]
+    return ("", [])
+
+
+def check_human_gate_segment(seg: list[str]) -> str:
+    """Return why seg needs a human: it installs hooks, or forces a review past its round limit (S22.5a)."""
+    name, args = find_gated_script(seg)
+    if not name:
+        return ""
+    if name == "sync_hooks.py":
+        if len(args) < 3 or args[2] != "1":
+            return "HUMAN_AUTH_REQUIRED: 'sync_hooks.py' changes the installed hooks"
+        return ""
+    command = first_positional(args, set(), start=0)[1] if name == "ai-workflow" else ""
+    if name == "install.sh" or command == "sync-links":
+        # After --backup-dir, --dry-run would be a directory name.
+        dry_run = any(a == "--dry-run" and (i == 0 or args[i - 1] != "--backup-dir") for i, a in enumerate(args))
+        if "--with-hooks" in args and not dry_run:
+            return f"HUMAN_AUTH_REQUIRED: '{name}' with --with-hooks changes the installed hooks"
+    if (name == "review_runner.py" or command == "review") and any(a.startswith("--force") for a in args):
+        return "HUMAN_AUTH_REQUIRED: forcing a review round past the limit is a human decision"
+    return ""
+
+
+def claim_spec(file_path: str, cwd: str, session: str, agent: str) -> None:
+    """Record the session that edits a spec as its owner, so that only its stops are gated (S22.3b)."""
+    path = Path(cwd or os.getcwd(), file_path)
+    if path.name not in ("spec.md", "handoff.md", "tasks.md") or path.parent.parent.name != "specs":
+        return
+    if not session or os.environ.get("AI_WORKFLOW_DELEGATED") == "1":
+        return  # a delegated worker must not take the spec from its orchestrator
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "bin" / "lib"))
+        import review_runner as rr
+
+        path = path.resolve()
+        existing = next(parent for parent in path.parents if parent.is_dir())
+        repo = rr.Repo.find(existing)
+        slug = path.parent.name
+        if path.parent.parent != repo.top / "specs" or not rr.SLUG_RE.fullmatch(slug):
+            return
+        spec = rr.Spec(repo, slug, "", "", "")
+        rr.ensure_state(spec)
+        owner = {
+            "schema_version": 1,
+            "session_sha256": hashlib.sha256(session.encode()).hexdigest(),
+            "agent": agent,
+            "updated": int(time.time()),
+        }
+        rr.atomic_write(spec.state / "session-owner.json", (json.dumps(owner) + "\n").encode())
+    except Exception as exc:  # never deny an edit because of this record
+        print(f"WARN: the spec owner was not recorded: {exc.__class__.__name__}", file=sys.stderr)
+
+
 def evaluate_command(cmd: str) -> tuple[str, str]:
     """Return (decision, reason) for a shell command string."""
     segments, parse_ok = split_shell_segments_checked(cmd)
@@ -898,6 +1008,9 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
             _, sub = first_positional(seg, {"-c", "-C", "--git-dir", "--work-tree"})
             if sub == "push":
                 ask_reason = "HUMAN_AUTH_REQUIRED: 'git push' requires explicit human confirmation"
+
+        # 5b. Hook installation and forced review rounds
+        ask_reason = check_human_gate_segment(seg) or ask_reason
 
         # 6. Raw backstop for non-read-only segments (skip_iac_backstop is whole-command scoped)
         seg_str = " ".join(seg)
@@ -1028,8 +1141,12 @@ def main(argv: list[str]) -> int:
         decision, reason = evaluate_command(cmd_str)
         return emit(agent, decision, reason)
 
-    if file_path and tool_name in ("Edit", "Write", "MultiEdit", "edit_file", "write_file", "replace_file_content", "multi_replace_file_content", "write_to_file"):
+    if file_path and tool_name in FILE_EDIT_TOOLS:
         decision, reason = evaluate_file_edit(file_path, mode)
+        if decision == "allow":
+            session = str(data.get("conversationId") or data.get("session_id") or "")
+            host = "antigravity" if agent == "antigravity" or "toolCall" in data else "claude"
+            claim_spec(file_path, str(data.get("cwd") or ""), session, host)
         return emit(agent, decision, reason)
 
     return emit(agent, "allow")

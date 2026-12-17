@@ -3,6 +3,7 @@
 - **Date:** `2026-12-15`
 - **Status:** `Accepted` (by `fede`, `2026-12-15`, through the approval of `specs/021`)
 - **Related Specs:** `specs/021-automated-review-gates-and-engram-sync/spec.md`
+- **Partially superseded by:** `docs/adr/0008-symmetric-orchestrator-and-autonomous-gates.md`
 
 ---
 

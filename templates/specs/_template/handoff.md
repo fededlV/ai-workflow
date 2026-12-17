@@ -3,6 +3,7 @@
 - **Spec:** `specs/<change-slug>/spec.md`
 - **Tasks:** `specs/<change-slug>/tasks.md`
 - **Current Phase:** `Align/Specify`
+- **Author Agent:** `<claude | antigravity>`
 - **Created:** `<date>`
 
 ---

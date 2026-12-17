@@ -51,10 +51,12 @@ REQUIRED_SKILLS = [
     "sdlc-security-and-adversarial-review",
     "sdlc-release-and-observability",
     "sdlc-testing-strategy",
+    "sdlc-orchestrator",
 ]
 
 SKILL_MAX_LINES = {
     "sdlc-testing-strategy": 40,
+    "sdlc-orchestrator": 55,
 }
 
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$")

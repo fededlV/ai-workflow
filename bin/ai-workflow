@@ -56,10 +56,10 @@ COMMANDS:
     upgrade [path] [--dry-run] [--packs <csv>]
                                           Non-destructively upgrade a project manifest and additive templates to current VERSION
     new-spec <slug> [--type <kind>]       Create a new change specification (feature|refactor|audit|migration|incident|deprecation)
-    review challenge <slug> [--force-round]
-                                          Run the cross-vendor Spec-Challenge of a Draft spec with Gemini
-    review audit <slug> --evidence <file> [--force-round]
-                                          Run the cross-vendor adversarial audit of an Approved spec with Gemini
+    review challenge <slug> [--reviewer <gemini|agy|claude>] [--force-round]
+                                          Run the cross-vendor Spec-Challenge of a Draft spec
+    review audit <slug> --evidence <file> [--reviewer <gemini|agy|claude>] [--force-round]
+                                          Run the cross-vendor adversarial audit of an Approved spec
     review status <slug>                  Show whether each review receipt matches the current content
     status [path]                         Inspect workflow status, agents configuration, and active specs
     doctor (--global|--project [path]) [--json]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Non-destructive dual-agent hook merger for Claude Code & Antigravity (Spec 003 / S3.5).
+"""Non-destructive dual-agent hook merger for Claude Code & Antigravity (Spec 003 / S3.5, Spec 022 / S22.2c).
 
 Uses JSON-span splicing so existing entries (e.g. Orca hooks) remain strictly byte-identical.
 """
@@ -198,9 +198,15 @@ def main(argv: list[str]) -> int:
         print(f"HOOK_MERGE_ERROR: {exc}", file=sys.stderr)
         return 1
 
-    # 1. Antigravity: named set "ai-workflow-guard", matcher "*"
+    # 1. Antigravity: named set "ai-workflow-guard" with the PreToolUse guard and the Stop review gate
     guard = {"type": "command", "command": f"python3 -B {guard_cmd_path} --agent antigravity", "timeout": 5}
-    ag_set = {"PreToolUse": [{"matcher": "*", "hooks": [guard]}]}
+    # Stop takes a flat list of handlers, and every run must print a decision, even when the script is missing.
+    gate_cmd = (
+        f"if [ -f {gate_cmd_path} ]; then python3 -B {gate_cmd_path} --agent antigravity; "
+        """else printf '{"decision":""}\\n'; fi"""
+    )
+    ag_gate = {"type": "command", "command": gate_cmd, "timeout": 10}
+    ag_set = {"PreToolUse": [{"matcher": "*", "hooks": [guard]}], "Stop": [ag_gate]}
     ag_new = ag_raw
     if ag_data.get(AG_SET_NAME) != ag_set:
         ag_new = splice_object_key(ag_raw, 0, AG_SET_NAME, ag_set, "  ")

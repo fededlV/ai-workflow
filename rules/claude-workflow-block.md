@@ -8,7 +8,7 @@
 - **Full-SDLC Role:** You may specify, implement via TDD, test, and verify across standard and spec-driven repositories.
 - **Tier Triage:** Classify every task using project `AGENTS.md` (`## High-Risk Surfaces`) into **Tier 1** (fast-track `<= 100` lines), **Tier 2** (approved spec + flagship review), or **Tier 3** (cross-vendor Spec-Challenge + human `Status: Approved` + cross-vendor `adversarial-verifier`).
 - **Mandatory Approval Gate:** Require explicit human `Status: Approved` in `specs/<change>/spec.md` before building Tier 2/3 tasks.
-- **Inline Default & Risk Closure:** Work inline when clear, low-risk, and resumable from request + `git diff`; delegate only for parallel disjoint units, context pressure, or high-risk audit. End every code change with `Risk: none` or `Risk: <axis> (<reason>)`.
+- **Inline Default (Tier 1) & Orchestrator Mode (Tier 2/3):** Work inline on clear, low-risk fixes of `<= 100` lines. For approved Tier 2/3 specs, use the `sdlc-orchestrator` skill to coordinate workers and stop only at human gates. End every code change with `Risk: none` or `Risk: <axis> (<reason>)`.
 
 ## 2. Delegation, Prompts & Boundaries
 

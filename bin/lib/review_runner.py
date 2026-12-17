@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-vendor review runner with content-bound receipts (Spec 021)."""
+"""Cross-vendor review runner with content-bound receipts (Specs 021 and 022)."""
 
 from __future__ import annotations
 
@@ -29,6 +29,8 @@ PROMPTS = {"challenge": "architect/spec-challenge", "audit": "reviewer/adversari
 KINDS = ("challenge", "audit")
 PASSING = {"challenge": "READY", "audit": "PASS"}
 VERDICTS = {"challenge": ("READY", "NOT_READY"), "audit": ("PASS", "FAIL")}
+REVIEWERS = {"gemini": "gemini", "agy": "gemini", "claude": "claude"}  # accepted name -> reviewer
+OPPOSITE = {"claude": "gemini", "antigravity": "claude"}  # authoring agent -> reviewer from the other vendor
 MAX_FAILED_ROUNDS = 3
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 APPROVAL_LINE_RE = re.compile(r"^- \*\*(Status|Approved By|Approval Date):\*\*.*\n?", re.MULTILINE)
@@ -120,6 +122,12 @@ class Spec:
         return first_word(header_field(self.handoff_text, "Current Phase"))
 
     @property
+    def author_agent(self) -> str:
+        """Return the author of the content under review, or "" when it is unset or still a placeholder."""
+        value = header_field(self.handoff_text, "Author Agent")
+        return "" if value == "-" or re.fullmatch(r"<.*>", value) else value
+
+    @property
     def tier(self) -> str:
         """Return "2" or "3", or "" when the line is missing, ambiguous, or names another tier."""
         tiers = set(re.findall(r"\bTier ([0-9]+)\b", header_field(self.spec_text, "Tier")))
@@ -135,6 +143,22 @@ class Spec:
                 if match:
                     rows.append((int(match.group(1)), cells))
         return rows
+
+
+def resolve_reviewer(spec: Spec, flag: str) -> str:
+    """Use the first source that has a value. Later sources are not even validated."""
+    for source, value, names in (
+        ("--reviewer", flag, REVIEWERS),
+        ("AI_WORKFLOW_REVIEWER", os.environ.get("AI_WORKFLOW_REVIEWER", ""), REVIEWERS),
+        ("Author Agent in handoff.md", spec.author_agent, OPPOSITE),
+        ("AI_WORKFLOW_HOST_AGENT", os.environ.get("AI_WORKFLOW_HOST_AGENT", ""), OPPOSITE),
+    ):
+        value = value.strip()
+        if value:
+            if value not in names:
+                raise ReviewError(f"invalid {source}: {value!r} (expected one of: {', '.join(names)})")
+            return names[value]
+    return "gemini"
 
 
 def challenge_hash(spec: Spec) -> str:
@@ -183,6 +207,7 @@ class Receipt:
     content_sha256: str
     round: int
     failed_rounds: int
+    reviewer: str = "gemini"
 
 
 def read_receipt(spec: Spec, kind: str) -> tuple[Receipt | None, bool]:
@@ -200,11 +225,13 @@ def read_receipt(spec: Spec, kind: str) -> tuple[Receipt | None, bool]:
         or data.get("slug") != spec.slug
         or data.get("kind") != kind
         or data.get("verdict") not in VERDICTS[kind]
+        or data.get("reviewer", "gemini") not in ("gemini", "claude")  # Spec 021 receipts have no reviewer
         or not isinstance(data.get("content_sha256"), str)
         or any(type(data.get(key)) is not int or data[key] < 0 for key in ("round", "failed_rounds"))
     ):
         return None, True
-    return Receipt(data["verdict"], data["content_sha256"], data["round"], data["failed_rounds"]), False
+    reviewer = data.get("reviewer", "gemini")
+    return Receipt(data["verdict"], data["content_sha256"], data["round"], data["failed_rounds"], reviewer), False
 
 
 def atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
@@ -232,6 +259,7 @@ def write_receipt(spec: Spec, kind: str, receipt: Receipt, prompt: str) -> None:
         "kind": kind,
         "content_sha256": receipt.content_sha256,
         "verdict": receipt.verdict,
+        "reviewer": receipt.reviewer,
         "round": receipt.round,
         "failed_rounds": receipt.failed_rounds,
         "prompt": prompt,
@@ -337,10 +365,10 @@ def record_verdict(spec: Spec, task: str, verdict: str) -> None:
     print(f"WARN: no Prompt Versions row for {task}; verdict not recorded in handoff.md", file=sys.stderr)
 
 
-def delegate(spec: Spec, kind: str, task: str, prompt: str, allow_read: list[Path]) -> str:
-    cmd = [str(BIN / "ai-delegate"), "gemini", "--prompt-id", PROMPTS[kind], "--spec", spec.slug]
+def delegate(spec: Spec, kind: str, task: str, prompt: str, allow_read: list[Path], reviewer: str) -> str:
+    cmd = [str(BIN / "ai-delegate"), reviewer, "--prompt-id", PROMPTS[kind], "--spec", spec.slug]
     cmd += ["--task", task, "--tier", spec.tier]
-    for path in allow_read:
+    for path in allow_read if reviewer == "gemini" else []:  # claude reads these files without a grant
         cmd += ["--allow-read", str(path)]
     env = {k: v for k, v in os.environ.items() if k != "AI_WORKFLOW_SPECS_DIR"}
     res = subprocess.run([*cmd, "--", prompt], cwd=spec.repo.top, env=env, stdout=subprocess.PIPE, text=True)
@@ -365,7 +393,7 @@ def sync_review(spec: Spec, kind: str, receipt: Receipt, prompt: str) -> None:
     except ReviewError:
         commit = "none"
     content = (
-        f"**What**: Gemini {kind} of spec {spec.slug}: {receipt.verdict} (attempt {receipt.round}).\n"
+        f"**What**: {receipt.reviewer.capitalize()} {kind} of spec {spec.slug}: {receipt.verdict} (attempt {receipt.round}).\n"
         f"**Where**: specs/{spec.slug}/ at commit {commit}, prompt {prompt}.\n"
         f"**Learned**: {receipt.failed_rounds} consecutive round(s) without a pass."
     )
@@ -397,7 +425,9 @@ def prepare_audit(spec: Spec, number: int, evidence: str) -> tuple[str, list[Pat
     return prompt, [patch, proof], audit_hash(spec, diff)
 
 
-def cmd_review(slug: str, kind: str, required_status: str, force: bool, evidence_path: str = "") -> int:
+def cmd_review(
+    slug: str, kind: str, required_status: str, force: bool, reviewer_flag: str, evidence_path: str = ""
+) -> int:
     repo = Repo.find(Path.cwd())
     with review_lock(Spec.load(repo, slug), kind):
         spec = Spec.load(repo, slug)
@@ -405,6 +435,7 @@ def cmd_review(slug: str, kind: str, required_status: str, force: bool, evidence
             raise ReviewError("the Tier line must name exactly one of Tier 2 or Tier 3")
         if spec.status != required_status:
             raise ReviewError(f"{kind} requires Status: {required_status} (found {spec.status or 'none'})")
+        reviewer = resolve_reviewer(spec, reviewer_flag)
         previous, _ = read_receipt(spec, kind)
         failed = previous.failed_rounds if previous else 0
         if failed >= MAX_FAILED_ROUNDS and not force:
@@ -423,14 +454,14 @@ def cmd_review(slug: str, kind: str, required_status: str, force: bool, evidence
             prompt, allow_read, digest = prepare_challenge(spec, number)
         version = prompt_version(kind)
         failure_marker(spec, kind).touch(mode=0o600)  # removed below, once there is a verdict
-        text = delegate(spec, kind, task, prompt, allow_read)
+        text = delegate(spec, kind, task, prompt, allow_read, reviewer)
         print(text, end="" if text.endswith("\n") else "\n")
         verdict = parse_verdict(kind, text)
         if verdict is None:
             raise ReviewError("REVIEW_VERDICT_MISSING: the last line is not a valid REVIEW_VERDICT", 7)
         failure_marker(spec, kind).unlink(missing_ok=True)
         passed = verdict == PASSING[kind]
-        receipt = Receipt(verdict, digest, number, 0 if passed else failed + 1)
+        receipt = Receipt(verdict, digest, number, 0 if passed else failed + 1, reviewer)
         write_receipt(spec, kind, receipt, version)
         record_verdict(spec, task, verdict)
         sync_review(spec, kind, receipt, version)
@@ -453,23 +484,28 @@ def cmd_status(spec: Spec) -> int:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="ai-workflow review", description=__doc__)
+    # Without allow_abbrev=False, --force would silently mean --force-round.
+    parser = argparse.ArgumentParser(prog="ai-workflow review", description=__doc__, allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
-    status = sub.add_parser("status", help="Show whether each review receipt matches the current content")
+    status = sub.add_parser(
+        "status", help="Show whether each review receipt matches the current content", allow_abbrev=False
+    )
     status.add_argument("slug")
-    challenge = sub.add_parser("challenge", help="Run the Spec-Challenge of a Draft spec with Gemini")
-    challenge.add_argument("slug")
-    challenge.add_argument("--force-round", action="store_true", help="One round past the limit; only when the human asks")
-    audit = sub.add_parser("audit", help="Run the adversarial audit of an Approved spec with Gemini")
-    audit.add_argument("slug")
+    challenge = sub.add_parser("challenge", help="Run the Spec-Challenge of a Draft spec", allow_abbrev=False)
+    audit = sub.add_parser("audit", help="Run the adversarial audit of an Approved spec", allow_abbrev=False)
     audit.add_argument("--evidence", required=True, help="Output of the verification commands")
-    audit.add_argument("--force-round", action="store_true", help="One round past the limit; only when the human asks")
+    for command in (challenge, audit):
+        command.add_argument("slug")
+        command.add_argument("--reviewer", default="", help="gemini, agy or claude (default: not the Author Agent)")
+        command.add_argument(
+            "--force-round", action="store_true", help="One round past the limit; only when the human asks"
+        )
     args = parser.parse_args(argv)
     try:
         if args.command == "challenge":
-            return cmd_review(args.slug, "challenge", "Draft", args.force_round)
+            return cmd_review(args.slug, "challenge", "Draft", args.force_round, args.reviewer)
         if args.command == "audit":
-            return cmd_review(args.slug, "audit", "Approved", args.force_round, args.evidence)
+            return cmd_review(args.slug, "audit", "Approved", args.force_round, args.reviewer, args.evidence)
         spec = Spec.load(Repo.find(Path.cwd()), args.slug)
         return cmd_status(spec)
     except ReviewError as exc:

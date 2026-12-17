@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spec 003 verification suite: dual-agent PreToolUse guard, commit-guard, ci-spec-gate, latency, and hook sync.
+# Spec 003, 021 and 022 verification suite: dual-agent PreToolUse guard, commit-guard, ci-spec-gate, latency, and hook sync.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -360,6 +360,156 @@ for cmd in "ai-workflow review challenge demo" "ai-workflow review audit demo --
     [ "$dec" = allow ] || s21_fail "'$cmd' is $dec"
 done
 [ "$S21_OK" -eq 1 ] && pass "S21.10: Stop gate merge is dry-run safe, idempotent, byte-preserving and validated before any write; gate modules are protected"
+
+# S22.2c: Antigravity Stop gate
+S22_OK=1
+s22_fail() { fail "$1"; S22_OK=0; }
+S22_HOME="$TMP_HOME/s22"
+S22_AG="$S22_HOME/.gemini/config/hooks.json"
+mkdir -p "$S22_HOME/.gemini/config" "$S22_HOME/.claude"
+printf '{\n  "orca-status": {\n%s,\n    "Stop": [{"type": "command",   "command": "echo orca-stop café"}]\n  }\n}\n' "$ORCA_AG_RAW" > "$S22_AG"
+cp "$S22_AG" "$S22_HOME/original.json"
+sync_s22() { python3 -B "$REPO_ROOT/hooks/sync_hooks.py" "$1" "$S22_HOME" "$2" "$S22_HOME/$3"; }
+sync_s22 "$REPO_ROOT" 1 bak0 >/dev/null
+{ cmp -s "$S22_AG" "$S22_HOME/original.json" && [ ! -e "$S22_HOME/bak0" ]; } || s22_fail "S22.2c: --dry-run wrote files"
+sync_s22 "$REPO_ROOT" 0 bak1 >/dev/null
+S22_GATE="$REPO_ROOT/bin/lib/review_gate.py"
+s22_cmd="if [ -f $S22_GATE ]; then python3 -B $S22_GATE --agent antigravity; else printf '{\"decision\":\"\"}\\n'; fi"
+jq -e --arg c "$s22_cmd" '."ai-workflow-guard" | .Stop == [{type:"command",command:$c,timeout:10}] and (.PreToolUse | length) == 1' "$S22_AG" >/dev/null \
+    || s22_fail "S22.2c: the Stop handler is missing or wrong"
+[[ "$(cat "$S22_AG")" == "$(sed '$d' "$S22_HOME/original.json")"* ]] || s22_fail "S22.2c: another hook set changed"
+[ "$(sync_s22 "$REPO_ROOT" 0 bak2)" = "MERGE_HOOKS: OK (0 changes)" ] || s22_fail "S22.2c: the second run is not idempotent"
+[ ! -e "$S22_HOME/bak2" ] || s22_fail "S22.2c: the second run created a backup"
+s22_run() { printf '{"cwd":"%s"}' "$S22_HOME" | sh -c "$(jq -r '."ai-workflow-guard".Stop[0].command' "$S22_AG")" 2>/dev/null; }
+[ "$(s22_run)" = '{"decision":""}' ] || s22_fail "S22.2c: the installed command does not print a decision"
+mkdir -p "$S22_HOME/moved root"
+sync_s22 "$S22_HOME/moved root" 0 bak3 >/dev/null
+rc=0
+out="$(s22_run)" || rc=$?
+[ "$rc:$out" = '0:{"decision":""}' ] || s22_fail "S22.2c: a missing gate script gives rc=$rc out=$out"
+[ "$S22_OK" -eq 1 ] && pass "S22.2c: the Antigravity Stop gate is installed flat, idempotent, dry-run safe, and always prints a decision"
+
+# S22.5a: installing hooks and forcing review rounds need a human
+S22_OK=1
+s22_decide() { # s22_decide <expected> <command>
+    local c a
+    c="$(run_claude "$(jq -nc --arg c "$2" '{tool_name:"Bash", tool_input:{command:$c}}')")"
+    a="$(run_ag "$(jq -nc --arg c "$2" '{toolCall:{id:"t1", name:"run_command", args:{CommandLine:$c}}}')")"
+    [ "$c:$a" = "$1:$1" ] || s22_fail "S22.5a: expected $1 for [$2], got claude=$c ag=$a"
+}
+for cmd in \
+    'ai-workflow sync-links --with-hooks' \
+    './bin/ai-workflow sync-links --force-backup --with-hooks' \
+    'ai-workflow sync-links --with-hooks --backup-dir --dry-run' \
+    'bash bin/ai-workflow sync-links --with-hooks' \
+    'HOME=/tmp/h env X=1 ai-workflow sync-links --with-hooks' \
+    'sh -c "ai-workflow sync-links --with-hooks"' \
+    './install.sh --with-hooks' \
+    'bash install.sh --with-hooks' \
+    'bash -x -- ./install.sh --with-hooks --skip-doctor' \
+    'source install.sh --with-hooks' \
+    'setsid bash install.sh --with-hooks' \
+    'cd hooks && python3 sync_hooks.py "$PWD/.." "$HOME" 0 /tmp/b' \
+    'python3 -B hooks/sync_hooks.py' \
+    'python3.14 -X dev hooks/sync_hooks.py . 1 0 /tmp/b' \
+    './hooks/sync_hooks.py . /tmp/h 0 1' \
+    'python3 -O hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 -X -n hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 -W -m hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 -BX dev hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 -Xdev -Wignore hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 --check-hash-based-pycs never hooks/sync_hooks.py . /tmp/h 0 /tmp/b' \
+    'python3 -O bin/lib/review_runner.py challenge demo --force-round' \
+    'python3 -W -n bin/lib/review_runner.py challenge demo --force-round' \
+    'bash -eo pipefail install.sh --with-hooks' \
+    'bash +O extglob install.sh --with-hooks' \
+    'bash --rcfile /dev/null install.sh --with-hooks' \
+    'bash - install.sh --with-hooks' \
+    'stdbuf -o L bash install.sh --with-hooks' \
+    'ai-workflow review challenge demo --force-round' \
+    'ai-workflow review audit demo --evidence /tmp/x --force' \
+    'python3 -B bin/lib/review_runner.py challenge demo --force-round' \
+    'git status && ai-workflow review challenge demo --force-r'; do
+    s22_decide ask "$cmd"
+done
+for cmd in \
+    'ai-workflow review challenge demo' \
+    'ai-workflow review challenge demo --reviewer claude' \
+    'ai-workflow review audit demo --evidence /tmp/x --reviewer gemini' \
+    'ai-workflow review status demo' \
+    'python3 -B bin/lib/review_runner.py status demo' \
+    'ai-workflow sync-links' \
+    'ai-workflow sync-links --force-backup' \
+    'ai-workflow sync-links --dry-run' \
+    'ai-workflow sync-links --with-hooks --dry-run' \
+    'ai-workflow init . --force' \
+    'bash install.sh --dry-run' \
+    './install.sh --with-hooks --dry-run' \
+    'bash -n install.sh' \
+    'bash -n install.sh --with-hooks' \
+    'bash -xn install.sh --with-hooks' \
+    'python3 -m py_compile hooks/sync_hooks.py' \
+    'python3 hooks/sync_hooks.py . "$HOME" 1 /tmp/b' \
+    'grep -n -- --with-hooks install.sh' \
+    "echo 'ai-workflow sync-links --with-hooks'" \
+    "git commit -m 'docs: explain sync-links --with-hooks'"; do
+    s22_decide allow "$cmd"
+done
+[ "$S22_OK" -eq 1 ] && pass "S22.5a: hook installation and forced review rounds ask the human; reviews and dry runs do not"
+
+# S22.3b: an allowed edit of a spec file records its session as the owner
+S22_OK=1
+S22_REPO="$TMP_HOME/owner repo"
+git init -q -b main "$S22_REPO"
+S22_REPO="$(cd "$S22_REPO" && pwd -P)"
+mkdir -p "$S22_REPO/specs/demo/sub" "$S22_REPO/docs/specs/demo"
+S22_STATE="$S22_REPO/.git/ai-workflow/reviews"
+s22_edit() { # s22_edit <claude|antigravity> <tool> <path> <session> ; sets S22_DEC
+    if [ "$1" = claude ]; then
+        S22_DEC="$(run_claude "$(jq -nc --arg t "$2" --arg p "$3" --arg s "$4" --arg c "$S22_REPO" '{tool_name:$t,tool_input:{file_path:$p},session_id:$s,cwd:$c}')")"
+    else
+        S22_DEC="$(run_ag "$(jq -nc --arg t "$2" --arg p "$3" --arg s "$4" --arg c "$S22_REPO" '{toolCall:{id:"t",name:$t,args:{TargetFile:$p}},conversationId:$s,cwd:$c}')")"
+    fi
+}
+s22_owner() { # s22_owner <label> <slug> <agent> <session>
+    local want
+    want="$(printf '%s' "$4" | sha256sum | cut -d' ' -f1)"
+    { [ "$S22_DEC" = allow ] && jq -e --arg a "$3" --arg s "$want" \
+        '.schema_version == 1 and .agent == $a and .session_sha256 == $s and (.updated | type) == "number" and (keys | length) == 4' \
+        "$S22_STATE/$2/session-owner.json" >/dev/null 2>&1; } || s22_fail "S22.3b: $1 did not record the owner (decision=$S22_DEC)"
+}
+s22_unowned() { # s22_unowned <label>
+    { [ "$S22_DEC" = allow ] && [ ! -e "$S22_STATE" ]; } || s22_fail "S22.3b: $1 recorded an owner (decision=$S22_DEC)"
+    rm -rf "$S22_STATE"
+}
+for f in spec handoff tasks; do
+    rm -rf "$S22_STATE"
+    s22_edit claude Edit "$S22_REPO/specs/demo/$f.md" "c-$f"; s22_owner "Claude editing $f.md" demo claude "c-$f"
+done
+mode="$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$S22_STATE/demo/session-owner.json" 2>/dev/null)" || true
+[ "$mode" = 0o600 ] || s22_fail "S22.3b: the owner file is not private"
+for tool in edit_file write_file replace_file_content multi_replace_file_content write_to_file; do
+    s22_edit antigravity "$tool" "$S22_REPO/specs/demo/tasks.md" "ag-$tool"; s22_owner "Antigravity $tool" demo antigravity "ag-$tool"
+done
+s22_edit claude Write "specs/new-one/spec.md" rel; s22_owner "a relative path in a new folder" new-one claude rel
+git -C "$S22_REPO" -c user.email=t@example.com -c user.name=T commit -q --allow-empty -m init
+git -C "$S22_REPO" worktree add -q "$TMP_HOME/owner-wt" -b wt
+s22_edit claude Write "$(cd "$TMP_HOME/owner-wt" && pwd -P)/specs/demo/tasks.md" wt; s22_owner "a linked worktree" demo claude wt
+rm -rf "$S22_STATE"
+AI_WORKFLOW_DELEGATED=1 s22_edit claude Edit "$S22_REPO/specs/demo/tasks.md" worker; s22_unowned "a delegated worker"
+s22_edit claude Edit "$S22_REPO/specs/demo/tasks.md" ""; s22_unowned "a missing session"
+s22_edit claude Read "$S22_REPO/specs/demo/tasks.md" r; s22_unowned "a read"
+for p in specs/demo/notes.md specs/demo/sub/tasks.md specs/tasks.md docs/specs/demo/tasks.md specs/_template/tasks.md; do
+    s22_edit claude Edit "$S22_REPO/$p" x; s22_unowned "$p"
+done
+s22_edit claude Edit "$TMP_HOME/specs/demo/tasks.md" x 2>/dev/null; s22_unowned "a path outside a repository"
+printf '## High-Risk Surfaces\n```globs\nspecs/**\n```\n' > "$S22_REPO/AGENTS.md"
+AI_WORKFLOW_CWD="$S22_REPO" s22_edit claude Edit "$S22_REPO/specs/demo/tasks.md" denied
+{ [ "$S22_DEC" = deny ] && [ ! -e "$S22_STATE" ]; } || s22_fail "S22.3b: a denied edit recorded an owner (decision=$S22_DEC)"
+rm -rf "$S22_REPO/.git/ai-workflow" && : > "$S22_REPO/.git/ai-workflow"
+s22_edit claude Edit "$S22_REPO/specs/demo/tasks.md" x 2>/dev/null
+[ "$S22_DEC" = allow ] || s22_fail "S22.3b: an unwritable state denied the edit"
+[ "$S22_OK" -eq 1 ] && pass "S22.3b: allowed spec edits record the owner session; workers, other files, denied edits and errors do not"
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

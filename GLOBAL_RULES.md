@@ -20,7 +20,8 @@ Classify every task using the repository's `AGENTS.md` (`## High-Risk Surfaces`)
 | **Tier 2** | Multi-step feature, zero high-risk surfaces | `Status: Approved` required | Same-family flagship verifier; cross vendor on risk findings |
 | **Tier 3** | Touches any `## High-Risk Surfaces` entry | Flagship spec + cross-vendor Spec-Challenge + `Status: Approved` | Mandatory cross-vendor `adversarial-verifier` |
 
-- **Resume Test & Inline Default:** Execute inline when scope is clear, risk is contained, and work is resumable from the request plus `git diff`. Delegate only for a concrete reason (parallel disjoint units, context pressure, or high-risk audit) — never for file count alone.
+- **Inline Default (Tier 1):** Execute fixes of `<= 100` lines inline when scope is clear, risk is contained, and work is resumable from the request plus `git diff`.
+- **Orchestrator Mode (Tier 2/3):** Once a spec is approved, coordinate its `tasks.md` with the `sdlc-orchestrator` skill: isolated workers, compact reports, local commits without pauses between tasks, and stops only at human gates.
 - **Risk Closure:** Close every code change with `Risk: none` or `Risk: <axis> (<reason>)` across irreversible data, security, shared contracts, concurrency, delivery/env, or untested paths; any named axis triggers independent verification.
 
 ## 3. Delegation, Prompts & Memory

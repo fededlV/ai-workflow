@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # T4 verification suite: S4.1–S4.3 (sdlc-studio plugin, adversarial-verifier,
-# 6 skills, cross-environment symlinks, legacy subagent exclusion, anti-duplication).
+# 8 skills, cross-environment symlinks, legacy subagent exclusion, anti-duplication).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,9 +27,10 @@ SKILLS=(
     "sdlc-security-and-adversarial-review"
     "sdlc-release-and-observability"
     "sdlc-testing-strategy"
+    "sdlc-orchestrator"
 )
 
-# S4.1: Schema validation for plugin.json, adversarial-verifier.md, and all 6 SKILL.md
+# S4.1: Schema validation for plugin.json, adversarial-verifier.md, and all 8 SKILL.md
 if python3 "$REPO_ROOT/tests/validate_schemas.py" --skills >/dev/null 2>&1; then
     pass "S4.1: validate_schemas.py --skills passes"
 else
@@ -67,7 +68,7 @@ if [ ! -L "$VERIFIER_DST" ] || [ "$(readlink -f "$VERIFIER_DST")" != "$PLUGIN_SR
     all_claude_links=0
 fi
 if [ "$all_claude_links" -eq 1 ]; then
-    pass "S4.2.2: all 7 Claude skills and adversarial-verifier.md symlinks valid"
+    pass "S4.2.2: all 8 Claude skills and adversarial-verifier.md symlinks valid"
 fi
 
 # S4.2.3: Legacy agent-skills/agents does not exist
@@ -101,6 +102,20 @@ if [ "$neg_rc" -ne 0 ] && printf '%s' "$neg_out" | grep -Fq "exceeds max_lines=4
     pass "S5.4: negative test confirms >40-line sdlc-testing-strategy/SKILL.md fails schema check"
 else
     fail "S5.4: negative 41-line skill test should fail (rc=$neg_rc, out=$neg_out)"
+fi
+
+# S22.4a negative test: a 56-line sdlc-orchestrator/SKILL.md must fail validate_schemas.py --skills
+rm -rf "$TMP_PLUGIN" && mkdir -p "$TMP_PLUGIN" && cp -a "$PLUGIN_SRC/." "$TMP_PLUGIN/"
+ORCH="$TMP_PLUGIN/skills/sdlc-orchestrator/SKILL.md"
+for _ in $(seq "$(wc -l < "$ORCH")" 55); do
+    printf '# extra line\n' >> "$ORCH"
+done
+neg_rc=0
+neg_out="$(AI_WORKFLOW_PLUGIN_DIR="$TMP_PLUGIN" python3 "$REPO_ROOT/tests/validate_schemas.py" --skills 2>&1)" || neg_rc=$?
+if [ "$neg_rc" -ne 0 ] && printf '%s' "$neg_out" | grep -Fq "sdlc-orchestrator/SKILL.md exceeds max_lines=55 (56 lines)"; then
+    pass "S22.4a: negative test confirms >55-line sdlc-orchestrator/SKILL.md fails schema check"
+else
+    fail "S22.4a: negative 56-line skill test should fail (rc=$neg_rc, out=$neg_out)"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

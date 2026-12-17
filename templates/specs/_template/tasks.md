@@ -10,7 +10,7 @@
 ### `T1`: `<Task Title>`
 - **Covers Spec IDs:** `S1.1`
 - **Dependencies:** `None`
-- **Route:** `inline`
+- **Route:** `worker | parallel-worktree | inline (Tier 1 only) | human-only`
 - **Risk Tier:** `medium | high (name High-Risk Surface)`
 - **Target Modules / Files:**
   - `<path/to/file>`
