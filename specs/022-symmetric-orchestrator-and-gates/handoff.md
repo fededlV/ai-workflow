@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/022-symmetric-orchestrator-and-gates/spec.md`
 - **Tasks:** `specs/022-symmetric-orchestrator-and-gates/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-17`
 
@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `None`
-- **Pending Tasks:** `T1`, `T2`, `T3a`, `T3b`, `T3c`, `T4`, `T5`, `T6`, `T7`, `T8` (`human-only`)
+- **Completed Tasks:** `T1`, `T2`, `T3a`, `T3b`, `T3c`, `T4`, `T5`, `T6`, `T7`
+- **Pending Tasks:** `T8` (`human-only`)
 
 ---
 
@@ -52,6 +52,12 @@ All 13 findings addressed before Round 3:
 - The `Verify` audit uses `--reviewer gemini`: Claude builds this change, so a Claude audit would be a same-vendor review. The `T7` live proof still uses Claude.
 - The `T7` syntax check loops over the scripts, because `bash -n a b c` only checks `a`.
 - The privacy row names `session-owner.json` instead of the earlier `build-owner.json`.
+
+### Build Notes (`2026-12-17`)
+- `T2`–`T4`: Claude prepared the protected files as patches and tested them in a throwaway clone. The human applied them with `git am` (commits `aafeec2`–`a3e7b1c`).
+- The `T6` and `T7` verification commands now use a throwaway `HOME` for every suite. Five suites besides those named in `S22.6a` run `verify_budgets.py`, which compares the live `~/.claude/CLAUDE.md` with the new rule block and fails before installation.
+- `T7` regression in the worktree at `781db20`: exit `0`, 385 checks passed, 0 failed. `tests/test_t0_rdd_env.sh` is left for `T8`.
+- `T7` live proof in a throwaway repository, `ai-workflow review challenge split-cents --reviewer claude`, run from the throwaway clone with the same file tree as `781db20`: Claude session `f4619bba-c5cf-4772-ac4d-5b887eac6081`, `REVIEW_VERDICT: NOT_READY` for a deliberately incomplete spec, exit `1`, receipt with `"reviewer": "claude"`.
 
 ### Challenge Rounds
 - `challenge-r1`: `NOT_READY` (3 Blocking, 7 Important, 5 Minor — addressed).

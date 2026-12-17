@@ -153,11 +153,11 @@
   - `specs/022-symmetric-orchestrator-and-gates/handoff.md`
   - `specs/022-symmetric-orchestrator-and-gates/tasks.md`
 - **Acceptance Criteria:**
-  - [ ] Fail-fast pre-install verification subshell exits `0` (all syntax checks, `validate_schemas.py`, every `tests/test_*.sh` except `test_t0_rdd_env.sh`, with `verify_budgets.py`, `test_t4_skills.sh`, and `test_doctor.sh` executed under throwaway `HOME` synced from `./bin/ai-workflow`).
-  - [ ] Live proof in throwaway repo runs `./bin/ai-workflow review challenge <slug> --reviewer claude` and records receipt (`"reviewer": "claude"`) + session ID in `handoff.md`.
-  - [ ] `tasks.md` (`T1`–`T7` marked `[x] done`, `T8` remaining `Route: human-only`) is committed **before** entering `Verify`.
+  - [x] Fail-fast pre-install verification subshell exits `0` (all syntax checks, `validate_schemas.py`, every `tests/test_*.sh` except `test_t0_rdd_env.sh`, with `verify_budgets.py`, `test_t4_skills.sh`, and `test_doctor.sh` executed under throwaway `HOME` synced from `./bin/ai-workflow`).
+  - [x] Live proof in throwaway repo runs `./bin/ai-workflow review challenge <slug> --reviewer claude` and records receipt (`"reviewer": "claude"`) + session ID in `handoff.md`.
+  - [x] `tasks.md` (`T1`–`T7` marked `[x] done`, `T8` remaining `Route: human-only`) is committed **before** entering `Verify`.
 - **Verification Command:** `(set -euo pipefail; export PYTHONDONTWRITEBYTECODE=1 AI_WORKFLOW_TELEMETRY=off AI_WORKFLOW_ENGRAM=off; for s in install.sh bin/ai-workflow bin/ai-delegate bin/project-bootstrap scripts/restore-backup.sh; do bash -n "$s"; done; python3 -B tests/validate_schemas.py; TMP_H="$(mktemp -d)"; trap 'rm -rf "$TMP_H"' EXIT; export HOME="$TMP_H"; ./bin/ai-workflow sync-links >/dev/null; python3 -B tests/verify_budgets.py; for t in tests/test_*.sh; do [ "$t" = tests/test_t0_rdd_env.sh ] || bash "$t"; done)`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T8`: Human Live `$HOME` Installation, Scoped Permissions, & Post-Install Full Suite (`A5`, `S22.5b`, `S22.6c`)
 - **Covers Spec IDs:** `S22.2c`, `S22.4a`, `S22.5b`, `S22.6c`
