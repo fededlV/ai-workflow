@@ -189,5 +189,95 @@ else
     fail "S19.3: honest doctor checks failed (rc=$s19a_rc/$s19b_rc/$s19c_rc)"
 fi
 
+# S23.4a(1): Enabled Antigravity plugin with mcp_config.json duplicating context7 -> P-03 WARN (exit 3, 0 FAIL)
+AG_DUP_HOME="$TMP_BASE/ag_dup_home"
+make_clean_home "$AG_DUP_HOME"
+mkdir -p "$AG_DUP_HOME/.gemini/config/plugins/context7" "$AG_DUP_HOME/.gemini/config/plugins/dual-manifest"
+printf '{"mcpServers": {"context7": {}}}\n' > "$AG_DUP_HOME/.gemini/config/plugins/context7/mcp_config.json"
+printf '{"mcpServers": {"unique-tool": {}}}\n' > "$AG_DUP_HOME/.gemini/config/plugins/dual-manifest/mcp_config.json"
+printf '{"unique-tool": {}}\n' > "$AG_DUP_HOME/.gemini/config/plugins/dual-manifest/.mcp.json"
+set +e
+ag_dup_out="$(HOME="$AG_DUP_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$AG_DUP_HOME/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+ag_dup_rc=$?
+set -e
+if [ "$ag_dup_rc" -eq 3 ] \
+    && printf '%s\n' "$ag_dup_out" | jq -e '.summary.fail == 0' >/dev/null \
+    && printf '%s\n' "$ag_dup_out" | jq -e '.checks[] | select(.id=="P-03" and .status=="WARN" and (.message | contains("antigravity:context7")) and ((.message | contains("unique-tool")) | not))' >/dev/null \
+    && printf '%s\n' "$ag_dup_out" | jq -e '.checks[] | select(.id=="P-03-STALE" and .status=="PASS")' >/dev/null; then
+    pass "S23.4a(1): enabled plugin mcp_config.json duplicating context7 triggers P-03 WARN (exit 3, 0 FAIL) and deduplicates dual manifests"
+else
+    fail "S23.4a(1): enabled plugin duplicate MCP check failed (rc=$ag_dup_rc)"
+fi
+
+# S23.4a(2): Disabled Antigravity plugin duplicating context7 -> P-03 PASS + P-03-STALE WARN; stale cache dir -> P-03-STALE WARN
+AG_DIS_HOME="$TMP_BASE/ag_dis_home"
+make_clean_home "$AG_DIS_HOME"
+mkdir -p "$AG_DIS_HOME/.gemini/config/plugins/context7"
+printf '{"mcpServers": {"context7": {}}}\n' > "$AG_DIS_HOME/.gemini/config/plugins/context7/mcp_config.json"
+printf '{"plugins": {"context7": {"enabled": false}}}\n' > "$AG_DIS_HOME/.gemini/config/config.json"
+AG_CACHE_HOME="$TMP_BASE/ag_cache_home"
+make_clean_home "$AG_CACHE_HOME"
+mkdir -p "$AG_CACHE_HOME/.gemini/antigravity/mcp/context7_context7"
+set +e
+ag_dis_out="$(HOME="$AG_DIS_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$AG_DIS_HOME/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+ag_dis_rc=$?
+ag_cache_out="$(HOME="$AG_CACHE_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$AG_CACHE_HOME/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+ag_cache_rc=$?
+set -e
+if [ "$ag_dis_rc" -eq 3 ] \
+    && printf '%s\n' "$ag_dis_out" | jq -e '.summary.fail == 0' >/dev/null \
+    && printf '%s\n' "$ag_dis_out" | jq -e '.checks[] | select(.id=="P-03" and .status=="PASS")' >/dev/null \
+    && printf '%s\n' "$ag_dis_out" | jq -e '.checks[] | select(.id=="P-03-STALE" and .status=="WARN" and (.message | contains("disabled-plugin:context7(context7)")))' >/dev/null \
+    && [ "$ag_cache_rc" -eq 3 ] \
+    && printf '%s\n' "$ag_cache_out" | jq -e '.summary.fail == 0' >/dev/null \
+    && printf '%s\n' "$ag_cache_out" | jq -e '.checks[] | select(.id=="P-03" and .status=="PASS")' >/dev/null \
+    && printf '%s\n' "$ag_cache_out" | jq -e '.checks[] | select(.id=="P-03-STALE" and .status=="WARN" and (.message | contains("context7_context7")))' >/dev/null; then
+    pass "S23.4a(2): disabled plugin duplicate MCP and stale cache dir trigger P-03-STALE WARN (exit 3, 0 FAIL, P-03 PASS)"
+else
+    fail "S23.4a(2): P-03-STALE check failed (dis_rc=$ag_dis_rc cache_rc=$ag_cache_rc)"
+fi
+
+# S23.4b: Disabled plugin with 40 overlapping skills + 10 enabled skills -> P-06 PASS (exit 0, 0 warn, 0 fail)
+AG_SK_HOME="$TMP_BASE/ag_sk_home"
+make_clean_home "$AG_SK_HOME"
+printf '{"plugins": {"disabled-pack": {"enabled": false}}}\n' > "$AG_SK_HOME/.gemini/config/config.json"
+for n in $(seq 1 10); do
+    mkdir -p "$AG_SK_HOME/.gemini/config/skills/sk-$n"
+    printf '# enabled skill %d\n' "$n" > "$AG_SK_HOME/.gemini/config/skills/sk-$n/SKILL.md"
+done
+for n in $(seq 1 40); do
+    mkdir -p "$AG_SK_HOME/.gemini/config/plugins/disabled-pack/skills/sk-$n"
+    printf '# disabled skill %d\n' "$n" > "$AG_SK_HOME/.gemini/config/plugins/disabled-pack/skills/sk-$n/SKILL.md"
+done
+set +e
+ag_sk_out="$(HOME="$AG_SK_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$AG_SK_HOME/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+ag_sk_rc=$?
+set -e
+if [ "$ag_sk_rc" -eq 0 ] \
+    && printf '%s\n' "$ag_sk_out" | jq -e '.summary.warn == 0 and .summary.fail == 0' >/dev/null \
+    && printf '%s\n' "$ag_sk_out" | jq -e '.checks[] | select(.id=="P-06" and .status=="PASS" and (.message | contains("10/25")) and (.message | contains("disabled_plugins=1")))' >/dev/null; then
+    pass "S23.4b: disabled plugin skills excluded from P-06 count and overlaps (exit 0, 10/25)"
+else
+    fail "S23.4b: disabled plugin skill exclusion failed (rc=$ag_sk_rc)"
+fi
+
+# S23.4a(3): Malformed config.json fails safe (does not crash; treats plugins as enabled)
+AG_BADCFG_HOME="$TMP_BASE/ag_badcfg_home"
+make_clean_home "$AG_BADCFG_HOME"
+mkdir -p "$AG_BADCFG_HOME/.gemini/config/plugins/context7"
+printf '{"mcpServers": {"context7": {}}}\n' > "$AG_BADCFG_HOME/.gemini/config/plugins/context7/mcp_config.json"
+printf '{not valid json\n' > "$AG_BADCFG_HOME/.gemini/config/config.json"
+set +e
+ag_bad_out="$(HOME="$AG_BADCFG_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$AG_BADCFG_HOME/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+ag_bad_rc=$?
+set -e
+if [ "$ag_bad_rc" -eq 3 ] \
+    && printf '%s\n' "$ag_bad_out" | jq -e '.summary.fail == 0' >/dev/null \
+    && printf '%s\n' "$ag_bad_out" | jq -e '.checks[] | select(.id=="P-03" and .status=="WARN" and (.message | contains("antigravity:context7")))' >/dev/null; then
+    pass "S23.4a(3): malformed config.json fails safe and treats plugins as enabled"
+else
+    fail "S23.4a(3): malformed config.json fail-safe check failed (rc=$ag_bad_rc)"
+fi
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

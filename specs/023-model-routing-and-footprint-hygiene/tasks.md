@@ -53,7 +53,7 @@
   - [ ] `bin/ai-delegate --help` updates `--tier` and documents exit `2` for retired models.
   - [ ] `tests/test_t2_ai_delegate.sh` replaces positive `gemini-4-argon-high` fixtures with `gemini-4-neon-high`; `tests/test_review_runner.sh` asserts `review challenge`/`review audit` resolve flagship models (`gemini-4-neon-high` / `opus --effort high`).
 - **Verification Command:** `bash -n bin/ai-delegate && bash tests/test_t2_ai_delegate.sh && bash tests/test_review_runner.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3`: Retire `Argon` & `3.8 Flash` in active skills, 16 prompt `model_targets`, `GLOSSARY.md`, and enable the `S23.3b` gate in `tests/validate_schemas.py`
 - **Covers Spec IDs:** `S23.3a`, `S23.3b`
@@ -72,7 +72,7 @@
   - [ ] `validate_no_retired_models(targets)` is implemented in `tests/validate_schemas.py` and wired into default, `--skills`, and `--prompts` modes, with isolated negative tests in `tests/test_model_routing.sh` covering `SKILL.md`, prompt file, `GLOSSARY.md`, and `GLOBAL_RULES.md`.
   - [ ] `CHANGELOG.md` records Spec 023 under `[Unreleased]`, and `python3 -B tests/validate_schemas.py` passes with zero retired-model hits and zero `>= 50`-char prose duplication.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && bash tests/test_model_routing.sh && bash tests/test_t1_prompts.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T4`: Implement enabled-plugin-aware `P-03`, `P-03-STALE`, and `P-06` checks in `bin/lib/doctor.py`
 - **Covers Spec IDs:** `S23.4a`, `S23.4b`
@@ -86,7 +86,7 @@
   - [ ] RED tests in `tests/test_doctor.sh` verify: (a) enabled plugin `mcp_config.json` duplicating `mcp_config.json` triggers `P-03: WARN` (`exit 3`); (b) disabled plugin (`enabled: false` in `config.json`) duplicating `context7` OR stale `~/.gemini/antigravity/mcp/context7_context7` triggers `P-03-STALE: WARN` (`exit 3`); (c) 40 skills inside a disabled plugin do NOT trigger `P-06: WARN` (`exit 0`, `0` overlaps).
   - [ ] Minimal implementation in `bin/lib/doctor.py` passes all existing and new `tests/test_doctor.sh` cases in an isolated throwaway `HOME`.
 - **Verification Command:** `TMP_H="$(mktemp -d)" && trap 'rm -rf "$TMP_H"' EXIT && HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null && HOME="$TMP_H" bash tests/test_doctor.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5`: Add skill size caps and active MCP/skill footprint checks (`--strict-footprint`) to `tests/verify_budgets.py`
 - **Covers Spec IDs:** `S23.5b`
