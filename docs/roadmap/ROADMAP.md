@@ -129,3 +129,16 @@ Before setting `Status: Approved` on v2.6 Tier 3 specs (`002`, `003`, `006`), we
 ai-delegate claude --prompt-id architect/spec-challenge \
   "Review docs/roadmap/ROADMAP.md, docs/adr/0002..0006, and specs/001..003,006 for blind spots, Tier misclassifications, or budget risks."
 ```
+
+---
+
+## 9. Post-v3.3 Roadmap (Specs 023–026 — Updated 2026-12-17)
+
+Following completion of Specs `014`–`022` (smart bootstrap, cloud/K8s/mobile/ai-app packs, portability, serverless doctor, headless `agy` plan mode, automated review gates, and symmetric orchestrator), the agreed next sequence is:
+
+| Spec | Focus | Core Scope |
+| :--- | :--- | :--- |
+| **Spec 023** | **Model Routing & Footprint Hygiene** | Deterministic `policies/model-routing.json` (`Hydrogen` / `Carbon` / `Neon` / `Orchestrator` / `Sonnet 5.5` / `Opus 5.5`), retiring `Argon`/`3.8 Flash` references, `ai-delegate` + `review_runner.py` model resolution, enabled-plugin-aware duplicate MCP (`context7`) & skill footprint checks in `doctor.py` + `verify_budgets.py`. |
+| **Spec 024** | **Codebase Memory Migration & Code Intelligence** | Upgrade `codebase-memory-mcp` (`>= 0.10.0` in `~/.local/bin/`, fixing CVEs + worktree isolation), symmetric Claude/Antigravity MCP setup, full `codegraph` removal, `rules/codebase-memory-compact.md`, `sdlc-code-intelligence` skill, prompt/verifier read-only graph integration, and headless `detect_changes` blast-radius context in `review_runner.py`. |
+| **Spec 025** | **Engram Auto Mode & Third-Party Framework Resilience** | `ai-workflow memory save` CLI adapter (bypassing `engram@engram` `updatedInput` conflict in Claude auto mode) + `review_gate.py` support + duplicate Engram cleanup; `policies/ownership.json`, `policies/tool-contracts.json`, drift/compat checks in `doctor.py`, live compat smoke suite, and third-party upgrade playbook (`gentle-ai`, `engram`, `codebase-memory-mcp`, `claude`, `agy`). |
+| **Spec 026** | **Spec Lint & Structured Review Hardening** | `ai-workflow spec lint`, `--run-verify` runner-collected evidence, `--json-schema` structured review outputs, and CLI-enforced phase transitions. |
