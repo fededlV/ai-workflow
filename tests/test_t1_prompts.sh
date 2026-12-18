@@ -314,19 +314,25 @@ else
     fail "S1.5.6: UPDATE_BLOCK check failed: '$upd_out'"
 fi
 
-# Scenario 7: Compact persona & engram rules synced to Antigravity rules/ and decoupled CLAUDE.md
+# Scenario 7: Compact persona, engram & codebase-memory rules synced to Antigravity rules/ and decoupled CLAUDE.md
 printf '# Compact Persona\nVoice rule.\n' > "$TMP_REPO/rules/persona-compact.md"
 printf '# Compact Engram\nMemory rule.\n' > "$TMP_REPO/rules/engram-compact.md"
+printf '# Compact Codebase Memory\nGraph-first rule.\n' > "$TMP_REPO/rules/codebase-memory-compact.md"
 TMP_HOME_CLEAN="$TMP_BASE/home-clean"
 mkdir -p "$TMP_HOME_CLEAN/.gemini/config/rules" "$TMP_HOME_CLEAN/.claude" "$TMP_HOME_CLEAN/.local/bin"
 if HOME="$TMP_HOME_CLEAN" AI_WORKFLOW_ROOT="$TMP_REPO" "$AI_WF" sync-links >/dev/null 2>&1; then
+    clean_mtime_before="$(stat -c %Y "$TMP_HOME_CLEAN/.claude/CLAUDE.md")"
     idem_clean="$(HOME="$TMP_HOME_CLEAN" AI_WORKFLOW_ROOT="$TMP_REPO" "$AI_WF" sync-links 2>&1 || true)"
+    clean_mtime_after="$(stat -c %Y "$TMP_HOME_CLEAN/.claude/CLAUDE.md")"
     if [ -L "$TMP_HOME_CLEAN/.gemini/config/rules/ai-workflow-01-persona.md" ] \
         && [ -L "$TMP_HOME_CLEAN/.gemini/config/rules/ai-workflow-02-engram.md" ] \
+        && [ -L "$TMP_HOME_CLEAN/.gemini/config/rules/ai-workflow-03-codebase-memory.md" ] \
         && grep -Fq "<!-- ai-workflow:persona:start -->" "$TMP_HOME_CLEAN/.claude/CLAUDE.md" \
         && grep -Fq "<!-- ai-workflow:engram:start -->" "$TMP_HOME_CLEAN/.claude/CLAUDE.md" \
-        && printf '%s\n' "$idem_clean" | grep -Fq "STATUS: OK (0 changes)"; then
-        pass "S1.5.7: compact persona/engram rules link to Antigravity, embed in clean CLAUDE.md, and are idempotent"
+        && grep -Fq "<!-- ai-workflow:codebase-memory:start -->" "$TMP_HOME_CLEAN/.claude/CLAUDE.md" \
+        && printf '%s\n' "$idem_clean" | grep -Fq "STATUS: OK (0 changes)" \
+        && [ "$clean_mtime_before" = "$clean_mtime_after" ]; then
+        pass "S1.5.7: compact persona/engram/codebase-memory rules link to Antigravity, embed in clean CLAUDE.md, and are idempotent"
     else
         fail "S1.5.7: compact rules sync assertions failed: '$idem_clean'"
     fi
@@ -340,15 +346,28 @@ for pid in architect/spec-challenge reviewer/adversarial-diff-review; do
     body="$(env -u AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve "$pid")"
     meta="$(env -u AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve "$pid" --meta)"
     case "$pid" in
-        architect/*) good="REVIEW_VERDICT: READY"; bad="REVIEW_VERDICT: NOT_READY" ;;
-        *) good="REVIEW_VERDICT: PASS"; bad="REVIEW_VERDICT: FAIL" ;;
+        architect/*) want_meta="$pid@v3"; good="REVIEW_VERDICT: READY"; bad="REVIEW_VERDICT: NOT_READY" ;;
+        *) want_meta="$pid@v4"; good="REVIEW_VERDICT: PASS"; bad="REVIEW_VERDICT: FAIL" ;;
     esac
-    if [ "$meta" != "$pid@v3" ] || ! grep -Fq "\`$good\`" <<< "$body" || ! grep -Fq "\`$bad\`" <<< "$body"; then
-        fail "S21.5: $pid lacks the verdict contract (meta=$meta)"
+    if [ "$meta" != "$want_meta" ] || ! grep -Fq "\`$good\`" <<< "$body" || ! grep -Fq "\`$bad\`" <<< "$body"; then
+        fail "S21.5: $pid lacks the verdict contract (meta=$meta, want=$want_meta)"
         verdict_ok=0
     fi
 done
-[ "$verdict_ok" -eq 1 ] && pass "S21.5: both review prompts (v3) require a final REVIEW_VERDICT line"
+[ "$verdict_ok" -eq 1 ] && pass "S21.5: both review prompts (spec-challenge@v3, adversarial-diff-review@v4) require a final REVIEW_VERDICT line"
+
+# --- S24.3c: codebase-memory prompt versions (reverse-spec@v2, health-audit@v2) ---
+cbm_prompts_ok=1
+for pair in "architect/reverse-spec:v2" "reviewer/health-audit:v2"; do
+    pid="${pair%%:*}"; ver="${pair##*:}"
+    meta="$(env -u AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve "$pid" --meta)"
+    body="$(env -u AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve "$pid")"
+    if [ "$meta" != "$pid@$ver" ] || ! grep -Fq "get_architecture" <<< "$body" || ! grep -Fq "manage_adr" <<< "$body"; then
+        fail "S24.3c: $pid failed codebase-memory v2 check (meta=$meta)"
+        cbm_prompts_ok=0
+    fi
+done
+[ "$cbm_prompts_ok" -eq 1 ] && pass "S24.3c: reverse-spec@v2 and health-audit@v2 guide read-only codebase-memory discovery and forbid manage_adr"
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

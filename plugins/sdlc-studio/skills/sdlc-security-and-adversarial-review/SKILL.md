@@ -10,8 +10,9 @@ Use this skill for Tier 2/3 verification, high-risk changes, and application sec
 ## 1. Dual-Runtime Read-Only Enforcement
 
 Reviewers MUST NEVER modify repository files or run mutating shell commands:
-- **Claude Code:** Invoke `~/.claude/agents/adversarial-verifier.md` (`tools: Read, Grep, Glob`, `disallowedTools: Write, Edit, MultiEdit, Bash`) or delegate via `ai-delegate claude --prompt-id reviewer/adversarial-diff-review` (`--permission-mode plan`).
-- **Antigravity:** Invoke `define_subagent` with `EnableWriteTools: false`, built-in read-only `jd-judge-a` / `jd-judge-b`, or delegate via `ai-delegate gemini --prompt-id reviewer/adversarial-diff-review` (`--mode plan`).
+- **Claude Code:** Subagents invoke `~/.claude/agents/adversarial-verifier.md`, enforcing the 10-tool read-only `mcp__codebase-memory__*` allowlist via `tools`/`disallowedTools` (blocking Write, Edit, MultiEdit, Bash, and the 4 mutating graph tools).
+- **Antigravity:** Subagents stay zero-write and zero-MCP via `define_subagent` (`EnableWriteTools: false`) or built-in read-only `jd-judge-a` / `jd-judge-b`.
+- **Headless `ai-delegate` (`plan` mode):** `ai-delegate claude --prompt-id reviewer/adversarial-diff-review` (`--permission-mode plan`) and `ai-delegate gemini` (`--mode plan`) run zero-MCP (`S22.1b`), consuming runner-captured `audit-r<N>.impact` when present.
 
 ## 2. Parent-Executed Verification Evidence Contract
 

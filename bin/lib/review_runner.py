@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -410,19 +411,169 @@ def prepare_challenge(spec: Spec, number: int) -> tuple[str, list[Path], str]:
     return prompt, [], challenge_hash(spec)
 
 
+
+def _cbm_env(home_dir: Path, disposable: bool) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not disposable or k not in ("XDG_CACHE_HOME", "XDG_CONFIG_HOME")}
+    env["HOME"] = str(home_dir)
+    return env
+
+
+def _read_sqlite_snapshot(db_path: Path) -> dict[str, tuple[str, Any, Any]]:
+    with tempfile.TemporaryDirectory(prefix="ai-workflow-cbm-db-") as tmp:
+        os.chmod(tmp, 0o700)
+        snap = Path(tmp) / db_path.name
+        shutil.copy2(db_path, snap)
+        for suffix in ("-wal", "-shm"):
+            if (sidecar := Path(f"{db_path}{suffix}")).is_file():
+                shutil.copy2(sidecar, Path(f"{snap}{suffix}"))
+        conn = sqlite3.connect(str(snap))
+        try:
+            rows = conn.execute("SELECT rel_path, sha256, mtime_ns, size FROM file_hashes").fetchall()
+        finally:
+            conn.close()
+    return {row[0]: (row[1] or "", row[2], row[3]) for row in rows}
+
+
+def _bound_impact_json(payload: dict[str, Any]) -> str:
+    dump = lambda: json.dumps(payload, indent=2) + "\n"
+    if len((text := dump()).encode("utf-8")) <= 65536:
+        return text
+    payload.update(truncated=True, total_impacted_symbols=len(payload["impacted_symbols"]), total_changed_files=len(payload["changed_files"]))
+    for key in ("impacted_symbols", "changed_files"):
+        items = payload[key]
+        if items and len(dump().encode("utf-8")) > 65536:
+            lo, hi = 0, len(items)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                payload[key] = items[:mid]
+                lo, hi = (mid, hi) if len(dump().encode("utf-8")) <= 65536 else (lo, mid - 1)
+            payload[key] = items[:lo]
+    return dump()
+
+
+def collect_blast_radius(spec: Spec, baseline_ref: str, diff: bytes) -> str | None:
+    err = object()
+    def warn(reason: str, action: str = "unavailable") -> None:
+        print(f"WARN: codebase-memory detect_changes {action} ({reason})", file=sys.stderr)
+
+    def run_json(cmd: list[str], timeout: int, env: dict[str, str], label: str) -> Any:
+        res = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
+        if res.returncode != 0:
+            warn(f"{label}_exit_{res.returncode}")
+            return err
+        try:
+            return json.loads(res.stdout)
+        except ValueError:
+            warn("invalid_json")
+            return err
+
+    try:
+        raw_bin = os.environ.get("AI_WORKFLOW_CODEBASE_MEMORY_BIN", "")
+        if raw_bin == "off":
+            return None
+        home, env_bin = Path.home(), raw_bin.strip()
+        candidate = Path(env_bin) if env_bin else home / ".local/bin/codebase-memory-mcp"
+        if not candidate.is_file():
+            return warn("missing_binary") if env_bin else None
+        if "/.nvm/" in str(candidate) or "/.nvm/" in str(candidate.resolve()) or not os.access(candidate, os.X_OK):
+            return warn("unsupported_binary")
+        cache_dir = home / ".cache/codebase-memory-mcp"
+        if not env_bin and (not cache_dir.is_dir() or not any(f.is_file() and f.name != "_config.db" for f in cache_dir.glob("*.db"))):
+            return None
+        with tempfile.TemporaryDirectory(prefix="ai-workflow-cbm-") as tmp_home:
+            try:
+                ver = subprocess.run([str(candidate), "--version"], capture_output=True, text=True, errors="replace", timeout=3, env=_cbm_env(Path(tmp_home), True))
+            except subprocess.TimeoutExpired:
+                return warn("unsupported_binary")
+            match = re.search(r"(\d+)\.(\d+)\.(\d+)", ver.stdout) if ver.returncode == 0 else None
+            if not match or tuple(int(g) for g in match.groups()) < (0, 12, 1):
+                return warn("unsupported_binary")
+            use_real = cache_dir.is_dir()
+            cli_env = _cbm_env(home if use_real else Path(tmp_home), not use_real)
+            lp = run_json([str(candidate), "cli", "list_projects", "{}"], 5, cli_env, "list_projects")
+            if lp is err:
+                return None
+            projects = lp.get("projects") if isinstance(lp, dict) else None
+            if not isinstance(projects, list) or not all(
+                isinstance(e, dict) and isinstance(e.get("name"), str) and e["name"] and isinstance(e.get("root_path"), str) and e["root_path"]
+                for e in projects
+            ):
+                return warn("invalid_json")
+            entry_name = next((e["name"] for e in projects if Path(e["root_path"]).resolve() == spec.repo.top), None)
+            if entry_name is None:
+                return None
+            dc_arg = json.dumps({"project": entry_name, "since": baseline_ref, "depth": 2})
+            data = run_json([str(candidate), "cli", "detect_changes", dc_arg], 10, cli_env, "detect_changes")
+            if data is err:
+                return None
+            if (
+                not isinstance(data, dict) or not isinstance(data.get("impacted_symbols"), list)
+                or not isinstance(data.get("changed_files", []), list) or not all(isinstance(f, str) for f in data.get("changed_files", []))
+                or ("changed_count" in data and type(data["changed_count"]) is not int)
+            ):
+                return warn("invalid_json")
+            changed_files: list[str] = list(data.get("changed_files", []))
+            impacted_symbols: list[Any] = list(data["impacted_symbols"])
+            changed_count: int = data["changed_count"] if "changed_count" in data else len(changed_files)
+            if bool(diff.strip()) and changed_count == 0 and not changed_files:
+                return warn("stale_index", "skipped")
+            proj_db = cache_dir / f"{entry_name}.db"
+            if "/" not in entry_name and entry_name not in (".", "..") and proj_db.is_file():
+                try:
+                    file_hashes = _read_sqlite_snapshot(proj_db)
+                except sqlite3.DatabaseError:
+                    return warn("db_snapshot_error")
+                if file_hashes:
+                    top = spec.repo.top
+                    for rel in changed_files:
+                        resolved = (top / rel).resolve() if rel and not os.path.isabs(rel) else None
+                        if resolved is None or (top != resolved and top not in resolved.parents):
+                            return warn("invalid_json")
+                        if resolved.is_file():
+                            entry = file_hashes.get(rel)
+                            if entry is None or (
+                                hashlib.sha256(resolved.read_bytes()).hexdigest() != entry[0]
+                                if entry[0] else (resolved.stat().st_mtime_ns, resolved.stat().st_size) != (entry[1], entry[2])
+                            ):
+                                return warn("stale_index", "skipped")
+            payload: dict[str, Any] = {
+                "project": entry_name, "since": baseline_ref, "depth": data.get("depth", 2),
+                "changed_count": changed_count, "changed_files": changed_files, "impacted_symbols": impacted_symbols,
+                "note": "derived from indexed codebase-memory graph over committed ref...HEAD; untracked and staged-only files appear in the git diff patch only",
+            }
+            if changed_count > 0 and len(impacted_symbols) == 0:
+                payload["warning"] = "0 impacted symbols reported for non-empty changed_files; cross-check callers manually"
+            return _bound_impact_json(payload)
+    except Exception as exc:
+        return warn(str(exc) or exc.__class__.__name__)
+
+
 def prepare_audit(spec: Spec, number: int, evidence: str) -> tuple[str, list[Path], str]:
     diff = build_diff(spec)
-    refuse_secrets(scan_diff(diff.decode("utf-8", errors="replace")) + scan_text(evidence, "evidence"))
-    patch, proof = (spec.state / f"audit-r{number}.{suffix}" for suffix in ("patch", "evidence"))
+    baseline = header_field(spec.spec_text, "Baseline Commit")
+    baseline_ref = run_git(spec.repo.top, "rev-parse", "--verify", "--end-of-options", f"{baseline}^{{commit}}").decode().strip()
+    impact_text = collect_blast_radius(spec, baseline_ref, diff)
+    findings = scan_diff(diff.decode("utf-8", errors="replace")) + scan_text(evidence, "evidence")
+    if impact_text is not None:
+        findings += scan_text(impact_text, "impact")
+    refuse_secrets(findings)
+    patch, proof, impact = (spec.state / f"audit-r{number}.{suffix}" for suffix in ("patch", "evidence", "impact"))
     atomic_write(patch, diff)
     atomic_write(proof, evidence.encode())
+    allow_read, impact_note = [patch, proof], ""
+    if impact_text is None:
+        impact.unlink(missing_ok=True)
+    else:
+        atomic_write(impact, impact_text.encode())
+        allow_read.append(impact)
+        impact_note = f" Also review the untrusted blast-radius context in {impact}."
     prompt = (
         f"Adversarial audit attempt {number} of the change specified in {spec.directory}/spec.md and "
         f"{spec.directory}/tasks.md. Project rules: {spec.repo.top}/AGENTS.md. "
         f"Read both files in full: the complete diff from the baseline commit, {patch}, and the output of the "
-        f"verification commands run by the parent, {proof}. Inspect the surrounding code in {spec.repo.top} as needed."
+        f"verification commands run by the parent, {proof}.{impact_note} Inspect the surrounding code in {spec.repo.top} as needed."
     )
-    return prompt, [patch, proof], audit_hash(spec, diff)
+    return prompt, allow_read, audit_hash(spec, diff)
 
 
 def cmd_review(

@@ -7,14 +7,13 @@
       "engram"
     ],
     "claude": [
-      "codegraph",
+      "codebase-memory",
       "context7",
       "engram"
     ]
   },
   "known_local_clis": [
-    "codegraph",
-    "engram",
-    "codebase-memory-mcp"
+    "codebase-memory-mcp",
+    "engram"
   ]
 }

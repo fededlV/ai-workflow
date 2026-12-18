@@ -52,13 +52,34 @@ REQUIRED_SKILLS = [
     "sdlc-release-and-observability",
     "sdlc-testing-strategy",
     "sdlc-orchestrator",
+    "sdlc-code-intelligence",
 ]
 
 SKILL_MAX_LINES = {
     "sdlc-model-router": 35,
     "sdlc-testing-strategy": 40,
     "sdlc-orchestrator": 55,
+    "sdlc-code-intelligence": 50,
 }
+
+CBM_READONLY_TOOLS: tuple[str, ...] = (
+    "search_graph",
+    "get_code_snippet",
+    "trace_path",
+    "detect_changes",
+    "get_architecture",
+    "query_graph",
+    "search_code",
+    "get_graph_schema",
+    "list_projects",
+    "index_status",
+)
+CBM_MUTATING_TOOLS: tuple[str, ...] = (
+    "index_repository",
+    "delete_project",
+    "manage_adr",
+    "ingest_traces",
+)
 
 RETIRED_MODEL_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"gemini-4-argon", re.IGNORECASE),
@@ -87,6 +108,25 @@ def validate_no_retired_models(targets: list[Path]) -> list[str]:
                         continue
                     matched_spans.append(span)
                     errors.append(f"{label}:{lineno}: retired model token '{m.group(0)}'")
+    return errors
+
+
+RETIRED_CODEGRAPH_RE = re.compile(r"(?<![A-Za-z0-9])codegraph(?![A-Za-z0-9])", re.IGNORECASE)
+
+
+def validate_no_retired_codegraph(targets: list[Path]) -> list[str]:
+    errors: list[str] = []
+    repo_resolved = REPO_ROOT.resolve()
+    for target in targets:
+        if not target.is_file():
+            continue
+        try:
+            label = target.resolve().relative_to(repo_resolved).as_posix()
+        except ValueError:
+            label = str(target)
+        for lineno, line in enumerate(target.read_text(encoding="utf-8").splitlines(), start=1):
+            for m in RETIRED_CODEGRAPH_RE.finditer(line):
+                errors.append(f"{label}:{lineno}: retired codegraph token '{m.group(0)}'")
     return errors
 
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$")
@@ -260,6 +300,7 @@ def validate_prompts(prompts_dir: Path) -> int:
             continue
         errors.extend(validate_prompt_file(pfile, prompts_dir))
     errors.extend(validate_no_retired_models(prompt_files))
+    errors.extend(validate_no_retired_codegraph(prompt_files))
 
     if errors:
         for err in errors:
@@ -329,11 +370,19 @@ def validate_skills(plugin_dir: Path) -> int:
     else:
         try:
             vmeta, vbody = split_frontmatter(verifier.read_text(encoding="utf-8"))
-            if vmeta.get("tools") != "Read, Grep, Glob":
-                errors.append(f"adversarial-verifier.md tools must be 'Read, Grep, Glob', got {vmeta.get('tools')!r}")
-            if vmeta.get("disallowedTools") != "Write, Edit, MultiEdit, Bash":
+            expected_tools = "Read, Grep, Glob, " + ", ".join(
+                f"mcp__codebase-memory__{t}" for t in CBM_READONLY_TOOLS
+            )
+            expected_disallowed = "Write, Edit, MultiEdit, Bash, " + ", ".join(
+                f"mcp__codebase-memory__{t}" for t in CBM_MUTATING_TOOLS
+            )
+            if vmeta.get("tools") != expected_tools:
                 errors.append(
-                    f"adversarial-verifier.md disallowedTools must be 'Write, Edit, MultiEdit, Bash', got {vmeta.get('disallowedTools')!r}"
+                    f"adversarial-verifier.md tools must be {expected_tools!r}, got {vmeta.get('tools')!r}"
+                )
+            if vmeta.get("disallowedTools") != expected_disallowed:
+                errors.append(
+                    f"adversarial-verifier.md disallowedTools must be {expected_disallowed!r}, got {vmeta.get('disallowedTools')!r}"
                 )
             if vmeta.get("enabledTools") != ["read_file", "grep_search", "find_by_name"]:
                 errors.append(f"adversarial-verifier.md enabledTools invalid: {vmeta.get('enabledTools')!r}")
@@ -379,6 +428,13 @@ def validate_skills(plugin_dir: Path) -> int:
 
     if skills_dir.is_dir():
         errors.extend(validate_no_retired_models(sorted(skills_dir.glob("*/SKILL.md"))))
+    plugin_cg_targets: list[Path] = [pjson]
+    agents_dir = plugin_dir / "agents"
+    if agents_dir.is_dir():
+        plugin_cg_targets.extend(sorted(agents_dir.glob("*.md")))
+    if skills_dir.is_dir():
+        plugin_cg_targets.extend(sorted(skills_dir.glob("*/SKILL.md")))
+    errors.extend(validate_no_retired_codegraph(plugin_cg_targets))
 
     if errors:
         for err in errors:
@@ -389,7 +445,11 @@ def validate_skills(plugin_dir: Path) -> int:
     return 0
 
 
-def validate_no_duplication(global_rules: Path, plugin_dir: Path) -> int:
+def validate_no_duplication(
+    global_rules: Path,
+    plugin_dir: Path,
+    rules_dir: Path | None = None,
+) -> int:
     if not global_rules.is_file():
         print(f"FAIL: GLOBAL_RULES.md not found: {global_rules}", file=sys.stderr)
         return 1
@@ -404,11 +464,20 @@ def validate_no_duplication(global_rules: Path, plugin_dir: Path) -> int:
         dups = sorted(global_prose & s_prose)
         for d in dups:
             errors.append(f"Duplicate prose (>=50 chars) in {sfile.parent.name}/SKILL.md: {d!r}")
+    resolved_rules_dir = rules_dir if rules_dir is not None else (REPO_ROOT / "rules")
+    if not resolved_rules_dir.is_dir():
+        print(f"FAIL: rules directory not found: {resolved_rules_dir}", file=sys.stderr)
+        return 1
+    for rfile in sorted(resolved_rules_dir.glob("*.md")):
+        r_prose = extract_prose_lines(rfile.read_text(encoding="utf-8"))
+        dups = sorted(global_prose & r_prose)
+        for d in dups:
+            errors.append(f"Duplicate prose (>=50 chars) in rules/{rfile.name}: {d!r}")
     if errors:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
-    print("PASS: zero prose duplication (>=50 chars) between GLOBAL_RULES.md and sdlc-studio skills")
+    print("PASS: zero prose duplication (>=50 chars) between GLOBAL_RULES.md, sdlc-studio skills, and rules/*.md")
     return 0
 
 
@@ -706,14 +775,44 @@ def validate_policies(policies_dir: Path) -> int:
     mcp_file = policies_dir / "mcp-allowlist.json"
     if mcp_file.is_file():
         try:
-            mdata = json.loads(mcp_file.read_text(encoding="utf-8"))
-            if not isinstance(mdata, dict) or mdata.get("schema_version") != 1:
-                errors.append("mcp-allowlist.json: schema_version must be 1")
-            agents = mdata.get("agents") if isinstance(mdata, dict) else None
-            if not isinstance(agents, dict) or not {"antigravity", "claude"}.issubset(set(agents.keys())):
-                errors.append("mcp-allowlist.json: must define agents.antigravity and agents.claude")
+            raw_mcp = mcp_file.read_text(encoding="utf-8")
+            mdata = json.loads(raw_mcp)
         except Exception as exc:
             errors.append(f"mcp-allowlist.json: invalid JSON ({exc})")
+            mdata = None
+            raw_mcp = ""
+        if mdata is not None and not isinstance(mdata, dict):
+            errors.append("mcp-allowlist.json: root must be a JSON object")
+        elif isinstance(mdata, dict):
+            if RETIRED_CODEGRAPH_RE.search(raw_mcp):
+                errors.append("mcp-allowlist.json: retired 'codegraph' reference is forbidden")
+            msv = mdata.get("schema_version")
+            if isinstance(msv, bool) or msv != 1:
+                errors.append(f"mcp-allowlist.json: schema_version must be 1 (got {msv!r})")
+
+            def _check_str_list(val: Any, field: str, required_item: str) -> None:
+                if not isinstance(val, list) or not val:
+                    errors.append(f"mcp-allowlist.json: {field} must be a non-empty list of strings")
+                    return
+                seen: set[str] = set()
+                for item in val:
+                    if not isinstance(item, str) or not item.strip():
+                        errors.append(f"mcp-allowlist.json: {field} contains empty or non-string entry {item!r}")
+                        continue
+                    if item in seen:
+                        errors.append(f"mcp-allowlist.json: {field} contains duplicate entry '{item}'")
+                    else:
+                        seen.add(item)
+                if required_item not in seen:
+                    errors.append(f"mcp-allowlist.json: {field} missing required entry '{required_item}'")
+
+            agents = mdata.get("agents")
+            if not isinstance(agents, dict) or not {"antigravity", "claude"}.issubset(set(agents.keys())):
+                errors.append("mcp-allowlist.json: must define agents.antigravity and agents.claude")
+            else:
+                _check_str_list(agents.get("antigravity"), "agents.antigravity", "codebase-memory")
+                _check_str_list(agents.get("claude"), "agents.claude", "codebase-memory")
+            _check_str_list(mdata.get("known_local_clis"), "known_local_clis", "codebase-memory-mcp")
 
     cb_file = policies_dir / "context-budgets.json"
     if cb_file.is_file():
@@ -909,6 +1008,8 @@ def validate_policies(policies_dir: Path) -> int:
                                             f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].effort invalid: {effort!r}"
                                         )
 
+    errors.extend(validate_no_retired_codegraph(sorted(policies_dir.glob("*.json"))))
+
     if errors:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
@@ -948,9 +1049,9 @@ def main() -> int:
         rc = max(rc, validate_prompts(prompts_dir))
     if run_all or args.skills:
         rc = max(rc, validate_skills(plugin_dir))
+    rules_dir = Path(os.environ.get("AI_WORKFLOW_RULES_DIR") or str(REPO_ROOT / "rules"))
     if run_all:
         active_docs: list[Path] = [REPO_ROOT / "GLOBAL_RULES.md", REPO_ROOT / "GLOSSARY.md"]
-        rules_dir = REPO_ROOT / "rules"
         if rules_dir.is_dir():
             active_docs.extend(sorted(rules_dir.glob("*.md")))
         retired_doc_errors = validate_no_retired_models(active_docs)
@@ -960,8 +1061,15 @@ def main() -> int:
             rc = 1
         else:
             print(f"PASS: zero retired model references in active docs ({len(active_docs)} files)")
+        retired_cg_errors = validate_no_retired_codegraph(active_docs)
+        if retired_cg_errors:
+            for err in retired_cg_errors:
+                print(f"FAIL: {err}", file=sys.stderr)
+            rc = 1
+        else:
+            print(f"PASS: zero retired codegraph references in active docs ({len(active_docs)} files)")
     if run_all or args.no_duplication:
-        rc = max(rc, validate_no_duplication(REPO_ROOT / "GLOBAL_RULES.md", plugin_dir))
+        rc = max(rc, validate_no_duplication(REPO_ROOT / "GLOBAL_RULES.md", plugin_dir, rules_dir))
     if run_all or args.evals:
         evals_dir = Path(os.environ.get("AI_WORKFLOW_EVALS_DIR", str(REPO_ROOT / "evals" / "prompts")))
         rc = max(rc, validate_evals(evals_dir))

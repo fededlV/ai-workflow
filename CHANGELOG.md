@@ -4,6 +4,10 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **Codebase Memory MCP migration & code intelligence (`specs/024`):**
+  - Replaced legacy graph tooling with `codebase-memory-mcp >= 0.12.1` across rules (`rules/codebase-memory-compact.md`), MCP allowlist (`policies/mcp-allowlist.json`), `sync-links`, and `verify_budgets.py`.
+  - Added 9th SDLC skill `sdlc-code-intelligence`, mechanical 10-read-only / 4-mutating tool separation in `adversarial-verifier.md`, and read-only graph-aware prompts (`adversarial-diff-review@v4`, `reverse-spec@v2`, `health-audit@v2`).
+  - Added fail-open `detect_changes` blast-radius artifact capture (`audit-r<N>.impact`) in `review_runner.py`, read-only `CODEGRAPH-RETIRED` / `CBM-HEALTH` diagnostics in `doctor.py`, and rollback-safe `ai-workflow migrate-codebase-memory`.
 - **Model routing policy & footprint hygiene (`specs/023`):**
   - Added schema-validated `policies/model-routing.json` and automatic `--tier` model/effort resolution (with Gemini effort-suffix mapping and pre-worktree retired-model fail-fast) in `bin/ai-delegate`.
   - Added `validate_no_retired_models()` regression gate in `tests/validate_schemas.py` and skill size caps plus active MCP/skill footprint checks (`--strict-footprint`) in `tests/verify_budgets.py` and `policies/context-budgets.json`.
