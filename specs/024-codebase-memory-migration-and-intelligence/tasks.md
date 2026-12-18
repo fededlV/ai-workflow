@@ -106,9 +106,9 @@
 - **Target Modules / Files:**
   - `bin/lib/review_runner.py`
 - **Acceptance Criteria:**
-  - [ ] Human inspects and applies `<patch_file>` to `bin/lib/review_runner.py` inside the sibling worktree (`git apply <patch_file>`), verifies `python3 -m py_compile bin/lib/review_runner.py`, existing `tests/test_review_runner.sh`, and `tests/test_review_gate.sh` pass GREEN, and commits `bin/lib/review_runner.py` (`<= 160` lines).
+  - [x] Human inspects and applies `<patch_file>` to `bin/lib/review_runner.py` inside the sibling worktree (`git apply <patch_file>`), verifies `python3 -m py_compile bin/lib/review_runner.py`, existing `tests/test_review_runner.sh`, and `tests/test_review_gate.sh` pass GREEN, and commits `bin/lib/review_runner.py` (`<= 160` lines).
 - **Verification Command:** `python3 -m py_compile bin/lib/review_runner.py && bash tests/test_review_runner.sh && bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T4c`: Add `S24.4a`/`S24.4b` regression tests in `tests/test_review_runner.sh`
 - **Covers Spec IDs:** `S24.4a`, `S24.4b`
