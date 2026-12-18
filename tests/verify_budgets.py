@@ -33,7 +33,7 @@ def _load_json_dict(path: Path) -> dict | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -56,6 +56,8 @@ MAX_PERSONA_LINES = 35
 MAX_PERSONA_BYTES = 1800
 MAX_ENGRAM_LINES = 55
 MAX_ENGRAM_BYTES = 3000
+MAX_CODEBASE_MEMORY_LINES = 25
+MAX_CODEBASE_MEMORY_BYTES = 1500
 
 FORBIDDEN_LEGACY = ("NO Implementation Code", "Docs Only")
 REQUIRED_MARKERS = (
@@ -172,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
     home = Path(os.environ.get("HOME", str(Path.home())))
     policies_dir = Path(os.environ.get("AI_WORKFLOW_POLICIES_DIR") or (REPO_ROOT / "policies"))
     plugin_dir = Path(os.environ.get("AI_WORKFLOW_PLUGIN_DIR") or (REPO_ROOT / "plugins" / "sdlc-studio"))
+    rules_dir = Path(os.environ.get("AI_WORKFLOW_RULES_DIR") or (REPO_ROOT / "rules"))
     budgets = load_context_budgets(policies_dir)
     max_total_global_bytes = budgets["max_global_rule_bytes"]
 
@@ -218,17 +221,28 @@ def main(argv: list[str] | None = None) -> int:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
-    # Compact rule caps (S2.1)
-    persona_src = REPO_ROOT / "rules" / "persona-compact.md"
-    engram_src = REPO_ROOT / "rules" / "engram-compact.md"
+    # Compact rule caps (S2.1 / S24.2b)
+    persona_src = rules_dir / "persona-compact.md"
+    engram_src = rules_dir / "engram-compact.md"
+    codebase_memory_src = rules_dir / "codebase-memory-compact.md"
     for label, path, max_l, max_b in (
         ("rules/persona-compact.md", persona_src, MAX_PERSONA_LINES, MAX_PERSONA_BYTES),
         ("rules/engram-compact.md", engram_src, MAX_ENGRAM_LINES, MAX_ENGRAM_BYTES),
+        (
+            "rules/codebase-memory-compact.md",
+            codebase_memory_src,
+            MAX_CODEBASE_MEMORY_LINES,
+            MAX_CODEBASE_MEMORY_BYTES,
+        ),
     ):
         if not path.is_file():
             errors.append(f"Missing {label}")
         else:
-            txt = path.read_text(encoding="utf-8")
+            try:
+                txt = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                errors.append(f"{label}: unreadable UTF-8 ({exc})")
+                continue
             lc, bc = len(txt.splitlines()), len(txt.encode("utf-8"))
             if lc > max_l:
                 errors.append(f"{label}: exceeds {max_l} lines ({lc})")

@@ -252,6 +252,196 @@ else
     fail "S24.1b: validate_schemas.py default mode failed (rc=$def_rc, stderr='$(cat "$def_err")')"
 fi
 
+# --- Section 4: S24.2a rules/codebase-memory-compact.md & rules/*.md Anti-Duplication ---
+
+CBM_RULE="$REPO_ROOT/rules/codebase-memory-compact.md"
+s24_2a_err="$TMP_DIR/s24_2a_err.txt"
+set +e
+python3 -I -B - "$CBM_RULE" 2>"$s24_2a_err" << 'PYEOF'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+assert p.is_file(), f"missing {p}"
+txt = p.read_text(encoding="utf-8")
+lc = len(txt.splitlines())
+bc = len(txt.encode("utf-8"))
+assert lc <= 25, f"exceeds 25 lines ({lc})"
+assert bc <= 1500, f"exceeds 1500 bytes ({bc})"
+assert "codegraph" not in txt.lower(), "retired codegraph token present"
+for tok in (
+    "list_projects",
+    "index_status",
+    "get_architecture",
+    "search_graph",
+    "get_code_snippet",
+    "trace_path",
+    "query_graph",
+    "detect_changes",
+    "ignore_worktrees",
+    "index_repository",
+    "manage_adr",
+    "docs/adr/",
+    "Engram",
+):
+    assert tok in txt, f"missing required token: {tok}"
+PYEOF
+s24_2a_rc=$?
+set -e
+if [ "$s24_2a_rc" -eq 0 ]; then
+    pass "S24.2a: rules/codebase-memory-compact.md exists within <=25 lines / <=1500 B and covers required protocol"
+else
+    fail "S24.2a: rules/codebase-memory-compact.md content/cap check failed ($(cat "$s24_2a_err"))"
+fi
+
+# Negative anti-duplication test: inject >=50-char GLOBAL_RULES.md prose line into temp AI_WORKFLOW_RULES_DIR
+TMP_RULES_DUP="$TMP_DIR/rules_dup"
+mkdir -p "$TMP_RULES_DUP"
+cp "$REPO_ROOT"/rules/*.md "$TMP_RULES_DUP/" 2>/dev/null || true
+DUP_LINE="$(python3 -I -B - "$REPO_ROOT/GLOBAL_RULES.md" << 'PYEOF'
+import re, sys
+from pathlib import Path
+
+for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
+    s = line.strip()
+    if not s or s.startswith("#") or s.startswith("|") or s.startswith("---") or s.startswith("```"):
+        continue
+    norm = re.sub(r"\s+", " ", s)
+    if len(norm) >= 50:
+        print(s)
+        break
+PYEOF
+)"
+printf '\n%s\n' "$DUP_LINE" >> "$TMP_RULES_DUP/codebase-memory-compact.md"
+dup_err="$TMP_DIR/dup_err.txt"
+set +e
+AI_WORKFLOW_RULES_DIR="$TMP_RULES_DUP" python3 -B "$VALIDATOR" --no-duplication >/dev/null 2>"$dup_err"
+dup_rc=$?
+set -e
+if [ "$dup_rc" -eq 1 ] && grep -Fq "codebase-memory-compact.md" "$dup_err" && grep -Fq "Duplicate prose" "$dup_err"; then
+    pass "S24.2a: validate_schemas.py --no-duplication rejects >=50-char GLOBAL_RULES.md prose in rules/*.md"
+else
+    fail "S24.2a: rules/*.md anti-duplication negative test failed (rc=$dup_rc, stderr='$(cat "$dup_err")')"
+fi
+
+# --- Section 5: S24.2b sync-links for codebase-memory-compact.md ---
+
+TMP_H_SYNC="$TMP_DIR/home_sync"
+mkdir -p "$TMP_H_SYNC"
+if HOME="$TMP_H_SYNC" "$REPO_ROOT/bin/ai-workflow" sync-links >/dev/null 2>&1; then
+    link_dst="$TMP_H_SYNC/.gemini/config/rules/ai-workflow-03-codebase-memory.md"
+    claude_dst="$TMP_H_SYNC/.claude/CLAUDE.md"
+    mtime_1="$(stat -c %Y "$claude_dst")"
+    idem_out="$(HOME="$TMP_H_SYNC" "$REPO_ROOT/bin/ai-workflow" sync-links 2>&1 || true)"
+    mtime_2="$(stat -c %Y "$claude_dst")"
+    if [ -L "$link_dst" ] \
+        && [ "$(readlink -f "$link_dst")" = "$(readlink -f "$CBM_RULE")" ] \
+        && grep -Fq "<!-- ai-workflow:codebase-memory:start -->" "$claude_dst" \
+        && grep -Fq "<!-- ai-workflow:codebase-memory:end -->" "$claude_dst" \
+        && printf '%s\n' "$idem_out" | grep -Fq "STATUS: OK (0 changes)" \
+        && [ "$mtime_1" = "$mtime_2" ]; then
+        pass "S24.2b: sync-links links ai-workflow-03-codebase-memory.md, embeds block in CLAUDE.md, and is idempotent"
+    else
+        fail "S24.2b: sync-links assertions failed (link=$(readlink -f "$link_dst" 2>/dev/null || echo none), idem='$idem_out')"
+    fi
+else
+    fail "S24.2b: sync-links failed on throwaway HOME"
+fi
+
+# --- Section 6: S24.2b verify_budgets.py Caps, AI_WORKFLOW_RULES_DIR & UnicodeDecodeError ---
+
+BUDGETS="$REPO_ROOT/tests/verify_budgets.py"
+
+assert_budget_fail() {
+    local label="$1"
+    local rules_dir="$2"
+    local expected_err="$3"
+    local err_f="$TMP_DIR/budget_err.txt"
+    local rc=0
+    set +e
+    HOME="$TMP_H_SYNC" AI_WORKFLOW_RULES_DIR="$rules_dir" python3 -B "$BUDGETS" >/dev/null 2>"$err_f"
+    rc=$?
+    set -e
+    if [ "$rc" -eq 1 ] && grep -Fq -- "$expected_err" "$err_f" && ! grep -Fq "Traceback" "$err_f"; then
+        pass "$label"
+    else
+        fail "$label (rc=$rc, expected='$expected_err', stderr='$(cat "$err_f")')"
+    fi
+}
+
+# Missing codebase-memory-compact.md
+TMP_R_MISS="$TMP_DIR/rules_miss"
+mkdir -p "$TMP_R_MISS"
+cp "$REPO_ROOT"/rules/*.md "$TMP_R_MISS/" 2>/dev/null || true
+rm -f "$TMP_R_MISS/codebase-memory-compact.md"
+assert_budget_fail \
+    "S24.2b: verify_budgets.py fails when rules/codebase-memory-compact.md is missing" \
+    "$TMP_R_MISS" \
+    "Missing rules/codebase-memory-compact.md"
+
+# >25 lines
+TMP_R_LINES="$TMP_DIR/rules_lines"
+mkdir -p "$TMP_R_LINES"
+cp "$REPO_ROOT"/rules/*.md "$TMP_R_LINES/" 2>/dev/null || true
+python3 -I -B - "$TMP_R_LINES/codebase-memory-compact.md" << 'PYEOF'
+import sys
+from pathlib import Path
+Path(sys.argv[1]).write_text("\n".join(f"line {i}" for i in range(1, 27)) + "\n", encoding="utf-8")
+PYEOF
+assert_budget_fail \
+    "S24.2b: verify_budgets.py fails when rules/codebase-memory-compact.md exceeds 25 lines" \
+    "$TMP_R_LINES" \
+    "rules/codebase-memory-compact.md: exceeds 25 lines"
+
+# >1500 UTF-8 bytes
+TMP_R_BYTES="$TMP_DIR/rules_bytes"
+mkdir -p "$TMP_R_BYTES"
+cp "$REPO_ROOT"/rules/*.md "$TMP_R_BYTES/" 2>/dev/null || true
+python3 -I -B - "$TMP_R_BYTES/codebase-memory-compact.md" << 'PYEOF'
+import sys
+from pathlib import Path
+Path(sys.argv[1]).write_text(("x" * 160 + "\n") * 10, encoding="utf-8")
+PYEOF
+assert_budget_fail \
+    "S24.2b: verify_budgets.py fails when rules/codebase-memory-compact.md exceeds 1500 bytes" \
+    "$TMP_R_BYTES" \
+    "rules/codebase-memory-compact.md: exceeds 1500 bytes"
+
+# Invalid UTF-8 bytes (UnicodeDecodeError safety)
+TMP_R_BADUTF="$TMP_DIR/rules_badutf"
+mkdir -p "$TMP_R_BADUTF"
+cp "$REPO_ROOT"/rules/*.md "$TMP_R_BADUTF/" 2>/dev/null || true
+python3 -I -B - "$TMP_R_BADUTF/codebase-memory-compact.md" << 'PYEOF'
+import sys
+from pathlib import Path
+Path(sys.argv[1]).write_bytes(b"\xff\xfe\x00invalid-utf8\n")
+PYEOF
+assert_budget_fail \
+    "S24.2b: verify_budgets.py catches UnicodeDecodeError cleanly on invalid UTF-8 rule file" \
+    "$TMP_R_BADUTF" \
+    "rules/codebase-memory-compact.md:"
+
+# Invalid UTF-8 in JSON config does not crash _load_json_dict
+TMP_H_BADJSON="$TMP_DIR/home_badjson"
+cp -a "$TMP_H_SYNC" "$TMP_H_BADJSON"
+python3 -I -B - "$TMP_H_BADJSON/.gemini/config/mcp_config.json" << 'PYEOF'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_bytes(b"\xff\xfe\x00not-utf8-json")
+PYEOF
+bj_err="$TMP_DIR/bj_err.txt"
+set +e
+HOME="$TMP_H_BADJSON" python3 -B "$BUDGETS" >/dev/null 2>"$bj_err"
+bj_rc=$?
+set -e
+if [ "$bj_rc" -eq 0 ] && ! grep -Fq "Traceback" "$bj_err"; then
+    pass "S24.2b: verify_budgets.py catches UnicodeDecodeError cleanly in JSON config loader"
+else
+    fail "S24.2b: verify_budgets.py JSON UnicodeDecodeError check failed (rc=$bj_rc, stderr='$(cat "$bj_err")')"
+fi
+
 echo ""
 echo "test_codebase_memory.sh summary: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

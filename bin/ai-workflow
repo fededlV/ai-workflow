@@ -640,6 +640,7 @@ symlink_targets: list[tuple[Path, Path]] = [
     (root / "rules" / "GEMINI.md", home / ".gemini" / "GEMINI.md"),
     (root / "rules" / "persona-compact.md", home / ".gemini" / "config" / "rules" / "ai-workflow-01-persona.md"),
     (root / "rules" / "engram-compact.md", home / ".gemini" / "config" / "rules" / "ai-workflow-02-engram.md"),
+    (root / "rules" / "codebase-memory-compact.md", home / ".gemini" / "config" / "rules" / "ai-workflow-03-codebase-memory.md"),
 ]
 
 skills_root = root / "plugins" / "sdlc-studio" / "skills"
@@ -676,6 +677,7 @@ claude_dst = home / ".claude" / "CLAUDE.md"
 COMPACT_SECTIONS: list[tuple[str, Path]] = [
     ("persona", root / "rules" / "persona-compact.md"),
     ("engram", root / "rules" / "engram-compact.md"),
+    ("codebase-memory", root / "rules" / "codebase-memory-compact.md"),
 ]
 
 

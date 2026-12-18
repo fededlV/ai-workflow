@@ -416,7 +416,11 @@ def validate_skills(plugin_dir: Path) -> int:
     return 0
 
 
-def validate_no_duplication(global_rules: Path, plugin_dir: Path) -> int:
+def validate_no_duplication(
+    global_rules: Path,
+    plugin_dir: Path,
+    rules_dir: Path | None = None,
+) -> int:
     if not global_rules.is_file():
         print(f"FAIL: GLOBAL_RULES.md not found: {global_rules}", file=sys.stderr)
         return 1
@@ -431,11 +435,20 @@ def validate_no_duplication(global_rules: Path, plugin_dir: Path) -> int:
         dups = sorted(global_prose & s_prose)
         for d in dups:
             errors.append(f"Duplicate prose (>=50 chars) in {sfile.parent.name}/SKILL.md: {d!r}")
+    resolved_rules_dir = rules_dir if rules_dir is not None else (REPO_ROOT / "rules")
+    if not resolved_rules_dir.is_dir():
+        print(f"FAIL: rules directory not found: {resolved_rules_dir}", file=sys.stderr)
+        return 1
+    for rfile in sorted(resolved_rules_dir.glob("*.md")):
+        r_prose = extract_prose_lines(rfile.read_text(encoding="utf-8"))
+        dups = sorted(global_prose & r_prose)
+        for d in dups:
+            errors.append(f"Duplicate prose (>=50 chars) in rules/{rfile.name}: {d!r}")
     if errors:
         for err in errors:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
-    print("PASS: zero prose duplication (>=50 chars) between GLOBAL_RULES.md and sdlc-studio skills")
+    print("PASS: zero prose duplication (>=50 chars) between GLOBAL_RULES.md, sdlc-studio skills, and rules/*.md")
     return 0
 
 
@@ -1007,9 +1020,9 @@ def main() -> int:
         rc = max(rc, validate_prompts(prompts_dir))
     if run_all or args.skills:
         rc = max(rc, validate_skills(plugin_dir))
+    rules_dir = Path(os.environ.get("AI_WORKFLOW_RULES_DIR") or str(REPO_ROOT / "rules"))
     if run_all:
         active_docs: list[Path] = [REPO_ROOT / "GLOBAL_RULES.md", REPO_ROOT / "GLOSSARY.md"]
-        rules_dir = REPO_ROOT / "rules"
         if rules_dir.is_dir():
             active_docs.extend(sorted(rules_dir.glob("*.md")))
         retired_doc_errors = validate_no_retired_models(active_docs)
@@ -1027,7 +1040,7 @@ def main() -> int:
         else:
             print(f"PASS: zero retired codegraph references in active docs ({len(active_docs)} files)")
     if run_all or args.no_duplication:
-        rc = max(rc, validate_no_duplication(REPO_ROOT / "GLOBAL_RULES.md", plugin_dir))
+        rc = max(rc, validate_no_duplication(REPO_ROOT / "GLOBAL_RULES.md", plugin_dir, rules_dir))
     if run_all or args.evals:
         evals_dir = Path(os.environ.get("AI_WORKFLOW_EVALS_DIR", str(REPO_ROOT / "evals" / "prompts")))
         rc = max(rc, validate_evals(evals_dir))
