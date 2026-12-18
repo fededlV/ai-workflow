@@ -85,6 +85,14 @@ class MigrationPlan(NamedTuple):
     def config_actions(self) -> list[PlannedAction]:
         return [a for a in self.actions if a.kind == "CONFIG"]
 
+    @property
+    def manual_items(self) -> list[PlannedAction]:
+        return self.manual_actions
+
+    @property
+    def needs_config_set(self) -> bool:
+        return bool(self.config_actions)
+
 
 def read_sqlite_snapshot(db_path: Path, query: str, params: tuple = ()) -> list[tuple]:
     """Copy db_path plus optional -wal/-shm sidecars into a 0o700 tempdir and execute a read-only query."""
@@ -616,6 +624,163 @@ def plan_migration(home: Path, binary: Path, repo_root: Path | None = None) -> M
     return MigrationPlan(home=home_dir, cmd_path=cmd_path, actions=tuple(actions))
 
 
+CONFIG_DB_RELS = (
+    ".cache/codebase-memory-mcp/_config.db",
+    ".cache/codebase-memory-mcp/_config.db-wal",
+    ".cache/codebase-memory-mcp/_config.db-shm",
+)
+
+
+def _mkdir_0700(root: Path, sub: Path | None = None) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    os.chmod(root, 0o700)
+    cur = root
+    for part in (sub.parts if sub is not None else ()):
+        cur = cur / part
+        cur.mkdir(exist_ok=True)
+        os.chmod(cur, 0o700)
+    return cur
+
+
+def _write_0600_bytes(dst: Path, data: bytes) -> None:
+    fd = os.open(str(dst), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    os.chmod(dst, 0o600)
+
+
+def _backup_and_manifest(plan: MigrationPlan, backup_dir: Path) -> dict[str, dict[str, object]]:
+    files_root = _mkdir_0700(_mkdir_0700(backup_dir), Path("files"))
+    entries: list[dict[str, object]] = []
+    by_rel: dict[str, dict[str, object]] = {}
+
+    def _rec(rel: str, kind: str, existed: bool, mode: int, link_target: str | None = None, sha_b: str | None = None, sha_a: str | None = None) -> None:
+        entry: dict[str, object] = {
+            "rel_path": rel, "kind": kind, "existed": existed, "mode": mode,
+            "link_target": link_target, "sha256_before": sha_b, "sha256_after": sha_a,
+        }
+        entries.append(entry)
+        by_rel[rel] = entry
+
+    for act in plan.file_actions:
+        if act.kind == "UPDATE":
+            if act.existed and act.abs_path is not None:
+                _mkdir_0700(files_root, Path(act.rel_path).parent)
+                _write_0600_bytes(files_root / act.rel_path, act.abs_path.read_bytes())
+            _rec(act.rel_path, "file", act.existed, act.original_mode, None, act.sha256_before, act.sha256_after)
+        elif act.kind == "REMOVE" and act.abs_path is not None:
+            p, mode = act.abs_path, act.abs_path.lstat().st_mode & 0o777
+            if p.is_symlink():
+                _rec(act.rel_path, "symlink", True, mode, os.readlink(p))
+            else:
+                raw = p.read_bytes()
+                _mkdir_0700(files_root, Path(act.rel_path).parent)
+                _write_0600_bytes(files_root / act.rel_path, raw)
+                _rec(act.rel_path, "file", True, mode, None, hashlib.sha256(raw).hexdigest())
+        elif act.kind == "MOVE_BACKUP" and act.abs_path is not None:
+            p = act.abs_path
+            is_sym = p.is_symlink()
+            kind = "symlink" if is_sym else ("dir" if p.is_dir() else "file")
+            _rec(act.rel_path, kind, True, p.lstat().st_mode & 0o777, os.readlink(p) if is_sym else None)
+
+    if plan.needs_config_set:
+        for rel in CONFIG_DB_RELS:
+            p = plan.home / rel
+            if p.is_file():
+                raw = p.read_bytes()
+                _mkdir_0700(files_root, Path(rel).parent)
+                _write_0600_bytes(files_root / rel, raw)
+                _rec(rel, "file", True, p.lstat().st_mode & 0o777, None, hashlib.sha256(raw).hexdigest())
+            else:
+                _rec(rel, "file", False, 0o600)
+
+    manifest = {
+        "schema_version": 1, "home": str(plan.home), "binary": plan.cmd_path,
+        "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "entries": entries,
+    }
+    _write_0600_bytes(backup_dir / "manifest.json", (json.dumps(manifest, indent=2) + "\n").encode("utf-8"))
+    return by_rel
+
+
+def _atomic_replace_checked(act: PlannedAction) -> None:
+    assert act.abs_path is not None and act.new_bytes is not None
+    target = act.abs_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{target.name}.tmp.", delete=False) as tf:
+            tmp_path = tf.name
+            tf.write(act.new_bytes)
+            tf.flush()
+        os.chmod(tmp_path, act.original_mode)
+        if act.existed:
+            if not target.is_file() or hashlib.sha256(target.read_bytes()).hexdigest() != act.sha256_before:
+                raise MigrateError(f"pre-replace TOCTOU mismatch on {act.rel_path}")
+        elif os.path.lexists(target):
+            raise MigrateError(f"pre-replace TOCTOU mismatch on {act.rel_path}: file created concurrently")
+        os.replace(tmp_path, target)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def apply_migration(home: Path, binary: Path, backup_dir: Path, repo_root: Path | None = None) -> int:
+    """Execute behavioral binary preflight, 0o700/0o600 backups, and mode-preserving atomic --apply."""
+    ok, detail = probe_cbm_binary(binary, check_list_projects=True)
+    if not ok:
+        print(f"MIGRATE_ERROR: binary preflight failed ({binary}): {detail}", file=sys.stderr)
+        return 1
+    try:
+        plan = plan_migration(home, binary, repo_root=repo_root)
+    except MigrateError as exc:
+        print(f"MIGRATE_ERROR: {exc}", file=sys.stderr)
+        return 1
+    if plan.manual_items:
+        for act in plan.manual_items:
+            print(f"MANUAL: {act.rel_path} ({act.detail})", file=sys.stderr)
+        print(f"MIGRATE_MANUAL_REQUIRED: {len(plan.manual_items)} manual item(s) block --apply", file=sys.stderr)
+        return 1
+    if not plan.file_actions and not plan.needs_config_set:
+        print("STATUS: OK (0 changes)")
+        return 0
+
+    entries_by_rel = _backup_and_manifest(plan, backup_dir)
+    files_root, applied_records = backup_dir / "files", []
+    try:
+        for act in plan.file_actions:
+            if act.kind == "UPDATE":
+                _atomic_replace_checked(act)
+                applied_records.append(entries_by_rel[act.rel_path])
+            elif act.kind == "REMOVE" and act.abs_path is not None and os.path.lexists(act.abs_path):
+                os.unlink(act.abs_path)
+                applied_records.append(entries_by_rel[act.rel_path])
+            elif act.kind == "MOVE_BACKUP" and act.abs_path is not None and os.path.lexists(act.abs_path):
+                _mkdir_0700(files_root, Path(act.rel_path).parent)
+                shutil.move(str(act.abs_path), str(files_root / act.rel_path))
+                applied_records.append(entries_by_rel[act.rel_path])
+            print(f"{act.kind}: {act.rel_path} ({act.detail})")
+        if plan.needs_config_set:
+            res = subprocess.run(
+                [plan.cmd_path, "config", "set", "ignore_worktrees", "true"],
+                capture_output=True, text=True, timeout=5, env=disposable_home_env(plan.home),
+            )
+            if res.returncode != 0:
+                raise MigrateError(f"config set ignore_worktrees true exited {res.returncode}: {(res.stderr or res.stdout).strip()}")
+            applied_records.extend(entries_by_rel[rel] for rel in CONFIG_DB_RELS)
+            print("CONFIG: .cache/codebase-memory-mcp/_config.db (ignore_worktrees=true)")
+    except (MigrateError, OSError, subprocess.TimeoutExpired) as exc:
+        print(f"MIGRATE_ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    total = len(plan.file_actions) + (1 if plan.needs_config_set else 0)
+    print(f"BACKUP: {backup_dir}\nSTATUS: OK ({total} changes)")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = parse_args(argv)
@@ -635,13 +800,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.binary is not None
         else home / ".local" / "bin" / "codebase-memory-mcp"
     )
-    _backup_dir = (
+    backup_dir = (
         Path(args.backup_dir)
         if args.backup_dir is not None
         else home / ".ai-setup-backup" / f"codebase-memory-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
     )
-    _ = _backup_dir
     repo_root = Path(__file__).resolve().parents[2]
+
+    if args.apply:
+        return apply_migration(home, binary, backup_dir, repo_root=repo_root)
 
     try:
         plan = plan_migration(home, binary, repo_root=repo_root)
@@ -649,14 +816,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"MIGRATE_ERROR: {exc}", file=sys.stderr)
         return 1
 
-    if args.dry_run:
-        probe_cbm_binary(Path(plan.cmd_path), check_list_projects=False)
-        for act in plan.actions:
-            print(f"{act.kind}: {act.rel_path} ({act.detail})")
-        return 0
-
-    print("MIGRATE_ERROR: not yet implemented", file=sys.stderr)
-    return 1
+    probe_cbm_binary(Path(plan.cmd_path), check_list_projects=False)
+    for act in plan.actions:
+        print(f"{act.kind}: {act.rel_path} ({act.detail})")
+    return 0
 
 
 if __name__ == "__main__":

@@ -203,13 +203,13 @@
   - `bin/lib/codebase_memory_migrate.py`
   - `tests/test_codebase_memory.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_codebase_memory.sh` (inside isolated `HOME="$TMP_H"` under `umask 0022`) verify:
+  - [x] RED tests in `tests/test_codebase_memory.sh` (inside isolated `HOME="$TMP_H"` under `umask 0022`) verify:
     1. `--apply` rejects missing, non-executable, `/.nvm/`, `< 0.12.1` (`0.10.0`), broken `cli list_projects`, or missing-`ignore_worktrees` `--binary`, and rejects all `MANUAL:` blockers (including unbalanced markers and post-plan remnants), with exit `1` and zero mutations.
     2. `--apply` with a `0.12.1` mock binary creates `--backup-dir` and all backup subdirectories at `0o700`, writes all backed-up files and `manifest.json` at `0o600`, preserves original target file modes (`0o600` on `.claude.json` and `0o640` on `mcp_config.json` across `os.replace`), records `Path(binary).absolute()` (tested with a symlinked binary), preserves `.gentle-ai-native-agent-ownership.json` untouched, preserves `env.NODE_ENV`, strips `codegraph-guidance` across all 12 Gentle-AI markdown files, replaces `mcp__codegraph__*` with the 10 read-only `mcp__codebase-memory__*` tools ONLY on the 3 Claude `jd-*` files while keeping `tools: []` on the 5 `review-*` files, moves `.codegraph` into `<backup_dir>/files/.codegraph`, runs `config set ignore_worktrees true`, and achieves `CODEGRAPH-RETIRED: PASS` + `CBM-HEALTH: PASS` in `doctor --global`.
     3. Immediate second `--apply` (including when `ignore_worktrees = "true"` resides in uncheckpointed `_config.db-wal`) prints `STATUS: OK (0 changes)` and exits `0` without creating a new backup directory.
-  - [ ] Implement `0o700`/`0o600` `$HOME`-relative backup writer, behavioral binary preflight, and mode-preserving `--apply` in `bin/lib/codebase_memory_migrate.py`.
+  - [x] Implement `0o700`/`0o600` `$HOME`-relative backup writer, behavioral binary preflight, and mode-preserving `--apply` in `bin/lib/codebase_memory_migrate.py`.
 - **Verification Command:** `python3 -m py_compile bin/lib/codebase_memory_migrate.py && bash tests/test_codebase_memory.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5e`: Implement `BaseException`-safe, per-target-isolated, non-clobbering `sha256_after` automatic rollback and failure-injection tests
 - **Covers Spec IDs:** `S24.5b` (TOCTOU `sha256_before`, `BaseException` + per-target-isolated `sha256_after` rollback, `_config.db`/`-wal`/`-shm` restoration)

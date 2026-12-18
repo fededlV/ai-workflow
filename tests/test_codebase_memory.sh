@@ -963,6 +963,197 @@ else
     fail "T5c: planner/--dry-run tests failed ($(cat "$t5c_err"))"
 fi
 
+# --- Section 11: T5d 0o700/0o600 Backups, Mode-Preserving Atomic --apply, Binary Preflight & Idempotency ---
+
+t5d_err="$TMP_DIR/t5d_err.txt"
+set +e
+(
+umask 0022
+python3 -I -B - "$REPO_ROOT" "$TMP_DIR/t5d" 2>"$t5d_err" << 'PYEOF'
+import hashlib, importlib.util, json, os, sqlite3, subprocess, sys
+from pathlib import Path
+
+repo_root, work_dir = Path(sys.argv[1]), Path(sys.argv[2])
+work_dir.mkdir(parents=True, exist_ok=True)
+spec = importlib.util.spec_from_file_location("codebase_memory_migrate", repo_root / "bin/lib/codebase_memory_migrate.py")
+mig = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mig)
+
+def snapshot_tree(root: Path) -> dict[str, tuple]:
+    snap: dict[str, tuple] = {}
+    for dp_s, dnames, fnames in os.walk(root, followlinks=False):
+        dp = Path(dp_s)
+        snap[f"D:{dp.relative_to(root)}"] = (os.lstat(dp).st_mode & 0o777,)
+        for name in sorted(dnames) + sorted(fnames):
+            p, rel = dp / name, str((dp / name).relative_to(root))
+            snap[(f"L:{rel}" if os.path.islink(p) else f"F:{rel}")] = (os.readlink(p),) if os.path.islink(p) else ((os.lstat(p).st_mode & 0o777, hashlib.sha256(p.read_bytes()).hexdigest()) if os.path.isfile(p) else ())
+    return snap
+
+def make_mock_cbm(path: Path, *, ver: str = "0.12.1", has_iw: bool = True, lp_out: str = '{"projects": []}', lp_rc: int = 0, executable: bool = True) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_line = "ignore_worktrees = false" if has_iw else "other_flag = true"
+    path.write_text(
+        f"#!/usr/bin/env python3\nimport os, sqlite3, sys\nfrom pathlib import Path\na = sys.argv[1:]\n"
+        f"if a == ['--version']: print('codebase-memory-mcp {ver}')\n"
+        f"elif a[:2] == ['config', 'list']: print('{cfg_line}')\n"
+        f"elif a[:2] == ['cli', 'list_projects']: print({lp_out!r}); sys.exit({lp_rc})\n"
+        f"elif a[:4] == ['config', 'set', 'ignore_worktrees', 'true']:\n"
+        f"    db = Path(os.environ['HOME']) / '.cache/codebase-memory-mcp/_config.db'\n"
+        f"    db.parent.mkdir(parents=True, exist_ok=True)\n"
+        f"    c = sqlite3.connect(str(db)); c.execute('PRAGMA journal_mode=WAL')\n"
+        f"    c.execute('CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)')\n"
+        f"    c.execute(\"INSERT OR REPLACE INTO config VALUES ('ignore_worktrees', 'true')\")\n"
+        f"    c.commit(); c.close()\nelse: sys.exit(2)\n",
+        encoding="utf-8",
+    )
+    os.chmod(path, 0o755 if executable else 0o644)
+    return path
+
+good_real_bin = make_mock_cbm(work_dir / "real-cbm-0.12.1")
+CG_BLK = "\n<!-- gentle-ai:codegraph-guidance -->\nUse codegraph_explore.\n<!-- /gentle-ai:codegraph-guidance -->\n"
+
+def build_rich_home(home: Path, target_bin: Path = good_real_bin) -> Path:
+    ag_real = work_dir / f"{home.name}_ag_agents_real"
+    for d in (home / ".claude/agents", ag_real, home / ".gemini/config/gentle-ai", home / ".gentle-ai", home / ".local/bin", home / ".codegraph"):
+        d.mkdir(parents=True, exist_ok=True)
+    os.symlink(ag_real, home / ".gemini/config/agents")
+    (home / ".codegraph/index.db").write_text("legacy-cg", encoding="utf-8")
+    (home / ".local/bin/codegraph").write_text("#!/bin/sh\n", encoding="utf-8")
+    os.chmod(home / ".local/bin/codegraph", 0o755)
+    bin_link = home / ".local/bin/codebase-memory-mcp"
+    os.symlink(target_bin, bin_link)
+    os.symlink(repo_root / "plugins/sdlc-studio/agents/adversarial-verifier.md", home / ".claude/agents/adversarial-verifier.md")
+    (home / ".claude/agents/.gentle-ai-native-agent-ownership.json").write_text('{"owner":"gentle-ai"}\n', encoding="utf-8")
+    for n in ("jd-fix-agent.md", "jd-judge-a.md", "jd-judge-b.md"):
+        (home / ".claude/agents" / n).write_text(f"---\nname: {n[:-3]}\ntools: Read, Grep, mcp__codegraph__codegraph_explore\n---\nBody.{CG_BLK}", encoding="utf-8")
+        (ag_real / n).write_text(f"---\nname: {n[:-3]}\n---\nAG body.{CG_BLK}", encoding="utf-8")
+    for n in ("review-readability.md", "review-refuter.md", "review-reliability.md", "review-security.md", "review-tests.md"):
+        (home / ".claude/agents" / n).write_text(f"---\nname: {n[:-3]}\ntools: []\n---\nDetached.{CG_BLK}", encoding="utf-8")
+    (home / ".gemini/config/gentle-ai/guidance.md").write_text(f"# Guidance\nKeep.{CG_BLK}", encoding="utf-8")
+    mcp_p = home / ".gemini/config/mcp_config.json"
+    mcp_p.write_text(json.dumps({"mcpServers": {"codegraph": {"command": "/old/cg"}, "codebase-memory": {"command": "/old/cbm", "args": ["--old"], "env": {"NODE_ENV": "production"}}}}) + "\n", encoding="utf-8")
+    os.chmod(mcp_p, 0o640)
+    cl_p = home / ".claude.json"
+    cl_p.write_text(json.dumps({"mcpServers": {"codegraph": {"command": "/old/cg"}}, "projects": {"/tmp/demo": {"mcpServers": {"codegraph": {"command": "/old/cg"}}}}}) + "\n", encoding="utf-8")
+    os.chmod(cl_p, 0o600)
+    (home / ".gentle-ai/state.json").write_text(json.dumps({"community_tools": ["engram", "codegraph"], "version": 1}) + "\n", encoding="utf-8")
+    return bin_link
+
+def run_apply(home: Path, binary: str | Path, bak: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(repo_root / "bin/ai-workflow"), "migrate-codebase-memory", "--apply", "--binary", str(binary), "--backup-dir", str(bak)],
+        capture_output=True, text=True, env={"PATH": os.environ.get("PATH", ""), "HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+
+# 1a. Binary preflight rejections (exit 1, MIGRATE_ERROR:, zero writes)
+nvm_bin = make_mock_cbm(work_dir / "fake/.nvm/versions/node/v20/bin/codebase-memory-mcp")
+nvm_link = work_dir / "symlink-to-nvm"
+os.symlink(nvm_bin, nvm_link)
+h_pre = work_dir / "home_preflight"
+build_rich_home(h_pre)
+bef_pre = snapshot_tree(h_pre)
+for label, bpath in (
+    ("missing", work_dir / "does-not-exist"), ("relative", Path("./relative-cbm")),
+    ("non_exec", make_mock_cbm(work_dir / "non-exec-cbm", executable=False)),
+    ("nvm_raw", nvm_bin), ("nvm_symlink", nvm_link),
+    ("old_ver", make_mock_cbm(work_dir / "old-cbm-0.10.0", ver="0.10.0")),
+    ("no_iw", make_mock_cbm(work_dir / "no-iw-cbm", has_iw=False)),
+    ("lp_rc1", make_mock_cbm(work_dir / "lp-fail-cbm", lp_rc=1)),
+    ("lp_badjson", make_mock_cbm(work_dir / "lp-badjson-cbm", lp_out="{bad")),
+    ("lp_nolist", make_mock_cbm(work_dir / "lp-nolist-cbm", lp_out='{"projects": "nope"}')),
+):
+    bak_pre = work_dir / f"bak_pre_{label}"
+    res = run_apply(h_pre, bpath, bak_pre)
+    assert res.returncode == 1 and "MIGRATE_ERROR:" in res.stderr and not bak_pre.exists() and bef_pre == snapshot_tree(h_pre), f"{label}: rc={res.returncode} err={res.stderr!r}"
+
+# 1b. MANUAL blockers on --apply (exit 1, MANUAL: + MIGRATE_MANUAL_REQUIRED:, zero writes)
+ext = work_dir / "external.txt"
+ext.write_text('{"mcpServers":{}}\n', encoding="utf-8")
+for label, mut in (
+    ("sym_json", lambda h: ((h / ".claude.json").unlink(), os.symlink(ext, h / ".claude.json"))),
+    ("sym_md", lambda h: os.symlink(ext, h / ".claude/agents/external.md")),
+    ("settings", lambda h: (h / ".claude/settings.json").write_text('{"mcpServers":{"codegraph":{"command":"/x"}}}', encoding="utf-8")),
+    ("unterm_md", lambda h: (h / ".claude/agents/jd-judge-a.md").write_text("---\nname: a\n---\n<!-- gentle-ai:codegraph-guidance -->\nunclosed\n", encoding="utf-8")),
+    ("dup_md", lambda h: (h / ".claude/agents/jd-judge-b.md").write_text("---\nname: b\n---\n<!-- gentle-ai:codegraph-guidance -->\n<!-- gentle-ai:codegraph-guidance -->\n<!-- /gentle-ai:codegraph-guidance -->\n", encoding="utf-8")),
+    ("ag_remnant", lambda h: (h / ".gemini/config/agents/jd-judge-a.md").write_text("---\nname: a\ntools: mcp__codegraph__search\n---\nBody.\n", encoding="utf-8")),
+    ("guid_remnant", lambda h: (h / ".gemini/config/gentle-ai/guidance.md").write_text("# Guidance\nCall mcp__codegraph__search.\n", encoding="utf-8")),
+):
+    hm = work_dir / f"home_man_{label}"
+    bm, bak_m = build_rich_home(hm), work_dir / f"bak_man_{label}"
+    mut(hm)
+    bef = snapshot_tree(hm)
+    res = run_apply(hm, bm, bak_m)
+    assert res.returncode == 1 and "MANUAL:" in res.stderr and "MIGRATE_MANUAL_REQUIRED:" in res.stderr and not bak_m.exists() and bef == snapshot_tree(hm), f"{label}: rc={res.returncode} err={res.stderr!r}"
+
+# 2. Happy-path --apply under umask 0022: 0o700/0o600 backups, preserved modes, unpinned binary, doctor PASS
+h2 = work_dir / "home_apply"
+bin2, bak2 = build_rich_home(h2), work_dir / "bak_apply"
+own_before = (h2 / ".claude/agents/.gentle-ai-native-agent-ownership.json").read_bytes()
+r2 = run_apply(h2, bin2, bak2)
+assert r2.returncode == 0 and "STATUS: OK" in r2.stdout, f"apply failed: rc={r2.returncode}\nout={r2.stdout}\nerr={r2.stderr}"
+assert (os.lstat(bak2).st_mode & 0o777) == 0o700 and (os.lstat(bak2 / "manifest.json").st_mode & 0o777) == 0o600
+entries_by_rel = {e["rel_path"]: e for e in json.loads((bak2 / "manifest.json").read_text(encoding="utf-8"))["entries"]}
+for req_rel in (".gemini/config/mcp_config.json", ".claude.json", ".gentle-ai/state.json", ".local/bin/codegraph", ".codegraph", ".cache/codebase-memory-mcp/_config.db"):
+    assert req_rel in entries_by_rel, f"manifest missing {req_rel}"
+assert entries_by_rel[".codegraph"]["kind"] == "dir"
+for dp_s, _, fnames in os.walk(bak2 / "files", followlinks=False):
+    dp = Path(dp_s)
+    rel_dp = dp.relative_to(bak2 / "files")
+    if rel_dp == Path(".codegraph") or Path(".codegraph") in rel_dp.parents:
+        continue
+    assert (os.lstat(dp).st_mode & 0o777) == 0o700, f"dir {dp} mode={oct(os.lstat(dp).st_mode & 0o777)}"
+    for fn in fnames:
+        assert (os.lstat(dp / fn).st_mode & 0o777) == 0o600, f"file {dp / fn} mode={oct(os.lstat(dp / fn).st_mode & 0o777)}"
+
+assert (os.lstat(h2 / ".claude.json").st_mode & 0o777) == 0o600 and (os.lstat(h2 / ".gemini/config/mcp_config.json").st_mode & 0o777) == 0o640
+mcp_d = json.loads((h2 / ".gemini/config/mcp_config.json").read_text(encoding="utf-8"))
+assert mcp_d["mcpServers"]["codebase-memory"] == {"command": str(bin2.absolute()), "args": [], "env": {"NODE_ENV": "production"}} and "codegraph" not in mcp_d["mcpServers"]
+cl_d = json.loads((h2 / ".claude.json").read_text(encoding="utf-8"))
+assert cl_d["mcpServers"]["codebase-memory"] == {"command": str(bin2.absolute()), "args": []} and "codegraph" not in cl_d["mcpServers"] and "codegraph" not in cl_d["projects"]["/tmp/demo"]["mcpServers"]
+assert json.loads((h2 / ".gentle-ai/state.json").read_text(encoding="utf-8")) == {"community_tools": ["engram"], "version": 1}
+assert (h2 / ".claude/agents/.gentle-ai-native-agent-ownership.json").read_bytes() == own_before
+for n in ("jd-fix-agent.md", "jd-judge-a.md", "jd-judge-b.md"):
+    cl_md, ag_md = (h2 / ".claude/agents" / n).read_text(encoding="utf-8"), (h2 / ".gemini/config/agents" / n).read_text(encoding="utf-8")
+    assert "codegraph" not in cl_md and all(f"mcp__codebase-memory__{t}" in cl_md for t in mig.CBM_READONLY_TOOLS)
+    assert "codegraph" not in ag_md and "mcp__codebase-memory__" not in ag_md
+for n in ("review-readability.md", "review-refuter.md", "review-reliability.md", "review-security.md", "review-tests.md"):
+    rev_md = (h2 / ".claude/agents" / n).read_text(encoding="utf-8")
+    assert "codegraph" not in rev_md and "tools: []" in rev_md and "mcp__codebase-memory__" not in rev_md
+assert "codegraph" not in (h2 / ".gemini/config/gentle-ai/guidance.md").read_text(encoding="utf-8")
+assert not os.path.lexists(h2 / ".codegraph") and (bak2 / "files/.codegraph/index.db").read_text(encoding="utf-8") == "legacy-cg"
+assert not os.path.lexists(h2 / ".local/bin/codegraph") and mig.read_ignore_worktrees(h2) == "true"
+
+doc_res = subprocess.run([str(repo_root / "bin/ai-workflow"), "doctor", "--global", "--json"], capture_output=True, text=True, env={"PATH": os.environ.get("PATH", ""), "HOME": str(h2), "PYTHONDONTWRITEBYTECODE": "1"})
+doc_checks = {c["id"]: c["status"] for c in json.loads(doc_res.stdout)["checks"]}
+assert doc_checks.get("CODEGRAPH-RETIRED") == "PASS" and doc_checks.get("CBM-HEALTH") == "PASS", f"doctor={doc_checks}"
+
+# 3. Immediate second --apply with ignore_worktrees='true' only in uncheckpointed _config.db-wal
+cfg_db = h2 / ".cache/codebase-memory-mcp/_config.db"
+for p in (cfg_db, Path(f"{cfg_db}-wal"), Path(f"{cfg_db}-shm")):
+    if p.exists(): p.unlink()
+conn = sqlite3.connect(str(cfg_db))
+try:
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute("INSERT INTO config VALUES ('ignore_worktrees', 'false')"); conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    conn.execute("UPDATE config SET value = 'true' WHERE key = 'ignore_worktrees'"); conn.commit()
+    assert Path(f"{cfg_db}-wal").exists(), "expected uncheckpointed _config.db-wal"
+    bak_idem = work_dir / "bak_idem"
+    r_idem = run_apply(h2, bin2, bak_idem)
+    assert r_idem.returncode == 0 and "STATUS: OK (0 changes)" in r_idem.stdout and not bak_idem.exists(), f"idem: rc={r_idem.returncode} out={r_idem.stdout!r} err={r_idem.stderr!r}"
+finally:
+    conn.close()
+PYEOF
+)
+t5d_rc=$?
+set -e
+if [ "$t5d_rc" -eq 0 ]; then
+    pass "T5d: 0o700/0o600 backups, mode-preserving atomic --apply, binary preflight, and WAL idempotency verified"
+else
+    fail "T5d: --apply tests failed ($(cat "$t5d_err"))"
+fi
+
 echo ""
 echo "test_codebase_memory.sh summary: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]
