@@ -17,13 +17,13 @@ All verification commands below use tools verified on this machine (`bash` 5.3, 
 
 Touching **any** path or domain below automatically classifies the change as **Tier 3 (Critical)**:
 
-- `GLOBAL_RULES.md`, `rules/GEMINI.md` (`~/.gemini/GEMINI.md`), `rules/claude-workflow-block.md` (`~/.claude/CLAUDE.md`) (Global agent behavioral contracts and security boundaries)
+- `GLOBAL_RULES.md`, `rules/GEMINI.md` (`~/.gemini/GEMINI.md`), `rules/claude-workflow-block.md` (`~/.claude/CLAUDE.md`), `rules/codebase-memory-compact.md` (Global agent behavioral contracts and security boundaries)
 - `install.sh` (Portable root installer writing managed symlinks and opt-in hooks into `$HOME`)
 - `bin/ai-delegate` (`~/.local/bin/ai-delegate`), `bin/ai-workflow` (`~/.local/bin/ai-workflow`), `bin/project-bootstrap` (`~/.local/bin/project-bootstrap`) (Executable CLI entrypoints and cross-agent delegation bridges)
 - `~/.gentle-ai/state.json` and Gentle-AI RDD runtime registration (`gentle-ai install` / `gentle-ai sync` / `gentle-ai review`)
 - `~/.gemini/config/mcp_config.json`, `~/.gemini/config/hooks.json`, `~/.claude/settings.json` (MCP server configurations, lifecycle hooks, permissions, and deny lists)
 - `hooks/**` (Dual-agent mechanical enforcement guards and git/CI hook scripts)
-- `bin/lib/review_gate.py`, `bin/lib/review_runner.py`, `bin/lib/engram_sync.py`, `bin/lib/secret_scan.py` (Dual-agent `Stop` review gate and the modules it imports)
+- `bin/lib/review_gate.py`, `bin/lib/review_runner.py`, `bin/lib/engram_sync.py`, `bin/lib/secret_scan.py`, `bin/lib/codebase_memory_migrate.py` (Dual-agent `Stop` review gate, migration engine, and the modules they import)
 - `policies/**` (Role-permission matrix and MCP allowlist security policies)
 - `plugins/sdlc-studio/plugin.json` (`~/.gemini/config/plugins/sdlc-studio/plugin.json`) and `plugins/sdlc-studio/agents/*.md` (Plugin manifest and subagent permission boundaries)
 
@@ -32,7 +32,7 @@ Touching **any** path or domain below automatically classifies the change as **T
 - `GLOBAL_RULES.md`: Universal engineering principles and Tier 1/2/3 governance (`<= 200` lines, `<= 24000` bytes)
 - `rules/`: Canonical workflow rule blocks (`rules/GEMINI.md`, `rules/claude-workflow-block.md`) synced via `ai-workflow sync-links`
 - `bin/`: Repo-tracked CLI scripts (`ai-workflow`, `ai-delegate`, `project-bootstrap`) symlinked into `~/.local/bin/`
-- `plugins/sdlc-studio/`: Repo-tracked plugin manifest, `adversarial-verifier` subagent, and 8 SDLC skills symlinked to Antigravity and Claude Code
+- `plugins/sdlc-studio/`: Repo-tracked plugin manifest, `adversarial-verifier` subagent, and 9 SDLC skills symlinked to Antigravity and Claude Code
 - `prompts/`: Self-optimizing versioned prompt library (`prompts/<role>/<task>.md`)
 - `templates/`: Project bootstrap templates (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `GLOSSARY.md`, `docs/adr/`, `specs/_template/`)
 - `specs/`: Change specifications (`specs/<change>/{spec.md,tasks.md,handoff.md}`)
@@ -51,6 +51,7 @@ Touching **any** path or domain below automatically classifies the change as **T
   - Modifying `~/.claude/settings.json` or `~/.gemini/config/mcp_config.json`.
 - **Never:**
   - Run live `install.sh` against the real `$HOME` from an agent (agents may only run `install.sh` with `--dry-run` or with `HOME` pointed at an isolated throwaway directory).
+  - Perform a live `ai-workflow migrate-codebase-memory --apply` against real `$HOME` that passes the guard (only `--dry-run`, throwaway-`HOME` `--apply`, or live-guard refusal tests with `--binary <nonexistent>` and a temporary `--backup-dir` are permitted).
   - Run `gentle-ai review mode enable|disable` from an agent (the RDD switch is strictly human-owned).
   - Allow auto-optimization (`Prompt Retro`) to write outside `~/.config/ai-workflow/prompts/`.
   - Allow a reviewer/verifier subagent to mutate source files.

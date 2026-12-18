@@ -20,11 +20,11 @@
   - `tests/test_codebase_memory.sh` (initial suite + registration in `tests/run_all.sh`)
   - `tests/run_all.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_codebase_memory.sh` verify `validate_schemas.py --policies` rejects `"codegraph"` in `mcp-allowlist.json`, missing `"codebase-memory"` in `agents.antigravity` or `agents.claude`, missing `"codebase-memory-mcp"` in `known_local_clis`, empty/non-string/duplicate entries, and verifies `validate_no_retired_codegraph(targets)` (`\bcodegraph(?:\b|_)`) catches `codegraph`, `codegraph_explore`, and `mcp__codegraph__foo` across isolated copies of policy, skill, agent, prompt, rule, and glossary files while excluding historical `specs/`/`docs/` and `tests/test_t1_prompts.sh`.
-  - [ ] Update `policies/mcp-allowlist.json` (`antigravity` & `claude`: `["codebase-memory", "context7", "engram"]`; `known_local_clis`: `["codebase-memory-mcp", "engram"]`), update `AGENTS.md` (`rules/codebase-memory-compact.md` and `bin/lib/codebase_memory_migrate.py` under `## High-Risk Surfaces`, `"9 SDLC skills"`, and `Never` rule for live `--apply` passing the guard), and implement schema + `validate_no_retired_codegraph` checks in `tests/validate_schemas.py`.
-  - [ ] Register `tests/test_codebase_memory.sh` in `tests/run_all.sh`; existing `test_telemetry_budgets.sh` and `test_agent_security.sh` pass GREEN.
+  - [x] RED tests in `tests/test_codebase_memory.sh` verify `validate_schemas.py --policies` rejects `"codegraph"` in `mcp-allowlist.json`, missing `"codebase-memory"` in `agents.antigravity` or `agents.claude`, missing `"codebase-memory-mcp"` in `known_local_clis`, empty/non-string/duplicate entries, and verifies `validate_no_retired_codegraph(targets)` (`\bcodegraph(?:\b|_)`) catches `codegraph`, `codegraph_explore`, and `mcp__codegraph__foo` across isolated copies of policy, skill, agent, prompt, rule, and glossary files while excluding historical `specs/`/`docs/` and `tests/test_t1_prompts.sh`.
+  - [x] Update `policies/mcp-allowlist.json` (`antigravity` & `claude`: `["codebase-memory", "context7", "engram"]`; `known_local_clis`: `["codebase-memory-mcp", "engram"]`), update `AGENTS.md` (`rules/codebase-memory-compact.md` and `bin/lib/codebase_memory_migrate.py` under `## High-Risk Surfaces`, `"9 SDLC skills"`, and `Never` rule for live `--apply` passing the guard), and implement schema + `validate_no_retired_codegraph` checks in `tests/validate_schemas.py`.
+  - [x] Register `tests/test_codebase_memory.sh` in `tests/run_all.sh`; existing `test_telemetry_budgets.sh` and `test_agent_security.sh` pass GREEN.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && bash tests/test_codebase_memory.sh && bash tests/test_telemetry_budgets.sh && bash tests/test_agent_security.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T2`: Add `rules/codebase-memory-compact.md`, extend `rules/*.md` anti-duplication, wire `sync-links`, and enforce compact caps in `tests/verify_budgets.py`
 - **Covers Spec IDs:** `S24.2a`, `S24.2b`
