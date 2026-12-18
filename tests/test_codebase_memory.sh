@@ -1154,6 +1154,229 @@ else
     fail "T5d: --apply tests failed ($(cat "$t5d_err"))"
 fi
 
+# --- Section 12: T5e BaseException-Safe, Per-Target-Isolated, Non-Clobbering Rollback ---
+
+t5e_err="$TMP_DIR/t5e_err.txt"
+set +e
+(
+umask 0022
+python3 -I -B - "$REPO_ROOT" "$TMP_DIR/t5e" 2>"$t5e_err" << 'PYEOF'
+import hashlib, importlib.util, io, json, os, signal, sqlite3, subprocess, sys
+from pathlib import Path
+from unittest import mock
+
+repo_root, work_dir = Path(sys.argv[1]), Path(sys.argv[2])
+work_dir.mkdir(parents=True, exist_ok=True)
+spec = importlib.util.spec_from_file_location("codebase_memory_migrate", repo_root / "bin/lib/codebase_memory_migrate.py")
+mig = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mig)
+
+def snapshot_tree(root: Path) -> dict[str, tuple]:
+    snap: dict[str, tuple] = {}
+    for dp_s, dnames, fnames in os.walk(root, followlinks=False):
+        dp = Path(dp_s)
+        snap[f"D:{dp.relative_to(root)}"] = (os.lstat(dp).st_mode & 0o777,)
+        for name in sorted(dnames) + sorted(fnames):
+            p, rel = dp / name, str((dp / name).relative_to(root))
+            snap[(f"L:{rel}" if os.path.islink(p) else f"F:{rel}")] = (
+                (os.readlink(p),) if os.path.islink(p)
+                else ((os.lstat(p).st_mode & 0o777, hashlib.sha256(p.read_bytes()).hexdigest()) if os.path.isfile(p) else ())
+            )
+    return snap
+
+def make_mock_cbm(path: Path, *, cfg_set_body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "#!/usr/bin/env python3\nimport os, sqlite3, sys\nfrom pathlib import Path\na = sys.argv[1:]\n"
+        "if a == ['--version']: print('codebase-memory-mcp 0.12.1')\n"
+        "elif a[:2] == ['config', 'list']: print('ignore_worktrees = false')\n"
+        "elif a[:2] == ['cli', 'list_projects']: print('{\"projects\": []}')\n"
+        "elif a[:4] == ['config', 'set', 'ignore_worktrees', 'true']:\n"
+        + cfg_set_body
+        + "else: sys.exit(2)\n",
+        encoding="utf-8",
+    )
+    os.chmod(path, 0o755)
+    return path
+
+CG_BLK = "\n<!-- gentle-ai:codegraph-guidance -->\nUse codegraph_explore.\n<!-- /gentle-ai:codegraph-guidance -->\n"
+
+def build_home(home: Path, target_bin: Path, *, cg_symlink: bool = False) -> Path:
+    ag_real = work_dir / f"{home.name}_ag_agents_real"
+    for d in (home / ".claude/agents", ag_real, home / ".gemini/config/gentle-ai", home / ".gentle-ai", home / ".local/bin", home / ".codegraph"):
+        d.mkdir(parents=True, exist_ok=True)
+    os.symlink(ag_real, home / ".gemini/config/agents")
+    (home / ".codegraph/index.db").write_text("legacy-cg", encoding="utf-8")
+    if cg_symlink:
+        os.symlink("/opt/legacy/codegraph-bin", home / ".local/bin/codegraph")
+    else:
+        (home / ".local/bin/codegraph").write_text("#!/bin/sh\necho old\n", encoding="utf-8")
+        os.chmod(home / ".local/bin/codegraph", 0o755)
+    bin_link = home / ".local/bin/codebase-memory-mcp"
+    os.symlink(target_bin, bin_link)
+    os.symlink(repo_root / "plugins/sdlc-studio/agents/adversarial-verifier.md", home / ".claude/agents/adversarial-verifier.md")
+    (home / ".claude/agents/.gentle-ai-native-agent-ownership.json").write_text('{"owner":"gentle-ai"}\n', encoding="utf-8")
+    for n in ("jd-fix-agent.md", "jd-judge-a.md", "jd-judge-b.md"):
+        (home / ".claude/agents" / n).write_text(f"---\nname: {n[:-3]}\ntools: Read, mcp__codegraph__explore\n---\nBody.{CG_BLK}", encoding="utf-8")
+        (ag_real / n).write_text(f"---\nname: {n[:-3]}\n---\nAG body.{CG_BLK}", encoding="utf-8")
+    for n in ("review-readability.md", "review-refuter.md", "review-reliability.md", "review-security.md", "review-tests.md"):
+        (home / ".claude/agents" / n).write_text(f"---\nname: {n[:-3]}\ntools: []\n---\nDetached.{CG_BLK}", encoding="utf-8")
+    (home / ".gemini/config/gentle-ai/guidance.md").write_text(f"# Guidance\nKeep.{CG_BLK}", encoding="utf-8")
+    mcp_p = home / ".gemini/config/mcp_config.json"
+    mcp_p.write_text(json.dumps({"mcpServers": {"codegraph": {"command": "/old/cg"}, "codebase-memory": {"command": "/old/cbm", "args": ["--old"]}}}) + "\n", encoding="utf-8")
+    os.chmod(mcp_p, 0o640)
+    cl_p = home / ".claude.json"
+    cl_p.write_text(json.dumps({"mcpServers": {"codegraph": {"command": "/old/cg"}}}) + "\n", encoding="utf-8")
+    os.chmod(cl_p, 0o600)
+    (home / ".gentle-ai/state.json").write_text(json.dumps({"community_tools": ["engram", "codegraph"]}) + "\n", encoding="utf-8")
+    return bin_link
+
+def invoke_apply(home: Path, binary: Path, bak: Path) -> tuple[int, str, str]:
+    out_b, err_b = io.StringIO(), io.StringIO()
+    with mock.patch.object(sys, "stdout", out_b), mock.patch.object(sys, "stderr", err_b):
+        rc = mig.apply_migration(home, binary, bak, repo_root=repo_root)
+    return rc, out_b.getvalue(), err_b.getvalue()
+
+# 1A. Existing _config.db mutated + _config.db-wal created before config set exits 1
+fail_cfg_bin = make_mock_cbm(
+    work_dir / "cbm-fail-cfg",
+    cfg_set_body=(
+        "    db = Path(os.environ['HOME']) / '.cache/codebase-memory-mcp/_config.db'\n"
+        "    db.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    c = sqlite3.connect(str(db)); c.execute('PRAGMA journal_mode=WAL')\n"
+        "    c.execute('CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)')\n"
+        "    c.execute(\"INSERT OR REPLACE INTO config VALUES ('ignore_worktrees', 'corrupted')\")\n"
+        "    c.commit()\n"
+        "    Path(f'{db}-wal').write_bytes(b'fake-wal-bytes')\n"
+        "    c.close(); sys.exit(1)\n"
+    ),
+)
+h1a = work_dir / "h1a"
+b1a, bak1a = build_home(h1a, fail_cfg_bin), work_dir / "bak1a"
+db1a = h1a / ".cache/codebase-memory-mcp/_config.db"
+db1a.parent.mkdir(parents=True, exist_ok=True)
+c1a = sqlite3.connect(str(db1a))
+c1a.execute("CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT)")
+c1a.execute("INSERT INTO config VALUES ('ignore_worktrees', 'false')")
+c1a.commit(); c1a.close()
+os.chmod(db1a, 0o640)
+bef1a = snapshot_tree(h1a)
+rc1a, _, err1a = invoke_apply(h1a, b1a, bak1a)
+assert rc1a == 1 and "MIGRATE_ROLLBACK:" in err1a and bak1a.is_dir(), f"1A: rc={rc1a} err={err1a!r}"
+assert not Path(f"{db1a}-wal").exists() and not Path(f"{db1a}-shm").exists(), "1A: sidecars not removed"
+assert snapshot_tree(h1a) == bef1a, "1A: full home tree not restored byte-identically"
+
+# 1B. Non-existent _config.db created + -wal before config set exits 1 (with symlink codegraph & newly created .claude.json)
+h1b = work_dir / "h1b"
+b1b, bak1b = build_home(h1b, fail_cfg_bin, cg_symlink=True), work_dir / "bak1b"
+(h1b / ".claude.json").unlink()
+bef1b = snapshot_tree(h1b)
+rc1b, _, err1b = invoke_apply(h1b, b1b, bak1b)
+assert rc1b == 1 and "MIGRATE_ROLLBACK:" in err1b and bak1b.is_dir(), f"1B: rc={rc1b} err={err1b!r}"
+for suffix in ("", "-wal", "-shm"):
+    assert not os.path.lexists(h1b / f".cache/codebase-memory-mcp/_config.db{suffix}"), f"1B: _config.db{suffix} left behind"
+assert not os.path.lexists(h1b / ".claude.json"), "1B: newly created .claude.json was not unlinked"
+assert os.path.islink(h1b / ".local/bin/codegraph") and os.readlink(h1b / ".local/bin/codegraph") == "/opt/legacy/codegraph-bin"
+aft1b = snapshot_tree(h1b)
+assert all(aft1b.get(k) == v for k, v in bef1b.items()), "1B: earlier targets not restored byte-identically"
+assert not any(k.startswith(("F:", "L:")) and v != () and k not in bef1b for k, v in aft1b.items()), f"1B: unexpected leftover files/symlinks: {[k for k, v in aft1b.items() if k.startswith(('F:', 'L:')) and v != () and k not in bef1b]}"
+
+# 2. Mid-apply write OSError, KeyboardInterrupt, and SIGTERM -> SystemExit(143)
+good_bin = make_mock_cbm(
+    work_dir / "cbm-good",
+    cfg_set_body=(
+        "    db = Path(os.environ['HOME']) / '.cache/codebase-memory-mcp/_config.db'\n"
+        "    db.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    c = sqlite3.connect(str(db)); c.execute('CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)')\n"
+        "    c.execute(\"INSERT OR REPLACE INTO config VALUES ('ignore_worktrees', 'true')\"); c.commit(); c.close()\n"
+    ),
+)
+orig_replace = os.replace
+for label, target_rel, exc_fn in (
+    ("oserror", ".claude.json", lambda: (_ for _ in ()).throw(OSError("disk full"))),
+    ("kbdint", ".gentle-ai/state.json", lambda: (_ for _ in ()).throw(KeyboardInterrupt())),
+    ("sigterm", ".gentle-ai/state.json", lambda: os.kill(os.getpid(), signal.SIGTERM)),
+):
+    h2, bak2 = work_dir / f"h2_{label}", work_dir / f"bak2_{label}"
+    b2 = build_home(h2, good_bin)
+    bef2 = snapshot_tree(h2)
+    orig_sig = signal.getsignal(signal.SIGTERM)
+    def _inject_replace(src, dst, _t=str(h2 / target_rel), _fn=exc_fn):
+        if str(dst) == _t and ".tmp." in str(src):
+            _fn()
+        return orig_replace(src, dst)
+    with mock.patch.object(os, "replace", side_effect=_inject_replace):
+        rc2, _, err2 = invoke_apply(h2, b2, bak2)
+    assert signal.getsignal(signal.SIGTERM) == orig_sig, f"2-{label}: SIGTERM handler not restored"
+    assert rc2 == 1 and "MIGRATE_ROLLBACK:" in err2 and bak2.is_dir(), f"2-{label}: rc={rc2} err={err2!r}"
+    if label == "sigterm":
+        assert "143" in err2, f"2-sigterm: expected 143 in {err2!r}"
+    assert snapshot_tree(h2) == bef2, f"2-{label}: home tree not restored byte-identically"
+
+# 3. Per-target rollback isolation: OSError restoring one target emits MIGRATE_ROLLBACK_FAILED and restores all others
+h3, bak3 = work_dir / "h3_iso", work_dir / "bak3_iso"
+b3 = build_home(h3, fail_cfg_bin)
+bef3 = snapshot_tree(h3)
+fail_target = str(h3 / ".gentle-ai/state.json")
+def _fail_one_restore(src, dst):
+    if str(dst) == fail_target and ".tmp." not in str(src):
+        raise OSError("simulated locked dir")
+    return orig_replace(src, dst)
+with mock.patch.object(os, "replace", side_effect=_fail_one_restore):
+    rc3, _, err3 = invoke_apply(h3, b3, bak3)
+assert rc3 == 1 and "MIGRATE_ROLLBACK:" in err3 and "MIGRATE_ROLLBACK_FAILED: .gentle-ai/state.json" in err3 and bak3.is_dir(), f"3: rc={rc3} err={err3!r}"
+aft3 = snapshot_tree(h3)
+for k, v in bef3.items():
+    if k == "F:.gentle-ai/state.json":
+        continue
+    assert aft3.get(k) == v, f"3: target {k} not restored ({aft3.get(k)} != {v})"
+
+# 4. Pre-replace TOCTOU on .claude.json: preserves concurrent edit untouched and restores mcp_config.json
+h4, bak4 = work_dir / "h4_toctou", work_dir / "bak4_toctou"
+b4 = build_home(h4, good_bin)
+bef4 = snapshot_tree(h4)
+concurrent_claude = '{"concurrent_edit": true}\n'
+orig_chmod = os.chmod
+def _toctou_chmod(path, mode):
+    orig_chmod(path, mode)
+    if ".claude.json.tmp." in str(path):
+        (h4 / ".claude.json").write_text(concurrent_claude, encoding="utf-8")
+with mock.patch.object(os, "chmod", side_effect=_toctou_chmod):
+    rc4, _, err4 = invoke_apply(h4, b4, bak4)
+assert rc4 == 1 and "MIGRATE_ROLLBACK:" in err4 and "TOCTOU" in err4 and bak4.is_dir(), f"4: rc={rc4} err={err4!r}"
+assert (h4 / ".claude.json").read_text(encoding="utf-8") == concurrent_claude, "4: concurrent .claude.json was overwritten"
+assert snapshot_tree(h4)["F:.gemini/config/mcp_config.json"] == bef4["F:.gemini/config/mcp_config.json"], "4: mcp_config.json not restored"
+
+# 5. Post-apply concurrent edit on mcp_config.json before config set failure -> MIGRATE_ROLLBACK_CONFLICT
+concurrent_mcp = '{"post_apply_concurrent": true}\n'
+conflict_bin = make_mock_cbm(
+    work_dir / "cbm-conflict",
+    cfg_set_body=(
+        f"    (Path(os.environ['HOME']) / '.gemini/config/mcp_config.json').write_text({concurrent_mcp!r}, encoding='utf-8')\n"
+        "    sys.exit(1)\n"
+    ),
+)
+h5, bak5 = work_dir / "h5_conflict", work_dir / "bak5_conflict"
+b5 = build_home(h5, conflict_bin)
+bef5 = snapshot_tree(h5)
+rc5, _, err5 = invoke_apply(h5, b5, bak5)
+assert rc5 == 1 and "MIGRATE_ROLLBACK:" in err5 and "MIGRATE_ROLLBACK_CONFLICT: .gemini/config/mcp_config.json" in err5 and bak5.is_dir(), f"5: rc={rc5} err={err5!r}"
+assert (h5 / ".gemini/config/mcp_config.json").read_text(encoding="utf-8") == concurrent_mcp, "5: concurrent post-apply edit clobbered"
+aft5 = snapshot_tree(h5)
+for k, v in bef5.items():
+    if k == "F:.gemini/config/mcp_config.json":
+        continue
+    assert aft5.get(k) == v, f"5: unconflicted target {k} not restored ({aft5.get(k)} != {v})"
+PYEOF
+)
+t5e_rc=$?
+set -e
+if [ "$t5e_rc" -eq 0 ]; then
+    pass "T5e: BaseException/SIGTERM, per-target-isolated, TOCTOU, and non-clobbering rollback verified"
+else
+    fail "T5e: rollback tests failed ($(cat "$t5e_err"))"
+fi
+
 echo ""
 echo "test_codebase_memory.sh summary: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

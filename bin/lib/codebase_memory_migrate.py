@@ -12,6 +12,7 @@ import os
 import pwd
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -728,6 +729,100 @@ def _atomic_replace_checked(act: PlannedAction) -> None:
                 pass
 
 
+def _handle_sigterm(_signum: int, _frame: object) -> None:
+    raise SystemExit(143)
+
+
+def _atomic_restore_file(src: Path, dst: Path, mode: int) -> None:
+    data = src.read_bytes()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=dst.parent, prefix=f".{dst.name}.rb.", delete=False) as tf:
+            tmp_path = tf.name
+            tf.write(data)
+            tf.flush()
+        os.chmod(tmp_path, mode)
+        os.replace(tmp_path, dst)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _rollback_applied(
+    home: Path,
+    backup_dir: Path,
+    applied_records: Sequence[Mapping[str, object]],
+    config_backup_records: Sequence[Mapping[str, object]],
+) -> None:
+    files_root = backup_dir / "files"
+    for rec in reversed(config_backup_records):
+        rel = str(rec["rel_path"])
+        target = home / rel
+        try:
+            if rec["existed"]:
+                _atomic_restore_file(files_root / rel, target, int(rec["mode"]))  # type: ignore[arg-type]
+            elif os.path.lexists(target):
+                os.unlink(target)
+        except OSError as rerr:
+            print(f"MIGRATE_ROLLBACK_FAILED: {rel} ({rerr})", file=sys.stderr)
+
+    for rec in reversed(applied_records):
+        rel = str(rec["rel_path"])
+        kind = str(rec["kind"])
+        existed = bool(rec["existed"])
+        mode = int(rec["mode"])  # type: ignore[arg-type]
+        link_target = rec.get("link_target")
+        sha_after = rec.get("sha256_after")
+        target = home / rel
+        try:
+            if kind == "dir":
+                src = files_root / rel
+                if os.path.lexists(src):
+                    if os.path.lexists(target):
+                        print(f"MIGRATE_ROLLBACK_CONFLICT: {rel}", file=sys.stderr)
+                        continue
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(src), str(target))
+            elif kind == "symlink":
+                if isinstance(link_target, str):
+                    if os.path.lexists(target):
+                        print(f"MIGRATE_ROLLBACK_CONFLICT: {rel}", file=sys.stderr)
+                        continue
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.symlink(link_target, target)
+            elif kind == "file":
+                if sha_after is not None:
+                    if existed:
+                        if target.is_file():
+                            if hashlib.sha256(target.read_bytes()).hexdigest() != sha_after:
+                                print(f"MIGRATE_ROLLBACK_CONFLICT: {rel}", file=sys.stderr)
+                                continue
+                        elif os.path.lexists(target):
+                            print(f"MIGRATE_ROLLBACK_CONFLICT: {rel}", file=sys.stderr)
+                            continue
+                        _atomic_restore_file(files_root / rel, target, mode)
+                    else:
+                        if target.is_file():
+                            if hashlib.sha256(target.read_bytes()).hexdigest() == sha_after:
+                                os.unlink(target)
+                            else:
+                                print(f"MIGRATE_ROLLBACK_CONFLICT: {rel}", file=sys.stderr)
+                        elif os.path.lexists(target):
+                            print(f"MIGRATE_ROLLBACK_CONFLICT: {rel}", file=sys.stderr)
+                else:
+                    if os.path.lexists(target):
+                        print(f"MIGRATE_ROLLBACK_CONFLICT: {rel}", file=sys.stderr)
+                        continue
+                    _atomic_restore_file(files_root / rel, target, mode)
+        except OSError as rerr:
+            print(f"MIGRATE_ROLLBACK_FAILED: {rel} ({rerr})", file=sys.stderr)
+
+
 def apply_migration(home: Path, binary: Path, backup_dir: Path, repo_root: Path | None = None) -> int:
     """Execute behavioral binary preflight, 0o700/0o600 backups, and mode-preserving atomic --apply."""
     ok, detail = probe_cbm_binary(binary, check_list_projects=True)
@@ -749,7 +844,10 @@ def apply_migration(home: Path, binary: Path, backup_dir: Path, repo_root: Path 
         return 0
 
     entries_by_rel = _backup_and_manifest(plan, backup_dir)
-    files_root, applied_records = backup_dir / "files", []
+    files_root = backup_dir / "files"
+    applied_records: list[dict[str, object]] = []
+    config_backup_records: list[dict[str, object]] = []
+    prev_sigterm = signal.signal(signal.SIGTERM, _handle_sigterm)
     try:
         for act in plan.file_actions:
             if act.kind == "UPDATE":
@@ -764,17 +862,21 @@ def apply_migration(home: Path, binary: Path, backup_dir: Path, repo_root: Path 
                 applied_records.append(entries_by_rel[act.rel_path])
             print(f"{act.kind}: {act.rel_path} ({act.detail})")
         if plan.needs_config_set:
+            config_backup_records = [entries_by_rel[rel] for rel in CONFIG_DB_RELS]
             res = subprocess.run(
                 [plan.cmd_path, "config", "set", "ignore_worktrees", "true"],
                 capture_output=True, text=True, timeout=5, env=disposable_home_env(plan.home),
             )
             if res.returncode != 0:
                 raise MigrateError(f"config set ignore_worktrees true exited {res.returncode}: {(res.stderr or res.stdout).strip()}")
-            applied_records.extend(entries_by_rel[rel] for rel in CONFIG_DB_RELS)
             print("CONFIG: .cache/codebase-memory-mcp/_config.db (ignore_worktrees=true)")
-    except (MigrateError, OSError, subprocess.TimeoutExpired) as exc:
-        print(f"MIGRATE_ERROR: {exc}", file=sys.stderr)
+    except BaseException as exc:
+        _rollback_applied(plan.home, backup_dir, applied_records, config_backup_records)
+        reason = f"SystemExit({exc.code})" if isinstance(exc, SystemExit) else (str(exc) or type(exc).__name__)
+        print(f"MIGRATE_ROLLBACK: {reason}", file=sys.stderr)
         return 1
+    finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
 
     total = len(plan.file_actions) + (1 if plan.needs_config_set else 0)
     print(f"BACKUP: {backup_dir}\nSTATUS: OK ({total} changes)")

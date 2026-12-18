@@ -220,15 +220,15 @@
   - `bin/lib/codebase_memory_migrate.py`
   - `tests/test_codebase_memory.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_codebase_memory.sh` verify all five rollback paths (`exit 1` with `MIGRATE_ROLLBACK:`):
+  - [x] RED tests in `tests/test_codebase_memory.sh` verify all five rollback paths (`exit 1` with `MIGRATE_ROLLBACK:`):
     1. **Existing `_config.db` + `-wal` failed `config set`:** Mock binary mutates an existing `_config.db` and writes `_config.db-wal` before exiting `1`; rollback restores `_config.db` byte-identically (and original mode), removes newly created `_config.db-wal`, and restores `.codegraph` + `~/.local/bin/codegraph` + all 12 Markdown & JSON files byte-identically (plus test when `_config.db` did not exist beforehand: rollback unlinks `_config.db`/`-wal`/`-shm`).
     2. **Mid-apply write `OSError` & `KeyboardInterrupt` / `SIGTERM`:** Simulated `KeyboardInterrupt` or mid-apply write `OSError` triggers full rollback restoring all earlier targets byte-identically.
     3. **Per-target rollback isolation:** If restoring one target raises `OSError` (e.g. locked directory), rollback emits `MIGRATE_ROLLBACK_FAILED: <rel_path>` and still restores all remaining targets.
     4. **Pre-replace TOCTOU:** Modifying `.claude.json` right before its `os.replace` aborts before overwriting `.claude.json`, preserves the concurrent `.claude.json` content untouched, and restores all earlier targets byte-identically.
     5. **Post-apply concurrent edit:** Modifying an already-applied file before a subsequent `config set` failure emits `MIGRATE_ROLLBACK_CONFLICT: <rel_path>`, preserves the concurrent post-apply edit, and restores all other unconflicted targets byte-identically.
-  - [ ] Implement `BaseException` / `SIGTERM` rollback wrapper, per-target `OSError` isolation, pre-replace `sha256_before` check, and non-clobbering `sha256_after` rollback in `bin/lib/codebase_memory_migrate.py`.
+  - [x] Implement `BaseException` / `SIGTERM` rollback wrapper, per-target `OSError` isolation, pre-replace `sha256_before` check, and non-clobbering `sha256_after` rollback in `bin/lib/codebase_memory_migrate.py`.
 - **Verification Command:** `python3 -m py_compile bin/lib/codebase_memory_migrate.py && bash tests/test_codebase_memory.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T6`: End-to-end integration tests across `doctor.py`, `migrate-codebase-memory`, `validate_schemas.py`, and `verify_budgets.py`
 - **Covers Spec IDs:** `S24.1b`, `S24.2b`, `S24.3b`, `S24.5a`, `S24.5b`
