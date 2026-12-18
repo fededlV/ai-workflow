@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/024-codebase-memory-migration-and-intelligence/spec.md`
 - **Tasks:** `specs/024-codebase-memory-migration-and-intelligence/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `antigravity`
 - **Created:** `2026-12-17`
 
@@ -11,9 +11,10 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`, `T2`, `T3a`, `T3b`, `T4a`, `T4b`, `T4c`, `T5a-1`, `T5a-2`, `T5b`, `T5c`, `T5d`, `T5e`, `T6`
-- **Pending Tasks:** `T7`, `T8`
-- **Prepared `T4a` Patch (for human `T4b`):** `/tmp/spec-024-t4-review-runner.tKuMTm.patch` (`bin/lib/review_runner.py`: `+155/-4`, `git apply --check` PASS, `py_compile` PASS)
+- **Completed Tasks:** `T1`, `T2`, `T3a`, `T3b`, `T4a`, `T4b`, `T4c`, `T5a-1`, `T5a-2`, `T5b`, `T5c`, `T5d`, `T5e`, `T6`, `T7`
+- **Pending Tasks:** `T8` (`Route: human-only`)
+- **Prepared `T4a` Patch (applied in `T4b` `bc01482`):** `/tmp/spec-024-t4-review-runner.tKuMTm.patch`
+- **`T7` Regression Evidence (`2026-12-18`):** Exit `0` (`=== T7 ALL PASSED ===`; `bash -n`, `py_compile`, `validate_schemas.py`, all offline `tests/test_*.sh`, throwaway-`HOME` `sync-links` + `verify_budgets.py` + `--strict-footprint` + `test_t4_skills.sh` + `test_doctor.sh` 39/39, `test_codebase_memory.sh` 45/45, `test_review_runner.sh` 40/40, `test_review_gate.sh` 102/102). Full log: `/tmp/spec-024-t7-evidence.zP3bYd.log`.
 
 ---
 

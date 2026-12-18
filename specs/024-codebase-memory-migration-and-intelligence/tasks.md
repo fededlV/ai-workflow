@@ -250,10 +250,10 @@
 - **Target Modules / Files:**
   - `specs/024-codebase-memory-migration-and-intelligence/handoff.md`
 - **Acceptance Criteria:**
-  - [ ] Full worktree-safe regression (`bash -n`, `py_compile`, `validate_schemas.py`, all offline `tests/test_*.sh`, throwaway-`HOME` `sync-links` + plain `verify_budgets.py` + `verify_budgets.py --strict-footprint` + `test_t4_skills.sh` + `test_doctor.sh`) passes `0` failures.
-  - [ ] Record concise verification summary in `handoff.md` (full log saved to `mktemp`). Commit finalized `tasks.md` (`T1`–`T7` `[x] done`) before setting `Current Phase: Verify`.
+  - [x] Full worktree-safe regression (`bash -n`, `py_compile`, `validate_schemas.py`, all offline `tests/test_*.sh`, throwaway-`HOME` `sync-links` + plain `verify_budgets.py` + `verify_budgets.py --strict-footprint` + `test_t4_skills.sh` + `test_doctor.sh`) passes `0` failures.
+  - [x] Record concise verification summary in `handoff.md` (full log saved to `mktemp`). Commit finalized `tasks.md` (`T1`–`T7` `[x] done`) before setting `Current Phase: Verify`.
 - **Verification Command:** `bash -c 'set -euo pipefail; export PYTHONDONTWRITEBYTECODE=1 AI_WORKFLOW_TELEMETRY=off AI_WORKFLOW_ENGRAM=off; bash -n bin/ai-delegate bin/ai-workflow bin/project-bootstrap install.sh; python3 -m py_compile bin/lib/doctor.py bin/lib/codebase_memory_migrate.py bin/lib/review_runner.py tests/validate_schemas.py tests/verify_budgets.py; python3 -B tests/validate_schemas.py; for t in tests/test_*.sh; do case "$t" in *test_t0_rdd_env.sh|*test_t4_skills.sh|*test_doctor.sh) continue;; esac; bash "$t"; done; TMP_H="$(mktemp -d)"; trap "rm -rf \"$TMP_H\"" EXIT; HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null; HOME="$TMP_H" python3 -B tests/verify_budgets.py; HOME="$TMP_H" python3 -B tests/verify_budgets.py --strict-footprint; HOME="$TMP_H" bash tests/test_t4_skills.sh; HOME="$TMP_H" bash tests/test_doctor.sh'`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T8`: Live `$HOME` `codebase-memory-mcp >= 0.12.1` upgrade, `codegraph` retirement, merge, and post-verify old-binary cleanup
 - **Covers Spec IDs:** `S24.6c`
