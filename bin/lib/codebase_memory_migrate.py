@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime
+import hashlib
 import json
 import os
 import pwd
@@ -16,6 +18,7 @@ import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 CBM_READONLY_TOOLS = (
     "search_graph",
@@ -40,10 +43,47 @@ MIN_CBM_VERSION = (0, 12, 1)
 CODEGRAPH_MD_RE = re.compile(
     r"<!--\s*/?gentle-ai:codegraph-guidance\s*-->|\bmcp__codegraph__[A-Za-z0-9_-]+"
 )
+GUIDANCE_MARKER_RE = re.compile(r"<!--\s*(/)?gentle-ai:codegraph-guidance\s*-->")
+CODEGRAPH_TOOL_RE = re.compile(r"\bmcp__codegraph__[A-Za-z0-9_-]+")
+CODEGRAPH_TOOL_EXACT_RE = re.compile(r"^mcp__codegraph__[A-Za-z0-9_-]+$")
 SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 CBM_REMEDIATION = "Run 'ai-workflow migrate-codebase-memory --dry-run' to inspect codebase-memory health."
 AGENT_ENV_PREFIXES = ("ANTIGRAVITY_", "CLAUDE_CODE_")
 AGENT_ENV_EXACT = frozenset({"CLAUDECODE", "AI_WORKFLOW_DELEGATED"})
+
+
+class MigrateError(Exception):
+    pass
+
+
+class PlannedAction(NamedTuple):
+    kind: str
+    rel_path: str
+    abs_path: Path | None
+    detail: str
+    existed: bool = False
+    original_mode: int = 0o600
+    sha256_before: str | None = None
+    sha256_after: str | None = None
+    new_bytes: bytes | None = None
+
+
+class MigrationPlan(NamedTuple):
+    home: Path
+    cmd_path: str
+    actions: tuple[PlannedAction, ...]
+
+    @property
+    def file_actions(self) -> list[PlannedAction]:
+        return [a for a in self.actions if a.kind in ("UPDATE", "REMOVE", "MOVE_BACKUP")]
+
+    @property
+    def manual_actions(self) -> list[PlannedAction]:
+        return [a for a in self.actions if a.kind == "MANUAL"]
+
+    @property
+    def config_actions(self) -> list[PlannedAction]:
+        return [a for a in self.actions if a.kind == "CONFIG"]
 
 
 def read_sqlite_snapshot(db_path: Path, query: str, params: tuple = ()) -> list[tuple]:
@@ -65,18 +105,43 @@ def read_sqlite_snapshot(db_path: Path, query: str, params: tuple = ()) -> list[
             conn.close()
 
 
-def collect_codegraph_remnants(home: Path, repo_root: Path | None = None) -> list[str]:
+def _is_symlink_inside_repo(path: Path, resolved_repo: Path | None) -> bool:
+    if not path.is_symlink() or resolved_repo is None:
+        return False
+    try:
+        return path.resolve().is_relative_to(resolved_repo)
+    except OSError:
+        return False
+
+
+def collect_codegraph_remnants(
+    home: Path,
+    repo_root: Path | None = None,
+    *,
+    planned_text: Mapping[Path, str] | None = None,
+    planned_removed: set[Path] | None = None,
+) -> list[str]:
     """Return human-readable hit descriptions for any retired codegraph remnants under home."""
     home_dir = Path(home)
     resolved_repo = Path(repo_root).resolve() if repo_root is not None else None
+    text_ov = planned_text or {}
+    rem_ov = planned_removed or set()
     hits: list[str] = []
 
     def _load_json_object(path: Path, label: str) -> dict | None:
-        if not path.is_file():
+        if path in text_ov:
+            raw = text_ov[path]
+        elif not path.is_file():
             return None
+        else:
+            try:
+                raw = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                hits.append(f"{label}: unreadable or corrupt JSON ({exc})")
+                return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
             hits.append(f"{label}: unreadable or corrupt JSON ({exc})")
             return None
         if not isinstance(data, dict):
@@ -124,26 +189,25 @@ def collect_codegraph_remnants(home: Path, repo_root: Path | None = None) -> lis
         if not md_dir.is_dir():
             continue
         for md_file in sorted(md_dir.glob("*.md")):
-            if md_file.is_symlink() and resolved_repo is not None:
+            if _is_symlink_inside_repo(md_file, resolved_repo):
+                continue
+            if md_file in text_ov:
+                txt = text_ov[md_file]
+            else:
+                if not md_file.is_file():
+                    continue
                 try:
-                    if md_file.resolve().is_relative_to(resolved_repo):
-                        continue
-                except OSError:
-                    pass
-            if not md_file.is_file():
-                continue
-            try:
-                txt = md_file.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as exc:
-                hits.append(f"{dir_label}/{md_file.name}: unreadable ({exc})")
-                continue
+                    txt = md_file.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError) as exc:
+                    hits.append(f"{dir_label}/{md_file.name}: unreadable ({exc})")
+                    continue
             m = CODEGRAPH_MD_RE.search(txt)
             if m:
                 hits.append(f"{dir_label}/{md_file.name}: {m.group(0)}")
 
-    if os.path.lexists(home_dir / ".local" / "bin" / "codegraph"):
+    if (home_dir / ".local" / "bin" / "codegraph") not in rem_ov and os.path.lexists(home_dir / ".local" / "bin" / "codegraph"):
         hits.append("~/.local/bin/codegraph")
-    if os.path.lexists(home_dir / ".codegraph"):
+    if (home_dir / ".codegraph") not in rem_ov and os.path.lexists(home_dir / ".codegraph"):
         hits.append("~/.codegraph")
 
     return hits
@@ -380,6 +444,178 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return args
 
 
+def _strip_codegraph_guidance(text: str) -> tuple[str, bool]:
+    depth, open_start, spans = 0, -1, []
+    for m in GUIDANCE_MARKER_RE.finditer(text):
+        if m.group(1):
+            if depth != 1: return text, False
+            depth = 0; spans.append((open_start, m.end()))
+        else:
+            if depth != 0: return text, False
+            depth, open_start = 1, m.start()
+    if depth != 0 or not spans:
+        return text, depth == 0
+    out, pos = [], 0
+    for start, end in spans:
+        if end < len(text) and text[end] == "\n": end += 1
+        if start > pos and text[start - 1] == "\n" and end < len(text) and text[end] == "\n": start -= 1
+        out.append(text[pos:start]); pos = end
+    return "".join(out) + text[pos:], True
+
+
+def _expand_cbm_tools(items: Sequence[str]) -> list[str]:
+    out, seen = [], set()
+    for tok in (r.strip() for r in items if r.strip()):
+        for e in ([f"mcp__codebase-memory__{t}" for t in CBM_READONLY_TOOLS] if CODEGRAPH_TOOL_EXACT_RE.match(tok) else [tok]):
+            if e not in seen: seen.add(e); out.append(e)
+    return out
+
+
+def _replace_claude_frontmatter_tools(text: str) -> str:
+    end_idx = text.find("\n---", 4) if text.startswith("---\n") else -1
+    if end_idx == -1 or (end_idx + 4 < len(text) and text[end_idx + 4] not in ("\n", "\r")):
+        return text
+    fm_lines, new_fm, i = text[4:end_idx].splitlines(keepends=True), [], 0
+    while i < len(fm_lines):
+        line = fm_lines[i]
+        m = re.match(r"^(\s*tools\s*:\s*)(.*?)(\r?\n?)$", line)
+        if not m: new_fm.append(line); i += 1; continue
+        prefix, val, nl = m.groups()
+        if val.strip():
+            if CODEGRAPH_TOOL_RE.search(val):
+                brk = val.strip().startswith("[") and val.strip().endswith("]")
+                joined = ", ".join(_expand_cbm_tools((val.strip()[1:-1] if brk else val).split(",")))
+                new_fm.append(f"{prefix}[{joined}]{nl}" if brk else f"{prefix}{joined}{nl}")
+            else:
+                new_fm.append(line)
+            i += 1; continue
+        j = i + 1
+        while j < len(fm_lines) and re.match(r"^\s+-\s+\S", fm_lines[j]): j += 1
+        block = fm_lines[i + 1 : j]
+        new_fm.append(line)
+        if block and any(CODEGRAPH_TOOL_RE.search(b) for b in block):
+            indent = re.match(r"^(\s*-\s+)", block[0]).group(1)  # type: ignore[union-attr]
+            new_fm.extend(f"{indent}{e}\n" for e in _expand_cbm_tools([re.sub(r"^\s*-\s+", "", b).strip() for b in block]))
+        else:
+            new_fm.extend(block)
+        i = j
+    return "---\n" + "".join(new_fm) + text[end_idx:]
+
+
+def _read_json_strict(path: Path, rel_path: str) -> tuple[bool, int, str | None, dict]:
+    if not os.path.lexists(path): return False, 0o600, None, {}
+    try:
+        raw, mode = path.read_bytes(), path.lstat().st_mode & 0o777
+        data = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise MigrateError(f"{rel_path}: unreadable, invalid UTF-8, or malformed JSON ({exc})") from exc
+    if not isinstance(data, dict): raise MigrateError(f"{rel_path}: JSON root must be an object")
+    return True, mode, hashlib.sha256(raw).hexdigest(), data
+
+
+def _upsert_cbm_mcp(data: dict, rel_path: str, cmd_path: str) -> None:
+    srv = data.setdefault("mcpServers", {})
+    if not isinstance(srv, dict): raise MigrateError(f"{rel_path}: mcpServers must be an object")
+    ex = srv.get("codebase-memory")
+    entry: dict[str, object] = {"command": cmd_path, "args": []}
+    if isinstance(ex, dict) and isinstance(ex.get("env"), dict): entry["env"] = dict(ex["env"])
+    srv["codebase-memory"] = entry; srv.pop("codegraph", None)
+
+
+def plan_migration(home: Path, binary: Path, repo_root: Path | None = None) -> MigrationPlan:
+    """Two-phase preflight planner with post-plan remnant self-verification (zero writes)."""
+    home_dir, cmd_path = Path(home), str(Path(binary).absolute())
+    resolved_repo = Path(repo_root).resolve() if repo_root is not None else None
+    actions, manual_labels = [], set()
+
+    def _add_manual(rel: str, path: Path | None, detail: str, existed: bool = False, mode: int = 0o600, sha: str | None = None) -> None:
+        manual_labels.add(f"~/{rel}")
+        actions.append(PlannedAction("MANUAL", rel, path, detail, existed, mode, sha))
+
+    def _plan_json(rel: str, mutate_fn, *, create: bool, detail: str) -> None:
+        path = home_dir / rel
+        if path.is_symlink():
+            if _is_symlink_inside_repo(path, resolved_repo): actions.append(PlannedAction("NOOP", rel, path, "repo-owned symlink"))
+            else: _add_manual(rel, path, "symlink outside repo_root")
+            return
+        if not create and not os.path.lexists(path): return
+        existed, mode, sha_b, orig = _read_json_strict(path, rel)
+        upd = copy.deepcopy(orig); mutate_fn(upd)
+        if existed and upd == orig:
+            actions.append(PlannedAction("NOOP", rel, path, "already migrated", True, mode, sha_b, sha_b))
+            return
+        nb = (json.dumps(upd, indent=2) + "\n").encode("utf-8")
+        actions.append(PlannedAction("UPDATE", rel, path, detail, existed, mode, sha_b, hashlib.sha256(nb).hexdigest(), nb))
+
+    def _mut_claude(d: dict) -> None:
+        _upsert_cbm_mcp(d, ".claude.json", cmd_path)
+        for pcfg in (d.get("projects") or {}).values() if isinstance(d.get("projects"), dict) else ():
+            if isinstance(pcfg, dict) and isinstance(pcfg.get("mcpServers"), dict): pcfg["mcpServers"].pop("codegraph", None)
+
+    def _mut_state(d: dict) -> None:
+        ct = d.get("community_tools")
+        if isinstance(ct, list) and "codegraph" in ct: d["community_tools"] = [x for x in ct if x != "codegraph"]
+        elif isinstance(ct, dict) and "codegraph" in ct: del ct["codegraph"]
+
+    _plan_json(".gemini/config/mcp_config.json", lambda d: _upsert_cbm_mcp(d, ".gemini/config/mcp_config.json", cmd_path), create=True, detail=f"set codebase-memory.command={cmd_path}, remove codegraph")
+    _plan_json(".claude.json", _mut_claude, create=True, detail=f"set codebase-memory.command={cmd_path}, remove codegraph")
+    _plan_json(".gentle-ai/state.json", _mut_state, create=False, detail="remove codegraph from community_tools")
+
+    sp = home_dir / ".claude/settings.json"
+    if os.path.lexists(sp):
+        if sp.is_symlink() and not _is_symlink_inside_repo(sp, resolved_repo):
+            _add_manual(".claude/settings.json", sp, "symlink outside repo_root")
+        elif sp.is_file():
+            sdata = _read_json_strict(sp, ".claude/settings.json")[3]
+            if isinstance(sdata.get("mcpServers"), dict) and "codegraph" in sdata["mcpServers"]:
+                _add_manual(".claude/settings.json", sp, "protected file contains mcpServers.codegraph")
+
+    for rel_dir, rewrite_tools in ((".claude/agents", True), (".gemini/config/agents", False), (".gemini/config/gentle-ai", False)):
+        md_dir = home_dir / rel_dir
+        if not md_dir.is_dir(): continue
+        ledger = md_dir / ".gentle-ai-native-agent-ownership.json"
+        if os.path.lexists(ledger):
+            actions.append(PlannedAction("NOOP", f"{rel_dir}/.gentle-ai-native-agent-ownership.json", ledger, "ownership ledger preserved"))
+        for md_file in sorted(md_dir.glob("*.md")):
+            rel = f"{rel_dir}/{md_file.name}"
+            if md_file.is_symlink():
+                if not _is_symlink_inside_repo(md_file, resolved_repo): _add_manual(rel, md_file, "symlink outside repo_root")
+                continue
+            if not md_file.is_file(): continue
+            try:
+                raw, mode = md_file.read_bytes(), md_file.lstat().st_mode & 0o777
+                text = raw.decode("utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                raise MigrateError(f"{rel}: unreadable or invalid UTF-8 ({exc})") from exc
+            sha_b = hashlib.sha256(raw).hexdigest()
+            stripped, balanced = _strip_codegraph_guidance(text)
+            if not balanced:
+                _add_manual(rel, md_file, "unbalanced codegraph-guidance markers", True, mode, sha_b)
+                continue
+            upd_text = _replace_claude_frontmatter_tools(stripped) if rewrite_tools else stripped
+            if upd_text == text:
+                actions.append(PlannedAction("NOOP", rel, md_file, "no changes", True, mode, sha_b, sha_b))
+            else:
+                nb = upd_text.encode("utf-8")
+                actions.append(PlannedAction("UPDATE", rel, md_file, "strip codegraph guidance / update tools", True, mode, sha_b, hashlib.sha256(nb).hexdigest(), nb))
+
+    for kind, rel, detail in (("REMOVE", ".local/bin/codegraph", "remove retired codegraph binary"), ("MOVE_BACKUP", ".codegraph", "move retired .codegraph directory to backup")):
+        if os.path.lexists(home_dir / rel): actions.append(PlannedAction(kind, rel, home_dir / rel, detail, True))
+    try:
+        iw = read_ignore_worktrees(home_dir)
+    except (sqlite3.DatabaseError, OSError) as exc:
+        raise MigrateError(f".cache/codebase-memory-mcp/_config.db: unreadable ({exc})") from exc
+    cfg_db = home_dir / ".cache/codebase-memory-mcp/_config.db"
+    actions.append(PlannedAction("CONFIG" if iw != "true" else "NOOP", ".cache/codebase-memory-mcp/_config.db", cfg_db, "ignore_worktrees=true"))
+
+    planned_text = {a.abs_path: a.new_bytes.decode("utf-8") for a in actions if a.kind == "UPDATE" and a.abs_path and a.new_bytes is not None}
+    planned_removed = {a.abs_path for a in actions if a.kind in ("REMOVE", "MOVE_BACKUP") and a.abs_path}
+    for hit in collect_codegraph_remnants(home_dir, repo_root=repo_root, planned_text=planned_text, planned_removed=planned_removed):
+        hit_label = hit.split(":", 1)[0].strip()
+        if hit_label not in manual_labels: _add_manual(hit_label.removeprefix("~/"), None, f"post-plan remnant: {hit}")
+    return MigrationPlan(home=home_dir, cmd_path=cmd_path, actions=tuple(actions))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     try:
         args = parse_args(argv)
@@ -394,7 +630,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(err, file=sys.stderr)
             return 1
 
-    _binary = (
+    binary = (
         Path(args.binary)
         if args.binary is not None
         else home / ".local" / "bin" / "codebase-memory-mcp"
@@ -404,10 +640,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.backup_dir is not None
         else home / ".ai-setup-backup" / f"codebase-memory-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
     )
-    _ = (_binary, _backup_dir)
+    _ = _backup_dir
+    repo_root = Path(__file__).resolve().parents[2]
+
+    try:
+        plan = plan_migration(home, binary, repo_root=repo_root)
+    except MigrateError as exc:
+        print(f"MIGRATE_ERROR: {exc}", file=sys.stderr)
+        return 1
 
     if args.dry_run:
-        print("NOOP: migrate-codebase-memory planner not yet implemented")
+        probe_cbm_binary(Path(plan.cmd_path), check_list_projects=False)
+        for act in plan.actions:
+            print(f"{act.kind}: {act.rel_path} ({act.detail})")
         return 0
 
     print("MIGRATE_ERROR: not yet implemented", file=sys.stderr)

@@ -186,13 +186,13 @@
   - `bin/lib/codebase_memory_migrate.py`
   - `tests/test_codebase_memory.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_codebase_memory.sh` verify:
+  - [x] RED tests in `tests/test_codebase_memory.sh` verify:
     1. `--dry-run` across all 12 simulated Gentle-AI markdown files, `.gentle-ai-native-agent-ownership.json` (`NOOP`), `mcp_config.json` with `env.NODE_ENV="production"` (`env` values never printed), `.claude.json` (`mcpServers` + `projects.*.mcpServers`), `state.json`, `~/.local/bin/codegraph`, and `~/.codegraph` prints planned actions (`MOVE_BACKUP` for `.codegraph`, preserving unpinned `Path(binary).absolute()` when `--binary` is a symlink) and leaves `snapshot_tree` unchanged.
     2. Malformed JSON or invalid UTF-8 (`UnicodeDecodeError`) exits `1` (`MIGRATE_ERROR:`) with zero writes.
     3. Symlinked target files, `codegraph` in `~/.claude/settings.json`, unterminated/duplicated `codegraph-guidance` markers, OR `mcp__codegraph__*` in frontmatter of `~/.gemini/config/agents/*.md` or `gentle-ai/guidance.md` (post-plan remnant self-verification) print `MANUAL:` on `--dry-run` (`0` writes).
-  - [ ] Implement two-phase preflight planner, post-plan `collect_codegraph_remnants` self-verification, and `--dry-run` in `bin/lib/codebase_memory_migrate.py`.
+  - [x] Implement two-phase preflight planner, post-plan `collect_codegraph_remnants` self-verification, and `--dry-run` in `bin/lib/codebase_memory_migrate.py`.
 - **Verification Command:** `python3 -m py_compile bin/lib/codebase_memory_migrate.py && bash tests/test_codebase_memory.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5d`: Implement `0o700`/`0o600` `$HOME`-relative backups (`manifest.json`), mode-preserving atomic `--apply`, behavioral binary preflight, and idempotency
 - **Covers Spec IDs:** `S24.5b` (`--apply` happy path, `0o700`/`0o600` backup & preserved target permissions, behavioral binary check, idempotency)
