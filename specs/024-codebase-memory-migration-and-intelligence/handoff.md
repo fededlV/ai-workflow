@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/024-codebase-memory-migration-and-intelligence/spec.md`
 - **Tasks:** `specs/024-codebase-memory-migration-and-intelligence/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete`
 - **Author Agent:** `antigravity`
 - **Created:** `2026-12-17`
 
@@ -58,6 +58,7 @@
     3. In `T5b` live-guard tests, avoid flaky `~/.claude.json` host-hash comparison during active sessions by verifying "no target read before guard" in-process (patching `open`/`Path.read_bytes`) alongside `--binary <nonexistent>` subprocess refusal checks.
     4. Strip/override `XDG_CACHE_HOME` and `XDG_CONFIG_HOME` in disposable-`HOME` binary probes and `config set` calls (tested in `T5a-2` with `XDG_CACHE_HOME` set).
     5. Minor build notes: use `git show HEAD:bin/lib/review_runner.py > "$T/rr.py"` + `py_compile` in `T4a`; use `home = Path.home()` in `S24.4a`; use in-process `unittest.mock.patch` for `T5e` failure-injection/TOCTOU tests; keep `T6` throwaway-`HOME` active MCPs `<= 5` for `--strict-footprint`; include offending env var name in Gate 1 error hint; prefer `npm uninstall -g codebase-memory-mcp` under Node `v20.19.6` in `T8` step 6 if installed via npm.
+- **Audit Round 1 (Claude `opus`, `audit-r1`, `reviewer/adversarial-diff-review@v4`): `REVIEW_VERDICT: PASS` (0 Blocking, 11 non-blocking observations).** All automated criteria `S24.1a`–`S24.6b` verified `PASS`; `S24.6c` (`T8`, `Route: human-only`) awaits human execution on live `$HOME`.
 
 ---
 
@@ -70,6 +71,7 @@
 | challenge-r3 | claude | opus | 2a89aa97-c6b2-430b-bbc8-575ec8a83fb6 | - | 2026-12-17 |
 | challenge-r4 | claude | opus | b85448a9-9576-4306-b764-8e8233488b16 | - | 2026-12-17 |
 | challenge-r5 | claude | opus | 42aa116d-3bfa-4dde-97de-18d2a5637d33 | - | 2026-12-18 |
+| audit-r1 | claude | opus | 5195130e-68ca-4c74-900d-ab326a6be40e | - | 2026-12-18 |
 
 ---
 
@@ -82,6 +84,7 @@
 | challenge-r3 | architect/spec-challenge@v3 | - | opus | - | NOT_READY |
 | challenge-r4 | architect/spec-challenge@v3 | - | opus | - | NOT_READY |
 | challenge-r5 | architect/spec-challenge@v3 | - | opus | - | READY |
+| audit-r1 | reviewer/adversarial-diff-review@v4 | - | opus | - | PASS |
 
 ---
 
