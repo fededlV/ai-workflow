@@ -170,12 +170,12 @@
   - `bin/ai-workflow`
   - `tests/test_codebase_memory.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_codebase_memory.sh` verify:
+  - [x] RED tests in `tests/test_codebase_memory.sh` verify:
     1. Missing/conflicting `--dry-run`/`--apply`, unknown flags (`--purge-codegraph-dir`), or abbreviated flags (`--app`) exit `2` (`USAGE_ERROR:`) with zero writes.
     2. **Unconditional two-gate live-`$HOME` guard + defense-in-depth:** Unit tests (injectable `real_home`, `isatty`, `env` on `check_live_home_guard`) AND CLI subprocess tests against real `$HOME` (passing `--binary "$TMP_BASE/nonexistent-cbm"` and `--backup-dir "$TMP_BASE/unused-bak"` and asserting pre/post SHA-256 of real `$HOME` config files are unchanged) confirm `--apply` exits `1` (`MIGRATE_ERROR:`) before reading any target whenever `ANTIGRAVITY_AGENT=1`, `ANTIGRAVITY_CONVERSATION_ID=x`, `CLAUDECODE=1`, `CLAUDE_CODE_ENTRYPOINT=cli`, or `AI_WORKFLOW_DELEGATED=1` is set **even with `--confirm-live-home`**, whenever `stdin` is non-TTY **even with `--confirm-live-home`**, and on a clean simulated TTY without `--confirm-live-home` (`--apply` past the guard is stubbed to exit `1` until `T5d`).
-  - [ ] Wire `migrate-codebase-memory` + help text in `bin/ai-workflow` and implement CLI + two-gate guard in `bin/lib/codebase_memory_migrate.py`.
+  - [x] Wire `migrate-codebase-memory` + help text in `bin/ai-workflow` and implement CLI + two-gate guard in `bin/lib/codebase_memory_migrate.py`.
 - **Verification Command:** `bash -n bin/ai-workflow && python3 -m py_compile bin/lib/codebase_memory_migrate.py && bash tests/test_codebase_memory.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5c`: Implement two-phase preflight planner, post-plan remnant self-verification, and zero-write `--dry-run`
 - **Covers Spec IDs:** `S24.5b` (two-phase planner, unbalanced-marker & post-plan remnant `MANUAL:` self-verification, zero-write `--dry-run`)

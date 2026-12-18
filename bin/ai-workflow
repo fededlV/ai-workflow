@@ -74,6 +74,8 @@ COMMANDS:
     prompts check-boundary <base-ref>     Verify git diff touches only prompts/**
     sync-links [--dry-run] [--force-backup] [--backup-dir <dir>] [--with-hooks]
                                           Idempotently sync repo binaries, skills, rule blocks, and (opt-in) PreToolUse/Stop hooks into $HOME
+    migrate-codebase-memory (--dry-run|--apply) [--binary <path>] [--backup-dir <dir>] [--confirm-live-home]
+                                          Migrate retired codegraph configs to codebase-memory-mcp (human-only for live $HOME)
     version | --version | -v              Print the installed ai-workflow version
     help | --help | -h                    Display this help message
 
@@ -853,6 +855,12 @@ cmd_upgrade() {
     AI_WORKFLOW_ROOT="$root" python3 -B "$script_dir/lib/upgrade.py" "$@"
 }
 
+cmd_migrate_codebase_memory() {
+    local root
+    root="$(resolve_root)"
+    AI_WORKFLOW_ROOT="$root" python3 -B "$root/bin/lib/codebase_memory_migrate.py" "$@"
+}
+
 main() {
     local cmd="${1:-help}"
     shift || true
@@ -887,6 +895,9 @@ main() {
             ;;
         sync-links)
             cmd_sync_links "$@"
+            ;;
+        migrate-codebase-memory)
+            cmd_migrate_codebase_memory "$@"
             ;;
         version|--version|-v)
             cmd_version

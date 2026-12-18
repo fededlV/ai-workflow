@@ -3,13 +3,18 @@
 
 from __future__ import annotations
 
+import argparse
+import datetime
 import json
 import os
+import pwd
 import re
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 CBM_READONLY_TOOLS = (
@@ -37,6 +42,8 @@ CODEGRAPH_MD_RE = re.compile(
 )
 SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 CBM_REMEDIATION = "Run 'ai-workflow migrate-codebase-memory --dry-run' to inspect codebase-memory health."
+AGENT_ENV_PREFIXES = ("ANTIGRAVITY_", "CLAUDE_CODE_")
+AGENT_ENV_EXACT = frozenset({"CLAUDECODE", "AI_WORKFLOW_DELEGATED"})
 
 
 def read_sqlite_snapshot(db_path: Path, query: str, params: tuple = ()) -> list[tuple]:
@@ -284,3 +291,128 @@ def check_cbm_health(home: Path) -> tuple[str, str, str]:
         return "WARN", f"codebase-memory ignore_worktrees is {iw!r} (expected 'true')", CBM_REMEDIATION
 
     return "PASS", f"codebase-memory healthy ({ag_cmd}, {detail}, ignore_worktrees=true)", ""
+
+
+def check_live_home_guard(
+    home: Path,
+    confirm_live_home: bool,
+    *,
+    real_home: Path | None = None,
+    isatty: bool | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[bool, str]:
+    """Enforce the unconditional two-gate live-$HOME agent guard before any target read."""
+    target_home = Path(home).resolve()
+    actual_home = (
+        Path(real_home).resolve()
+        if real_home is not None
+        else Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+    )
+    if target_home != actual_home:
+        return True, ""
+
+    env_map = os.environ if env is None else env
+    offending = sorted(
+        k
+        for k, v in env_map.items()
+        if v
+        and (
+            k in AGENT_ENV_EXACT
+            or any(k.startswith(prefix) for prefix in AGENT_ENV_PREFIXES)
+        )
+    )
+    tty_ok = sys.stdin.isatty() if isatty is None else bool(isatty)
+
+    reasons: list[str] = []
+    if offending:
+        reasons.append(f"agent env: {', '.join(offending)}")
+    if not tty_ok:
+        reasons.append("non-TTY stdin")
+    if reasons:
+        return (
+            False,
+            f"MIGRATE_ERROR: live $HOME --apply is human-only; agent environment or non-TTY stdin rejected ({'; '.join(reasons)})",
+        )
+
+    if not confirm_live_home:
+        return False, "MIGRATE_ERROR: pass --confirm-live-home to confirm live $HOME migration"
+
+    return True, ""
+
+
+class _MigrateArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        print(f"USAGE_ERROR: {message}", file=sys.stderr)
+        raise SystemExit(2)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = _MigrateArgumentParser(
+        prog="ai-workflow migrate-codebase-memory",
+        allow_abbrev=False,
+        description="Migrate retired codegraph configs to codebase-memory-mcp.",
+    )
+    parser.add_argument("--dry-run", action="store_true", help="Plan migration without writing files.")
+    parser.add_argument("--apply", action="store_true", help="Apply migration with backups and rollback.")
+    parser.add_argument(
+        "--binary",
+        default=None,
+        help="Path to codebase-memory-mcp binary (default: $HOME/.local/bin/codebase-memory-mcp).",
+    )
+    parser.add_argument(
+        "--backup-dir",
+        default=None,
+        help="Backup directory path (default: $HOME/.ai-setup-backup/codebase-memory-<YYYYmmdd-HHMMSS>).",
+    )
+    parser.add_argument(
+        "--confirm-live-home",
+        action="store_true",
+        help="Required human confirmation when --apply targets real $HOME on a TTY.",
+    )
+    return parser
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.dry_run == args.apply:
+        parser.error("specify exactly one of --dry-run or --apply")
+    return args
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    try:
+        args = parse_args(argv)
+    except SystemExit as exc:
+        return exc.code if isinstance(exc.code, int) else 1
+
+    home = Path(os.environ.get("HOME") or pwd.getpwuid(os.getuid()).pw_dir)
+
+    if args.apply:
+        ok, err = check_live_home_guard(home, args.confirm_live_home)
+        if not ok:
+            print(err, file=sys.stderr)
+            return 1
+
+    _binary = (
+        Path(args.binary)
+        if args.binary is not None
+        else home / ".local" / "bin" / "codebase-memory-mcp"
+    )
+    _backup_dir = (
+        Path(args.backup_dir)
+        if args.backup_dir is not None
+        else home / ".ai-setup-backup" / f"codebase-memory-{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    )
+    _ = (_binary, _backup_dir)
+
+    if args.dry_run:
+        print("NOOP: migrate-codebase-memory planner not yet implemented")
+        return 0
+
+    print("MIGRATE_ERROR: not yet implemented", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

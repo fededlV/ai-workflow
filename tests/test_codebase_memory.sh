@@ -667,6 +667,178 @@ else
     fail "T5a-1: codebase_memory_migrate.py unit check failed ($(cat "$s24_5a_unit_err"))"
 fi
 
+# --- Section 9: T5b migrate-codebase-memory CLI & Unconditional Two-Gate Live-$HOME Guard ---
+
+help_out="$TMP_DIR/help_out.txt"
+if "$REPO_ROOT/bin/ai-workflow" --help >"$help_out" 2>&1 && grep -Fq "migrate-codebase-memory" "$help_out"; then
+    pass "T5b: ai-workflow --help documents migrate-codebase-memory"
+else
+    fail "T5b: ai-workflow --help missing migrate-codebase-memory"
+fi
+
+assert_migrate_usage_err() {
+    local label="$1"
+    shift
+    local fake_home="$TMP_DIR/usage_home"
+    local unused_bak="$TMP_DIR/usage_bak"
+    mkdir -p "$fake_home"
+    rm -rf "$unused_bak"
+    local err_f="$TMP_DIR/usage_err.txt"
+    local rc=0
+    set +e
+    HOME="$fake_home" "$REPO_ROOT/bin/ai-workflow" migrate-codebase-memory "$@" --backup-dir "$unused_bak" >/dev/null 2>"$err_f"
+    rc=$?
+    set -e
+    if [ "$rc" -eq 2 ] && grep -Fq "USAGE_ERROR:" "$err_f" && [ ! -e "$unused_bak" ]; then
+        pass "$label"
+    else
+        fail "$label (rc=$rc, bak_exists=$([ -e "$unused_bak" ] && echo yes || echo no), stderr='$(cat "$err_f")')"
+    fi
+}
+
+assert_migrate_usage_err "T5b: missing --dry-run/--apply exits 2 with USAGE_ERROR"
+assert_migrate_usage_err "T5b: conflicting --dry-run --apply exits 2 with USAGE_ERROR" --dry-run --apply
+assert_migrate_usage_err "T5b: unknown flag --purge-codegraph-dir exits 2 with USAGE_ERROR" --dry-run --purge-codegraph-dir
+assert_migrate_usage_err "T5b: abbreviated flag --app exits 2 with USAGE_ERROR" --app
+
+t5b_unit_err="$TMP_DIR/t5b_unit_err.txt"
+set +e
+python3 -I -B - "$REPO_ROOT/bin/lib/codebase_memory_migrate.py" "$TMP_DIR/t5b_unit" 2>"$t5b_unit_err" << 'PYEOF'
+import builtins, importlib.util, io, os, pwd, sys
+from pathlib import Path
+from unittest import mock
+
+migrate_path = Path(sys.argv[1])
+work_dir = Path(sys.argv[2])
+work_dir.mkdir(parents=True, exist_ok=True)
+
+spec = importlib.util.spec_from_file_location("codebase_memory_migrate", migrate_path)
+mig = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mig)
+
+assert hasattr(mig, "check_live_home_guard"), "check_live_home_guard missing"
+assert hasattr(mig, "main"), "main missing"
+
+real_h = work_dir / "real_home"
+throwaway_h = work_dir / "throwaway_home"
+real_h.mkdir(parents=True, exist_ok=True)
+throwaway_h.mkdir(parents=True, exist_ok=True)
+
+# Gate 1: each agent env marker fails even with confirm_live_home=True and isatty=True
+for key, val in (
+    ("ANTIGRAVITY_AGENT", "1"),
+    ("ANTIGRAVITY_CONVERSATION_ID", "x"),
+    ("CLAUDECODE", "1"),
+    ("CLAUDE_CODE_ENTRYPOINT", "cli"),
+    ("AI_WORKFLOW_DELEGATED", "1"),
+):
+    ok, msg = mig.check_live_home_guard(
+        real_h, True, real_home=real_h, isatty=True, env={key: val}
+    )
+    assert not ok, f"Gate 1 failed to block {key}={val}"
+    assert msg.startswith("MIGRATE_ERROR:"), f"unexpected Gate 1 message: {msg!r}"
+    assert key in msg, f"Gate 1 message must name offending var {key}: {msg!r}"
+
+# Gate 1: non-TTY fails even with confirm_live_home=True and clean env
+ok, msg = mig.check_live_home_guard(real_h, True, real_home=real_h, isatty=False, env={})
+assert not ok and msg.startswith("MIGRATE_ERROR:"), f"non-TTY not blocked: ok={ok}, msg={msg!r}"
+
+# Gate 2: clean TTY without confirm_live_home fails
+ok, msg = mig.check_live_home_guard(real_h, False, real_home=real_h, isatty=True, env={})
+assert not ok and "MIGRATE_ERROR:" in msg and "--confirm-live-home" in msg, f"Gate 2 failed: ok={ok}, msg={msg!r}"
+
+# Gate 2: clean TTY with confirm_live_home passes
+ok, msg = mig.check_live_home_guard(real_h, True, real_home=real_h, isatty=True, env={})
+assert ok and msg == "", f"clean TTY + confirm should pass: ok={ok}, msg={msg!r}"
+
+# Throwaway HOME passes regardless of agent env / non-TTY / confirm
+ok, msg = mig.check_live_home_guard(
+    throwaway_h, False, real_home=real_h, isatty=False, env={"ANTIGRAVITY_AGENT": "1"}
+)
+assert ok and msg == "", f"throwaway HOME should pass: ok={ok}, msg={msg!r}"
+
+# In-process "no target read before guard" check
+os_real_home = pwd.getpwuid(os.getuid()).pw_dir
+
+def _forbid_read(*_args, **_kwargs):
+    raise AssertionError("target file read occurred before live-$HOME guard")
+
+err_buf = io.StringIO()
+with (
+    mock.patch.dict(os.environ, {"HOME": os_real_home, "ANTIGRAVITY_AGENT": "1"}, clear=True),
+    mock.patch.object(builtins, "open", side_effect=_forbid_read),
+    mock.patch.object(Path, "read_bytes", side_effect=_forbid_read),
+    mock.patch.object(Path, "read_text", side_effect=_forbid_read),
+    mock.patch.object(sys, "stderr", err_buf),
+):
+    rc = mig.main([
+        "--apply",
+        "--confirm-live-home",
+        "--binary",
+        str(work_dir / "nonexistent-cbm"),
+        "--backup-dir",
+        str(work_dir / "unused-bak"),
+    ])
+assert rc == 1, f"expected rc=1 from live guard, got {rc}"
+err_txt = err_buf.getvalue()
+assert "MIGRATE_ERROR:" in err_txt and "ANTIGRAVITY_AGENT" in err_txt, f"unexpected stderr: {err_txt!r}"
+assert not (work_dir / "unused-bak").exists(), "unused-bak was created despite Gate 1 refusal"
+PYEOF
+t5b_unit_rc=$?
+set -e
+if [ "$t5b_unit_rc" -eq 0 ]; then
+    pass "T5b: check_live_home_guard unit tests and no-read-before-guard check passed"
+else
+    fail "T5b: check_live_home_guard unit tests failed ($(cat "$t5b_unit_err"))"
+fi
+
+# Subprocess CLI refusal tests against real $HOME (never touching live configs)
+REAL_HOME="$(python3 -I -B -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
+UNUSED_BAK="$TMP_DIR/unused-bak"
+NONEXIST_CBM="$TMP_DIR/nonexistent-cbm"
+
+for env_pair in \
+    "ANTIGRAVITY_AGENT=1" \
+    "ANTIGRAVITY_CONVERSATION_ID=x" \
+    "CLAUDECODE=1" \
+    "CLAUDE_CODE_ENTRYPOINT=cli" \
+    "AI_WORKFLOW_DELEGATED=1"; do
+    env_key="${env_pair%%=*}"
+    rm -rf "$UNUSED_BAK"
+    sub_err="$TMP_DIR/sub_err_${env_key}.txt"
+    rc=0
+    set +e
+    env -i PATH="$PATH" HOME="$REAL_HOME" "$env_pair" \
+        "$REPO_ROOT/bin/ai-workflow" migrate-codebase-memory \
+        --apply --confirm-live-home \
+        --binary "$NONEXIST_CBM" \
+        --backup-dir "$UNUSED_BAK" </dev/null >/dev/null 2>"$sub_err"
+    rc=$?
+    set -e
+    if [ "$rc" -eq 1 ] && grep -Fq "MIGRATE_ERROR:" "$sub_err" && grep -Fq "$env_key" "$sub_err" && [ ! -e "$UNUSED_BAK" ]; then
+        pass "T5b: live \$HOME --apply refused under $env_pair (rc=1, var named, no backup dir)"
+    else
+        fail "T5b: live \$HOME --apply refusal failed for $env_pair (rc=$rc, bak=$([ -e "$UNUSED_BAK" ] && echo yes || echo no), stderr='$(cat "$sub_err")')"
+    fi
+done
+
+rm -rf "$UNUSED_BAK"
+nontty_err="$TMP_DIR/sub_err_nontty.txt"
+rc=0
+set +e
+env -i PATH="$PATH" HOME="$REAL_HOME" \
+    "$REPO_ROOT/bin/ai-workflow" migrate-codebase-memory \
+    --apply --confirm-live-home \
+    --binary "$NONEXIST_CBM" \
+    --backup-dir "$UNUSED_BAK" </dev/null >/dev/null 2>"$nontty_err"
+rc=$?
+set -e
+if [ "$rc" -eq 1 ] && grep -Fq "MIGRATE_ERROR:" "$nontty_err" && [ ! -e "$UNUSED_BAK" ]; then
+    pass "T5b: live \$HOME --apply refused on non-TTY stdin with clean env (rc=1, no backup dir)"
+else
+    fail "T5b: live \$HOME --apply non-TTY refusal failed (rc=$rc, bak=$([ -e "$UNUSED_BAK" ] && echo yes || echo no), stderr='$(cat "$nontty_err")')"
+fi
+
 echo ""
 echo "test_codebase_memory.sh summary: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]
