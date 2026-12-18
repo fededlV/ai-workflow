@@ -93,10 +93,10 @@
   - Temporary patch file (`mktemp /tmp/spec-024-t4-review-runner.XXXXXX.patch`, path recorded in `handoff.md`; zero repo mutations to `bin/lib/review_runner.py`)
   - `specs/024-codebase-memory-migration-and-intelligence/handoff.md`
 - **Acceptance Criteria:**
-  - [ ] Author a concise (`<= 160` changed lines) unified patch adding `collect_blast_radius(spec, baseline_ref, diff)` and `prepare_audit` wiring to `bin/lib/review_runner.py` implementing: sequential 6-step resolution, strict JSON schema validation, WAL-snapshot dual-mode `(sha256 | mtime_ns+size)` freshness check with repo path containment (`M4`), dual-list `<= 65,536 B` truncation, pre-write `secret_scan`, and broad `except Exception` fail-open handling.
-  - [ ] Verify `git apply --check <patch_file>` exits `0` against worktree `HEAD` and syntax-check the patched copy in a temp dir via `python3 -m py_compile`.
+  - [x] Author a concise (`<= 160` changed lines) unified patch adding `collect_blast_radius(spec, baseline_ref, diff)` and `prepare_audit` wiring to `bin/lib/review_runner.py` implementing: sequential 6-step resolution, strict JSON schema validation, WAL-snapshot dual-mode `(sha256 | mtime_ns+size)` freshness check with repo path containment (`M4`), dual-list `<= 65,536 B` truncation, pre-write `secret_scan`, and broad `except Exception` fail-open handling.
+  - [x] Verify `git apply --check <patch_file>` exits `0` against worktree `HEAD` and syntax-check the patched copy in a temp dir via `python3 -m py_compile`.
 - **Verification Command:** `git apply --check "$PATCH_FILE"`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T4b`: Apply reviewed `T4a` patch to protected `bin/lib/review_runner.py` and commit
 - **Covers Spec IDs:** `S24.4a`, `S24.4b` (protected-path application; triggers `sdlc-orchestrator` §4 human stop gate)
