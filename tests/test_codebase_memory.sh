@@ -1377,6 +1377,162 @@ else
     fail "T5e: rollback tests failed ($(cat "$t5e_err"))"
 fi
 
+# --- Section 13: T6 End-to-End Integration Pipeline (sync-links -> pre-doctor -> dry-run -> apply -> post-doctor -> budgets) ---
+
+t6_err="$TMP_DIR/t6_err.txt"
+set +e
+python3 -I -B - "$REPO_ROOT" "$TMP_DIR/t6" 2>"$t6_err" << 'PYEOF'
+import hashlib, json, os, shutil, subprocess, sys
+from pathlib import Path
+
+repo_root, work_dir = Path(sys.argv[1]), Path(sys.argv[2])
+tmp_h = work_dir / "home_e2e"
+tmp_h.mkdir(parents=True, exist_ok=True)
+base_env = {
+    "PATH": os.environ.get("PATH", ""),
+    "HOME": str(tmp_h),
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "AI_WORKFLOW_TELEMETRY": "off",
+    "AI_WORKFLOW_ENGRAM": "off",
+}
+
+def run_cmd(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(argv, cwd=str(repo_root), capture_output=True, text=True, env=base_env)
+
+def snapshot_tree(root: Path) -> dict[str, tuple]:
+    snap: dict[str, tuple] = {}
+    for dp_s, dnames, fnames in os.walk(root, followlinks=False):
+        dp = Path(dp_s)
+        snap[f"D:{dp.relative_to(root)}"] = (os.lstat(dp).st_mode & 0o777,)
+        for name in sorted(dnames) + sorted(fnames):
+            p, rel = dp / name, str((dp / name).relative_to(root))
+            snap[(f"L:{rel}" if os.path.islink(p) else f"F:{rel}")] = (
+                (os.readlink(p),) if os.path.islink(p)
+                else ((os.lstat(p).st_mode & 0o777, hashlib.sha256(p.read_bytes()).hexdigest()) if os.path.isfile(p) else ())
+            )
+    return snap
+
+# 1. Run sync-links in isolated throwaway HOME
+r_sync = run_cmd([str(repo_root / "bin/ai-workflow"), "sync-links"])
+assert r_sync.returncode == 0, f"sync-links failed: rc={r_sync.returncode} out={r_sync.stdout} err={r_sync.stderr}"
+
+# Configure git global keys and clean optional JSON configs so doctor --global has 0 unrelated WARNs
+assert run_cmd(["git", "config", "--global", "init.defaultBranch", "main"]).returncode == 0
+assert run_cmd(["git", "config", "--global", "core.excludesfile", str(tmp_h / ".config/git/ignore")]).returncode == 0
+(tmp_h / ".claude/settings.json").write_text('{"enabledPlugins": {}}\n', encoding="utf-8")
+(tmp_h / ".gemini/config/hooks.json").write_text('{}\n', encoding="utf-8")
+
+# 2. Populate realistic pre-024 $HOME fixture (active MCPs = 3 AG + 2 Claude = 5 <= max_global_mcps_warn)
+ag_real = work_dir / "ag_agents_real"
+for d in (tmp_h / ".claude/agents", ag_real, tmp_h / ".gemini/config/gentle-ai", tmp_h / ".gentle-ai", tmp_h / ".local/bin", tmp_h / ".codegraph"):
+    d.mkdir(parents=True, exist_ok=True)
+ag_link = tmp_h / ".gemini/config/agents"
+if ag_link.is_symlink() or ag_link.is_file():
+    ag_link.unlink()
+elif ag_link.is_dir():
+    shutil.rmtree(ag_link)
+os.symlink(ag_real, ag_link)
+
+(tmp_h / ".codegraph/index.db").write_text("legacy-cg", encoding="utf-8")
+os.symlink("/opt/legacy/codegraph-bin", tmp_h / ".local/bin/codegraph")
+
+cbm_bin = tmp_h / ".local/bin/codebase-memory-mcp"
+cbm_bin.write_text(
+    "#!/usr/bin/env python3\nimport os, sqlite3, sys\nfrom pathlib import Path\na = sys.argv[1:]\n"
+    "if a == ['--version']: print('codebase-memory-mcp 0.12.1')\n"
+    "elif a[:2] == ['config', 'list']: print('ignore_worktrees = false')\n"
+    "elif a[:2] == ['cli', 'list_projects']: print('{\"projects\": []}')\n"
+    "elif a[:4] == ['config', 'set', 'ignore_worktrees', 'true']:\n"
+    "    db = Path(os.environ['HOME']) / '.cache/codebase-memory-mcp/_config.db'\n"
+    "    db.parent.mkdir(parents=True, exist_ok=True)\n"
+    "    c = sqlite3.connect(str(db)); c.execute('PRAGMA journal_mode=WAL')\n"
+    "    c.execute('CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)')\n"
+    "    c.execute(\"INSERT OR REPLACE INTO config VALUES ('ignore_worktrees', 'true')\")\n"
+    "    c.commit(); c.close()\nelse: sys.exit(2)\n",
+    encoding="utf-8",
+)
+os.chmod(cbm_bin, 0o755)
+
+cg_blk = "\n<!-- gentle-ai:codegraph-guidance -->\nUse codegraph_explore.\n<!-- /gentle-ai:codegraph-guidance -->\n"
+cl_own = tmp_h / ".claude/agents/.gentle-ai-native-agent-ownership.json"
+ag_own = ag_real / ".gentle-ai-native-agent-ownership.json"
+cl_own.write_text('{"owner":"gentle-ai","scope":"claude"}\n', encoding="utf-8")
+ag_own.write_text('{"owner":"gentle-ai","scope":"antigravity"}\n', encoding="utf-8")
+own_before = (cl_own.read_bytes(), ag_own.read_bytes())
+
+for n in ("jd-fix-agent.md", "jd-judge-a.md", "jd-judge-b.md"):
+    (tmp_h / ".claude/agents" / n).write_text(f"---\nname: {n[:-3]}\ntools: Read, Grep, mcp__codegraph__codegraph_explore\n---\nBody.{cg_blk}", encoding="utf-8")
+    (ag_real / n).write_text(f"---\nname: {n[:-3]}\n---\nAG body.{cg_blk}", encoding="utf-8")
+for n in ("review-readability.md", "review-refuter.md", "review-reliability.md", "review-security.md", "review-tests.md"):
+    (tmp_h / ".claude/agents" / n).write_text(f"---\nname: {n[:-3]}\ntools: []\n---\nDetached.{cg_blk}", encoding="utf-8")
+(tmp_h / ".gemini/config/gentle-ai/guidance.md").write_text(f"# Guidance\nKeep.{cg_blk}", encoding="utf-8")
+
+(tmp_h / ".gemini/config/mcp_config.json").write_text(
+    json.dumps({
+        "mcpServers": {
+            "codebase-memory": {"command": "/home/demo/.nvm/versions/node/v20.19.6/bin/codebase-memory-mcp", "args": [], "env": {"NODE_ENV": "production"}},
+            "context7": {"url": "https://mcp.context7.com/mcp"},
+            "engram": {"command": "engram", "args": ["mcp"]},
+        }
+    }) + "\n",
+    encoding="utf-8",
+)
+(tmp_h / ".claude.json").write_text(
+    json.dumps({
+        "mcpServers": {
+            "codegraph": {"command": "/opt/legacy/codegraph-bin"},
+            "engram": {"command": "engram", "args": ["mcp"]},
+        },
+        "projects": {"/tmp/demo": {"mcpServers": {"codegraph": {"command": "/opt/legacy/codegraph-bin"}}}},
+    }) + "\n",
+    encoding="utf-8",
+)
+(tmp_h / ".gentle-ai/state.json").write_text(json.dumps({"community_tools": ["codegraph"], "version": 1}) + "\n", encoding="utf-8")
+
+# 3. Pre-migration doctor --global --json exits 3 with CODEGRAPH-RETIRED: WARN, CBM-HEALTH: WARN, 0 FAIL
+r_doc_pre = run_cmd([str(repo_root / "bin/ai-workflow"), "doctor", "--global", "--json"])
+assert r_doc_pre.returncode == 3, f"pre-doctor rc={r_doc_pre.returncode} out={r_doc_pre.stdout} err={r_doc_pre.stderr}"
+pre_data = json.loads(r_doc_pre.stdout)
+pre_checks = {c["id"]: c["status"] for c in pre_data["checks"]}
+assert pre_data["summary"]["fail"] == 0, f"pre-doctor fails: {pre_data}"
+assert pre_checks.get("CODEGRAPH-RETIRED") == "WARN", f"pre CODEGRAPH-RETIRED={pre_checks.get('CODEGRAPH-RETIRED')}"
+assert pre_checks.get("CBM-HEALTH") == "WARN", f"pre CBM-HEALTH={pre_checks.get('CBM-HEALTH')}"
+
+# 4. migrate-codebase-memory --dry-run exits 0 with zero writes
+bef_dry = snapshot_tree(tmp_h)
+r_dry = run_cmd([str(repo_root / "bin/ai-workflow"), "migrate-codebase-memory", "--dry-run"])
+assert r_dry.returncode == 0, f"dry-run rc={r_dry.returncode} out={r_dry.stdout} err={r_dry.stderr}"
+assert snapshot_tree(tmp_h) == bef_dry, "dry-run modified throwaway HOME"
+
+# 5. migrate-codebase-memory --apply exits 0
+r_app = run_cmd([str(repo_root / "bin/ai-workflow"), "migrate-codebase-memory", "--apply"])
+assert r_app.returncode == 0, f"apply rc={r_app.returncode} out={r_app.stdout} err={r_app.stderr}"
+mcp_post = json.loads((tmp_h / ".gemini/config/mcp_config.json").read_text(encoding="utf-8"))
+assert mcp_post["mcpServers"]["codebase-memory"] == {"command": str(cbm_bin), "args": [], "env": {"NODE_ENV": "production"}}
+assert (cl_own.read_bytes(), ag_own.read_bytes()) == own_before, "ownership ledgers were modified"
+
+# 6. Post-migration doctor --global --json exits 0 (0 fails, 0 warns) and all 8 target checks PASS
+r_doc_post = run_cmd([str(repo_root / "bin/ai-workflow"), "doctor", "--global", "--json"])
+assert r_doc_post.returncode == 0, f"post-doctor rc={r_doc_post.returncode} out={r_doc_post.stdout} err={r_doc_post.stderr}"
+post_data = json.loads(r_doc_post.stdout)
+assert post_data["summary"]["fail"] == 0 and post_data["summary"]["warn"] == 0, f"post-doctor summary: {post_data}"
+target_ids = ("CODEGRAPH-RETIRED", "CBM-HEALTH", "D-01", "D-01-PIN", "P-03", "P-03-STALE", "SYMLINK-HEALTH", "BUDGETS")
+post_target = {c["id"]: c["status"] for c in post_data["checks"] if c["id"] in target_ids}
+assert len(post_target) == 8 and all(v == "PASS" for v in post_target.values()), f"post target checks: {post_target}"
+
+# 7. verify_budgets.py and verify_budgets.py --strict-footprint both exit 0 (PASS)
+for extra in ([], ["--strict-footprint"]):
+    r_bud = run_cmd([sys.executable, "-B", str(repo_root / "tests/verify_budgets.py"), *extra])
+    assert r_bud.returncode == 0 and "PASS:" in r_bud.stdout, f"verify_budgets {extra}: rc={r_bud.returncode} out={r_bud.stdout} err={r_bud.stderr}"
+PYEOF
+t6_rc=$?
+set -e
+if [ "$t6_rc" -eq 0 ]; then
+    pass "T6: end-to-end throwaway-HOME pipeline (sync-links, pre/post doctor 8/8 PASS, dry-run, apply, strict budgets) verified"
+else
+    fail "T6: end-to-end integration pipeline failed ($(cat "$t6_err"))"
+fi
+
 echo ""
 echo "test_codebase_memory.sh summary: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

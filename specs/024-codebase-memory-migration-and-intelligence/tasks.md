@@ -118,13 +118,13 @@
 - **Target Modules / Files:**
   - `tests/test_review_runner.sh`
 - **Acceptance Criteria:**
-  - [ ] Add focused tests (`<= 280` lines) in `tests/test_review_runner.sh` covering:
+  - [x] Add focused tests (`<= 280` lines) in `tests/test_review_runner.sh` covering:
     1. Exact `Path(root_path).resolve() == spec.repo.top` match on `>= 0.12.1` mock binary with verified 40-hex `ref` (`HOME=str(home)`), `audit-r<N>.impact` (`0o600`), third `--allow-read` entry, unchanged `audit_hash`, tested with BOTH real-indexer-style **empty-`sha256` `(mtime_ns, size)` `file_hashes` DB** and populated-`sha256` DB.
     2. Sequential 6-step silent skips (`0` stderr bytes, no `.impact`): `off`, missing default binary, empty cache dir (`0` spawns even with binary present, plus direct in-process `collect_blast_radius` timing check `< 150ms`), sibling-worktree non-match, and unindexed repo (even with hostile binary on `PATH`).
     3. Broad `Exception` fail-open (`WARN:` on stderr, no `.impact`, `exit 0` never `exit 1`/`2`): explicit missing `AI_WORKFLOW_CODEBASE_MEMORY_BIN`, `/.nvm/` path, `< 0.12.1` version, garbage unparseable `--version`, `PermissionError`, non-zero exit, timeout, valid JSON with wrong shape (`list_projects` non-list `"projects"` or missing `"root_path"`; `detect_changes` non-list `"impacted_symbols"` or non-int `"changed_count"`), path-traversal entry (`../outside`) in `changed_files`, `changed_count == 0` with non-empty diff, stale empty-`sha256` `(mtime_ns, size)` mismatch, stale `sha256` mismatch, and corrupt SQLite DB (`db_snapshot_error`). Also verify `changed_count > 0` with `impacted_symbols: []` writes `"warning"` inside `.impact`.
     4. Dual-list truncation (`> 65,536 B` via `impacted_symbols` AND via `changed_files` alone `> 65,536 B`) and secret in `detect_changes` output exiting `2` (`REVIEW_SECRET_DETECTED`) **before** writing `.patch`/`.evidence`/`.impact`.
 - **Verification Command:** `bash tests/test_review_runner.sh && bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5a-1`: Create shared `$HOME` discovery module (`codebase_memory_migrate.py`) & `CODEGRAPH-RETIRED` check in `bin/lib/doctor.py`
 - **Covers Spec IDs:** `S24.3b` (tuple parity), `S24.5a` (`CODEGRAPH-RETIRED`)
@@ -238,9 +238,9 @@
 - **Target Modules / Files:**
   - `tests/test_codebase_memory.sh`
 - **Acceptance Criteria:**
-  - [ ] Verify end-to-end throwaway-`HOME` pipeline in `tests/test_codebase_memory.sh`: `sync-links` + pre-024 `$HOME` fixture (`CODEGRAPH-RETIRED: WARN`, `CBM-HEALTH: WARN`) -> `migrate-codebase-memory --dry-run` (`0` writes) -> `migrate-codebase-memory --apply` -> `doctor --global --json` (`0` fails, `0` warns, all 8 target checks `PASS`) + `verify_budgets.py` & `verify_budgets.py --strict-footprint` (`PASS`).
+  - [x] Verify end-to-end throwaway-`HOME` pipeline in `tests/test_codebase_memory.sh`: `sync-links` + pre-024 `$HOME` fixture (`CODEGRAPH-RETIRED: WARN`, `CBM-HEALTH: WARN`) -> `migrate-codebase-memory --dry-run` (`0` writes) -> `migrate-codebase-memory --apply` -> `doctor --global --json` (`0` fails, `0` warns, all 8 target checks `PASS`) + `verify_budgets.py` & `verify_budgets.py --strict-footprint` (`PASS`).
 - **Verification Command:** `bash tests/test_codebase_memory.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T7`: Worktree-safe pre-install full regression
 - **Covers Spec IDs:** `S24.6a`
