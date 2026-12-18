@@ -436,5 +436,195 @@ run audit demo --evidence "$EV"
 empty_ok() { [ "$RC" -eq 2 ] && grep -Fq "no changes" <<< "$ERR"; }
 check "S21.4b: an empty diff exits 2" empty_ok
 
+# --- S24.4a / S24.4b: codebase-memory blast-radius context ---
+CBM_BASE_SHA="$(git rev-parse HEAD)"
+git tag -f cbm-base "$CBM_BASE_SHA" >/dev/null
+set_field "$SPEC" "Baseline Commit" cbm-base
+printf 'cbm-change\n' >> app.txt
+git add app.txt "$SPEC" && git commit -qm cbm-change
+CBM_CACHE="$HOME/.cache/codebase-memory-mcp"
+CBM_BIN="$HOME/.local/bin/codebase-memory-mcp"
+CBM_LOG="$TMP/cbm-log"
+mkdir -p "$CBM_CACHE" "$(dirname "$CBM_BIN")" "$TMP/hostile"
+cat > "$CBM_BIN" << 'MOCK'
+#!/usr/bin/env bash
+if [ "${1:-}" = "--version" ]; then
+    printf 'ver|%s\n' "$HOME" >> "$CBM_LOG"
+    [ -n "${CBM_VER_SLEEP:-}" ] && sleep "$CBM_VER_SLEEP"
+    printf '%s\n' "${CBM_VER:-codebase-memory-mcp 0.12.1}"
+    exit "${CBM_VER_RC:-0}"
+fi
+if [ "${1:-}" = "cli" ] && [ "${2:-}" = "list_projects" ]; then
+    printf 'lp|%s|%s\n' "$HOME" "${3:-}" >> "$CBM_LOG"
+    printf '%s\n' "$CBM_LP_JSON"
+    exit "${CBM_LP_RC:-0}"
+fi
+if [ "${1:-}" = "cli" ] && [ "${2:-}" = "detect_changes" ]; then
+    printf 'dc|%s|%s\n' "$HOME" "${3:-}" >> "$CBM_LOG"
+    printf '%s\n' "$CBM_DC_JSON"
+    exit "${CBM_DC_RC:-0}"
+fi
+exit 9
+MOCK
+chmod +x "$CBM_BIN"
+cat > "$TMP/hostile/codebase-memory-mcp" << 'MOCK'
+#!/usr/bin/env bash
+touch "$TMP/hostile-hit"
+exit 99
+MOCK
+chmod +x "$TMP/hostile/codebase-memory-mcp"
+export CBM_LOG TMP
+CBM_LP_DEFAULT="$(jq -cn --arg r "$R" '{projects:[{name:"demo-proj",root_path:$r}]}')"
+CBM_DC_DEFAULT='{"changed_count":1,"changed_files":["app.txt"],"impacted_symbols":[{"name":"fn_a","file":"app.txt","depth":1}]}'
+write_cbm_db() { # write_cbm_db <empty_sha|sha|stale_mtime|stale_sha|corrupt>
+    python3 -B - "$CBM_CACHE/demo-proj.db" "$R/app.txt" "$1" << 'PY'
+import hashlib, os, sqlite3, sys
+from pathlib import Path
+db, target, mode = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+db.unlink(missing_ok=True)
+if mode == "corrupt":
+    db.write_bytes(b"not a sqlite database")
+    raise SystemExit(0)
+st = target.stat()
+digest = hashlib.sha256(target.read_bytes()).hexdigest()
+rows = {
+    "empty_sha": ("app.txt", "", st.st_mtime_ns, st.st_size),
+    "sha": ("app.txt", digest, 0, 0),
+    "stale_mtime": ("app.txt", "", st.st_mtime_ns - 1, st.st_size),
+    "stale_sha": ("app.txt", "0" * 64, st.st_mtime_ns, st.st_size),
+}[mode]
+conn = sqlite3.connect(str(db))
+conn.execute("CREATE TABLE file_hashes (rel_path TEXT PRIMARY KEY, sha256 TEXT, mtime_ns INTEGER, size INTEGER)")
+conn.execute("INSERT INTO file_hashes VALUES (?, ?, ?, ?)", rows)
+conn.commit()
+conn.close()
+PY
+}
+run_cbm_audit() {
+    rm -f "$STATE"/audit-r* "$STATE/audit.json" "$CBM_LOG" "$TMP/hostile-hit"
+    CBM_LP_JSON="${CBM_LP_JSON:-$CBM_LP_DEFAULT}" CBM_DC_JSON="${CBM_DC_JSON:-$CBM_DC_DEFAULT}" \
+        MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV" --force-round
+    git checkout -q -- "$HANDOFF"
+}
+
+# Group 1: exact root_path match, 40-hex ref, HOME=str(home), 0o600 .impact, 3rd --allow-read, unchanged audit_hash
+cbm_hash_before="$(hash_of audit)"
+match_bad=""
+for db_mode in empty_sha sha; do
+    write_cbm_db "$db_mode"
+    AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit
+    IMP="$STATE/audit-r1.impact"
+    if [ "$RC" -ne 0 ] || [ -n "$ERR" ] || [ ! -f "$IMP" ] \
+        || [ "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$IMP")" != "0o600" ] \
+        || ! jq -e --arg s "$CBM_BASE_SHA" '.project == "demo-proj" and .since == $s and .changed_count == 1 and (.note | length > 0) and (.warning == null)' "$IMP" >/dev/null \
+        || ! grep -Fq "lp|$HOME|" "$CBM_LOG" || ! grep -Fq "dc|$HOME|" "$CBM_LOG" || grep -Fq "ver|$HOME" "$CBM_LOG" \
+        || ! grep -Fq "\"since\": \"$CBM_BASE_SHA\"" "$CBM_LOG" \
+        || ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fq "\"read_file($STATE/audit-r1.patch)\",\"read_file($STATE/audit-r1.evidence)\",\"read_file($IMP)\"" \
+        || ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fq "untrusted blast-radius context in $IMP" \
+        || [ "$(jq -r .content_sha256 "$STATE/audit.json")" != "$cbm_hash_before" ]; then
+        match_bad="$match_bad [$db_mode rc=$RC err=$ERR]"
+    fi
+done
+check "S24.4a/S24.4b: exact match writes 0o600 .impact (empty_sha & sha DBs), 40-hex ref, 3rd --allow-read, unchanged audit_hash${match_bad}" test -z "$match_bad"
+
+# Group 2: sequential 6-step silent skips (0 stderr bytes, no .impact, 0 spawns / < 150ms fast-path)
+skip_bad=""
+expect_silent_skip() {
+    if [ "$RC" -ne 0 ] || [ -n "$ERR" ] || [ -e "$STATE/audit-r1.impact" ] || [ -e "$TMP/hostile-hit" ]; then
+        skip_bad="$skip_bad [$1 rc=$RC err='$ERR']"
+    fi
+}
+write_cbm_db empty_sha
+AI_WORKFLOW_CODEBASE_MEMORY_BIN=off PATH="$TMP/hostile:$PATH" run_cbm_audit
+expect_silent_skip "off"; [ ! -s "$CBM_LOG" ] || skip_bad="$skip_bad [off spawned]"
+mv "$CBM_BIN" "$TMP/cbm-bin-bak"
+AI_WORKFLOW_CODEBASE_MEMORY_BIN="" PATH="$TMP/hostile:$PATH" run_cbm_audit
+expect_silent_skip "missing default bin"
+mv "$TMP/cbm-bin-bak" "$CBM_BIN"
+rm -f "$CBM_CACHE/demo-proj.db" && : > "$CBM_CACHE/_config.db"
+AI_WORKFLOW_CODEBASE_MEMORY_BIN="" PATH="$TMP/hostile:$PATH" run_cbm_audit
+expect_silent_skip "empty cache dir"; [ ! -s "$CBM_LOG" ] || skip_bad="$skip_bad [empty cache spawned]"
+python3 -B - "$REPO_ROOT" "$CBM_BASE_SHA" << 'PY' || skip_bad="$skip_bad [fast-path timing]"
+import os, sys, time
+from pathlib import Path
+os.environ.pop("AI_WORKFLOW_CODEBASE_MEMORY_BIN", None)
+sys.path.insert(0, sys.argv[1] + "/bin/lib")
+import review_runner as rr
+spec = rr.Spec.load(rr.Repo.find(Path.cwd()), "demo")
+t0 = time.monotonic()
+res = rr.collect_blast_radius(spec, sys.argv[2], b"diff\n")
+dt_ms = (time.monotonic() - t0) * 1000
+assert res is None and dt_ms < 150, f"res={res} dt_ms={dt_ms:.1f}"
+PY
+[ ! -s "$CBM_LOG" ] || skip_bad="$skip_bad [fast-path spawned]"
+write_cbm_db empty_sha
+mkdir -p "$TMP/sibling-wt"
+CBM_LP_JSON="$(jq -cn --arg r "$TMP/sibling-wt" '{projects:[{name:"demo-proj",root_path:$r}]}')" \
+    AI_WORKFLOW_CODEBASE_MEMORY_BIN="" PATH="$TMP/hostile:$PATH" run_cbm_audit
+expect_silent_skip "sibling worktree non-match"
+CBM_LP_JSON='{"projects":[]}' AI_WORKFLOW_CODEBASE_MEMORY_BIN="" PATH="$TMP/hostile:$PATH" run_cbm_audit
+expect_silent_skip "unindexed repo"
+check "S24.4a: 6-step silent skips emit 0 stderr bytes, no .impact, 0 hostile spawns, <150ms fast-path${skip_bad}" test -z "$skip_bad"
+
+# Group 3: broad Exception fail-open (WARN: on stderr, no .impact, exit 0) + 0-symbol warning
+warn_bad=""
+expect_warn() {
+    if [ "$RC" -ne 0 ] || [ -e "$STATE/audit-r1.impact" ] || ! grep -Fq "WARN: codebase-memory detect_changes " <<< "$ERR" || ! grep -Fq "$2" <<< "$ERR"; then
+        warn_bad="$warn_bad [$1 rc=$RC err='$ERR']"
+    fi
+}
+write_cbm_db empty_sha
+AI_WORKFLOW_CODEBASE_MEMORY_BIN="$TMP/no-such-bin" run_cbm_audit; expect_warn "explicit missing bin" "missing_binary"
+mkdir -p "$TMP/.nvm" && cp "$CBM_BIN" "$TMP/.nvm/codebase-memory-mcp"
+AI_WORKFLOW_CODEBASE_MEMORY_BIN="$TMP/.nvm/codebase-memory-mcp" run_cbm_audit; expect_warn "nvm path" "unsupported_binary"
+CBM_VER="codebase-memory-mcp 0.12.0" AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "<0.12.1" "unsupported_binary"
+CBM_VER="garbage-no-semver" AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "garbage version" "unsupported_binary"
+cp "$CBM_BIN" "$TMP/noexec-cbm" && chmod -x "$TMP/noexec-cbm"
+AI_WORKFLOW_CODEBASE_MEMORY_BIN="$TMP/noexec-cbm" run_cbm_audit; expect_warn "non-executable" "unsupported_binary"
+CBM_DC_RC=4 AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "non-zero exit" "detect_changes_exit_4"
+CBM_VER_SLEEP=4 AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "timeout" "unsupported_binary"
+CBM_LP_JSON='{"projects":"bad"}' AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "lp non-list" "invalid_json"
+CBM_LP_JSON='{"projects":[{"name":"demo-proj"}]}' AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "lp missing root_path" "invalid_json"
+CBM_DC_JSON='{"impacted_symbols":"bad","changed_files":["app.txt"]}' AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "dc non-list symbols" "invalid_json"
+CBM_DC_JSON='{"impacted_symbols":[],"changed_files":["app.txt"],"changed_count":true}' AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "dc bool changed_count" "invalid_json"
+CBM_DC_JSON='{"changed_count":1,"changed_files":["../outside"],"impacted_symbols":[]}' AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "path traversal" "invalid_json"
+CBM_DC_JSON='{"changed_count":0,"changed_files":[],"impacted_symbols":[]}' AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "changed_count 0" "stale_index"
+write_cbm_db stale_mtime; AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "stale empty_sha mtime" "stale_index"
+write_cbm_db stale_sha; AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "stale sha256" "stale_index"
+write_cbm_db corrupt; AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit; expect_warn "corrupt sqlite" "db_snapshot_error"
+write_cbm_db empty_sha
+CBM_DC_JSON='{"changed_count":1,"changed_files":["app.txt"],"impacted_symbols":[]}' AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit
+if [ "$RC" -ne 0 ] || [ ! -f "$STATE/audit-r1.impact" ] || ! jq -e '.warning | contains("0 impacted symbols")' "$STATE/audit-r1.impact" >/dev/null; then
+    warn_bad="$warn_bad [0-symbol warning rc=$RC]"
+fi
+check "S24.4a/S24.4b: fail-open errors warn with exit 0 & no .impact; 0-symbol non-empty diff writes warning${warn_bad}" test -z "$warn_bad"
+
+# Group 4: dual-list truncation (<= 65,536 UTF-8 B) & pre-write secret scan (exit 2)
+trunc_bad=""
+BIG_SYMS="$(python3 -c 'import json; print(json.dumps({"changed_count":1,"changed_files":["app.txt"],"impacted_symbols":[{"name":f"sym_{i}_"+"x"*130,"file":"app.txt","depth":2} for i in range(600)]}))')"
+CBM_DC_JSON="$BIG_SYMS" AI_WORKFLOW_CODEBASE_MEMORY_BIN="" run_cbm_audit
+if [ "$RC" -ne 0 ] || [ ! -f "$STATE/audit-r1.impact" ] || [ "$(wc -c < "$STATE/audit-r1.impact")" -gt 65536 ] \
+    || ! jq -e '.truncated == true and .total_impacted_symbols == 600 and (.impacted_symbols | length) < 600' "$STATE/audit-r1.impact" >/dev/null; then
+    trunc_bad="$trunc_bad [impacted_symbols rc=$RC]"
+fi
+rm -f "$CBM_CACHE/demo-proj.db"
+BIG_FILES="$(python3 -c 'import json; print(json.dumps({"changed_count":1500,"changed_files":[f"pkg/sub/module_{i:04d}_"+"a"*40+".py" for i in range(1500)],"impacted_symbols":[]}))')"
+CBM_DC_JSON="$BIG_FILES" AI_WORKFLOW_CODEBASE_MEMORY_BIN="$CBM_BIN" run_cbm_audit
+if [ "$RC" -ne 0 ] || [ ! -f "$STATE/audit-r1.impact" ] || [ "$(wc -c < "$STATE/audit-r1.impact")" -gt 65536 ] \
+    || ! jq -e '.truncated == true and .total_changed_files == 1500 and (.changed_files | length) < 1500' "$STATE/audit-r1.impact" >/dev/null; then
+    trunc_bad="$trunc_bad [changed_files rc=$RC]"
+fi
+check "S24.4a: dual-list truncation bounds impacted_symbols and changed_files to <= 65,536 UTF-8 bytes${trunc_bad}" test -z "$trunc_bad"
+
+before="$(calls)"
+SECRET_DC="$(jq -cn --arg v "$secret" '{changed_count:1,changed_files:["app.txt"],impacted_symbols:[{name:$v,file:"app.txt"}]}')"
+CBM_DC_JSON="$SECRET_DC" AI_WORKFLOW_CODEBASE_MEMORY_BIN="$CBM_BIN" run_cbm_audit
+cbm_secret_ok() {
+    [ "$RC" -eq 2 ] && grep -Fq "REVIEW_SECRET_DETECTED" <<< "$ERR" && grep -Fq "impact:" <<< "$ERR" \
+        && ! grep -Fq "$secret" <<< "$OUT$ERR" && [ "$(calls)" = "$before" ] \
+        && [ ! -e "$STATE/audit-r1.patch" ] && [ ! -e "$STATE/audit-r1.evidence" ] && [ ! -e "$STATE/audit-r1.impact" ]
+}
+check "S24.4a: secret in detect_changes exits 2 before writing .patch/.evidence/.impact" cbm_secret_ok
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
