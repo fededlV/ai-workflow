@@ -276,7 +276,12 @@ def probe_cbm_binary(cmd: Path, check_list_projects: bool = False) -> tuple[bool
             return False, err or "config list does not advertise ignore_worktrees"
 
         if check_list_projects:
-            lp_res, err = _run_probe([cmd_str, "cli", "list_projects", "{}"], 5, env, "cli list_projects")
+            lp_res, err = _run_probe(
+                [cmd_str, "cli", "list_projects", '{"format":"json"}'],
+                10,
+                env,
+                "cli list_projects",
+            )
             if lp_res is None:
                 return False, err
             try:
