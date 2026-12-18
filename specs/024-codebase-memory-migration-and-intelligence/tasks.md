@@ -78,11 +78,11 @@
   - `tests/test_lifecycle_templates.sh`
   - `tests/test_review_runner.sh`
 - **Acceptance Criteria:**
-  - [ ] Add `## v4` (`current: v4`, `source: manual`, `status: accepted`) to `prompts/reviewer/adversarial-diff-review.md` preserving `v1`–`v3` and final `REVIEW_VERDICT: PASS|FAIL`; add `## v2` (`current: v2`) to `prompts/architect/reverse-spec.md` and `prompts/reviewer/health-audit.md` preserving `v1`.
-  - [ ] Split `S21.5` in `tests/test_t1_prompts.sh` so `architect/spec-challenge` expects `@v3` while `reviewer/adversarial-diff-review` expects `@v4`; update `reviewer/adversarial-diff-review` to `@v4` in `tests/test_lifecycle_templates.sh` and `tests/test_review_runner.sh`, and export `AI_WORKFLOW_CODEBASE_MEMORY_BIN=off` at top of `tests/test_review_runner.sh` for hermetic defaults.
-  - [ ] Add `Codebase Memory MCP` entry (`>= 0.12.1`) and expanded `verify_budgets.py` note to `GLOSSARY.md`, and record Spec 024 under `[Unreleased]` in `CHANGELOG.md`.
+  - [x] Add `## v4` (`current: v4`, `source: manual`, `status: accepted`) to `prompts/reviewer/adversarial-diff-review.md` preserving `v1`–`v3` and final `REVIEW_VERDICT: PASS|FAIL`; add `## v2` (`current: v2`) to `prompts/architect/reverse-spec.md` and `prompts/reviewer/health-audit.md` preserving `v1`.
+  - [x] Split `S21.5` in `tests/test_t1_prompts.sh` so `architect/spec-challenge` expects `@v3` while `reviewer/adversarial-diff-review` expects `@v4`; update `reviewer/adversarial-diff-review` to `@v4` in `tests/test_lifecycle_templates.sh` and `tests/test_review_runner.sh`, and export `AI_WORKFLOW_CODEBASE_MEMORY_BIN=off` at top of `tests/test_review_runner.sh` for hermetic defaults.
+  - [x] Add `Codebase Memory MCP` entry (`>= 0.12.1`) and expanded `verify_budgets.py` note to `GLOSSARY.md`, and record Spec 024 under `[Unreleased]` in `CHANGELOG.md`.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && bash tests/test_t1_prompts.sh && bash tests/test_lifecycle_templates.sh && bash tests/test_review_runner.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T4a`: Prepare reviewed unified patch for `bin/lib/review_runner.py` (`collect_blast_radius` & `prepare_audit`)
 - **Covers Spec IDs:** `S24.4a`, `S24.4b` (patch authoring outside `PROTECTED_PATHS`)
