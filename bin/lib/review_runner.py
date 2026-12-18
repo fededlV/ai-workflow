@@ -490,7 +490,7 @@ def collect_blast_radius(spec: Spec, baseline_ref: str, diff: bytes) -> str | No
                 return warn("unsupported_binary")
             use_real = cache_dir.is_dir()
             cli_env = _cbm_env(home if use_real else Path(tmp_home), not use_real)
-            lp = run_json([str(candidate), "cli", "list_projects", "{}"], 5, cli_env, "list_projects")
+            lp = run_json([str(candidate), "cli", "list_projects", '{"format":"json"}'], 10, cli_env, "list_projects")
             if lp is err:
                 return None
             projects = lp.get("projects") if isinstance(lp, dict) else None
@@ -502,7 +502,7 @@ def collect_blast_radius(spec: Spec, baseline_ref: str, diff: bytes) -> str | No
             entry_name = next((e["name"] for e in projects if Path(e["root_path"]).resolve() == spec.repo.top), None)
             if entry_name is None:
                 return None
-            dc_arg = json.dumps({"project": entry_name, "since": baseline_ref, "depth": 2})
+            dc_arg = json.dumps({"project": entry_name, "since": baseline_ref, "depth": 2, "format": "json"})
             data = run_json([str(candidate), "cli", "detect_changes", dc_arg], 10, cli_env, "detect_changes")
             if data is err:
                 return None
