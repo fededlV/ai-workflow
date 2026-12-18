@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`, `T2`, `T3a`, `T3b`, `T4a`, `T5a-1`
-- **Pending Tasks:** `T4b`, `T4c`, `T5a-2`, `T5b`, `T5c`, `T5d`, `T5e`, `T6`, `T7`, `T8`
+- **Completed Tasks:** `T1`, `T2`, `T3a`, `T3b`, `T4a`, `T5a-1`, `T5a-2`
+- **Pending Tasks:** `T4b`, `T4c`, `T5b`, `T5c`, `T5d`, `T5e`, `T6`, `T7`, `T8`
 - **Prepared `T4a` Patch (for human `T4b`):** `/tmp/spec-024-t4-review-runner.tKuMTm.patch` (`bin/lib/review_runner.py`: `+155/-4`, `git apply --check` PASS, `py_compile` PASS)
 
 ---

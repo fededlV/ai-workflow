@@ -56,21 +56,26 @@ snapshot_tree() {
 }
 
 before_hash="$(snapshot_tree "$CLEAN_HOME")-$(snapshot_tree "$PROJ_DIR")"
+t_start_ms="$(date +%s%3N)"
 set +e
 g_out="$(HOME="$CLEAN_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$CLEAN_HOME/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
 g_rc=$?
+t_end_ms="$(date +%s%3N)"
 p_out="$(HOME="$CLEAN_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$CLEAN_HOME/bin:$PATH" "$AI_WF_LINK" doctor --project "$PROJ_DIR" --json 2>&1)"
 p_rc=$?
 set -e
 after_hash="$(snapshot_tree "$CLEAN_HOME")-$(snapshot_tree "$PROJ_DIR")"
+g_elapsed_ms=$((t_end_ms - t_start_ms))
 
 if [ "$before_hash" = "$after_hash" ] && [ "$g_rc" -eq 0 ] && [ "$p_rc" -eq 0 ] \
+    && [ "$g_elapsed_ms" -lt 1500 ] \
     && printf '%s\n' "$g_out" | jq -e '.summary.fail == 0 and .summary.warn == 0' >/dev/null \
     && printf '%s\n' "$g_out" | jq -e '.checks[] | select(.id=="CODEGRAPH-RETIRED" and .status=="PASS")' >/dev/null \
+    && printf '%s\n' "$g_out" | jq -e '.checks[] | select(.id=="CBM-HEALTH" and .status=="PASS")' >/dev/null \
     && printf '%s\n' "$p_out" | jq -e '.summary.fail == 0 and .summary.warn == 0' >/dev/null; then
-    pass "S2.1/S2.4: symlinked doctor --global and --project pass (exit 0), valid JSON, zero files mutated"
+    pass "S2.1/S2.4: symlinked doctor --global and --project pass (exit 0, ${g_elapsed_ms}ms < 1500ms), valid JSON, zero files mutated"
 else
-    fail "S2.1/S2.4: clean doctor check failed (g_rc=$g_rc p_rc=$p_rc hash_eq=$([ "$before_hash" = "$after_hash" ] && echo yes || echo no))"
+    fail "S2.1/S2.4: clean doctor check failed (g_rc=$g_rc p_rc=$p_rc elapsed=${g_elapsed_ms}ms hash_eq=$([ "$before_hash" = "$after_hash" ] && echo yes || echo no))"
 fi
 
 # S2.2: Secret detection & strict value redaction
@@ -397,6 +402,189 @@ if [ "$cg_skip_rc" -eq 0 ] \
     pass "S24.5a CODEGRAPH-RETIRED: file symlink resolving inside repo_root is skipped (PASS, exit 0)"
 else
     fail "S24.5a CODEGRAPH-RETIRED: repo_root symlink skip failed (rc=$cg_skip_rc)"
+fi
+
+# S24.5a: CBM-HEALTH checks (exit 3, 0 FAIL, zero writes to HOME / XDG_CACHE_HOME)
+make_mock_cbm_bin() {
+    local bin_path="$1"
+    local ver_out="$2"
+    local cfg_out="$3"
+    local extra="${4:-}"
+    mkdir -p "$(dirname "$bin_path")"
+    cat > "$bin_path" <<EOF
+#!/usr/bin/env bash
+$extra
+case "\${1:-}" in
+  --version) printf '%s\n' "$ver_out"; exit 0 ;;
+  config)
+    if [ "\${2:-}" = "list" ]; then
+      printf '%s\n' "$cfg_out"
+      exit 0
+    fi
+    ;;
+esac
+exit 1
+EOF
+    chmod +x "$bin_path"
+}
+
+wire_cbm_configs() {
+    local h="$1"
+    local ag_cmd="$2"
+    local cl_cmd="$3"
+    if [ -n "$ag_cmd" ]; then
+        printf '{"mcpServers": {"context7": {}, "codebase-memory": {"command": "%s"}}}\n' "$ag_cmd" > "$h/.gemini/config/mcp_config.json"
+    fi
+    if [ -n "$cl_cmd" ]; then
+        printf '{"mcpServers": {"engram": {}, "codebase-memory": {"command": "%s"}}}\n' "$cl_cmd" > "$h/.claude.json"
+    fi
+}
+
+seed_cbm_config_db() {
+    local h="$1"
+    local val="$2"
+    mkdir -p "$h/.cache/codebase-memory-mcp"
+    python3 -B -c "
+import sqlite3, sys
+conn = sqlite3.connect(sys.argv[1])
+conn.execute('CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)')
+conn.execute('INSERT OR REPLACE INTO config (key, value) VALUES (?, ?)', ('ignore_worktrees', sys.argv[2]))
+conn.commit()
+conn.close()
+" "$h/.cache/codebase-memory-mcp/_config.db" "$val"
+}
+
+assert_cbm_health_warn() {
+    local label="$1"
+    local h_dir="$2"
+    local pre_h post_h out rc
+    pre_h="$(snapshot_tree "$h_dir")"
+    set +e
+    out="$(HOME="$h_dir" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$h_dir/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+    rc=$?
+    set -e
+    post_h="$(snapshot_tree "$h_dir")"
+    if [ "$pre_h" = "$post_h" ] && [ "$rc" -eq 3 ] \
+        && printf '%s\n' "$out" | jq -e '.summary.fail == 0' >/dev/null \
+        && printf '%s\n' "$out" | jq -e '.checks[] | select(.id=="CBM-HEALTH" and .status=="WARN")' >/dev/null; then
+        pass "S24.5a CBM-HEALTH WARN: $label"
+    else
+        fail "S24.5a CBM-HEALTH WARN: $label (rc=$rc hash_eq=$([ "$pre_h" = "$post_h" ] && echo yes || echo no))"
+    fi
+}
+
+setup_cbm_case() {
+    local h="$1" ver="$2" cfg="$3" db_val="$4"
+    make_clean_home "$h"
+    make_mock_cbm_bin "$h/.local/bin/codebase-memory-mcp" "$ver" "$cfg"
+    wire_cbm_configs "$h" "$h/.local/bin/codebase-memory-mcp" "$h/.local/bin/codebase-memory-mcp"
+    [ -n "$db_val" ] && seed_cbm_config_db "$h" "$db_val" || true
+}
+
+# 1-5: registration & path checks
+CBM_H1="$TMP_BASE/cbm_asym"; make_clean_home "$CBM_H1"
+make_mock_cbm_bin "$CBM_H1/.local/bin/codebase-memory-mcp" "codebase-memory-mcp 0.12.1" "ignore_worktrees = true"
+wire_cbm_configs "$CBM_H1" "$CBM_H1/.local/bin/codebase-memory-mcp" ""; seed_cbm_config_db "$CBM_H1" "true"
+assert_cbm_health_warn "asymmetric registration" "$CBM_H1"
+
+CBM_H2="$TMP_BASE/cbm_bare"; make_clean_home "$CBM_H2"
+wire_cbm_configs "$CBM_H2" "codebase-memory-mcp" "codebase-memory-mcp"; seed_cbm_config_db "$CBM_H2" "true"
+assert_cbm_health_warn "bare command name" "$CBM_H2"
+
+CBM_H3="$TMP_BASE/cbm_rel"; make_clean_home "$CBM_H3"
+wire_cbm_configs "$CBM_H3" "./codebase-memory-mcp" "./codebase-memory-mcp"; seed_cbm_config_db "$CBM_H3" "true"
+assert_cbm_health_warn "relative ./path" "$CBM_H3"
+
+CBM_H4="$TMP_BASE/cbm_mismatch"; make_clean_home "$CBM_H4"
+make_mock_cbm_bin "$CBM_H4/.local/bin/cbm-a" "codebase-memory-mcp 0.12.1" "ignore_worktrees = true"
+make_mock_cbm_bin "$CBM_H4/.local/bin/cbm-b" "codebase-memory-mcp 0.12.1" "ignore_worktrees = true"
+wire_cbm_configs "$CBM_H4" "$CBM_H4/.local/bin/cbm-a" "$CBM_H4/.local/bin/cbm-b"; seed_cbm_config_db "$CBM_H4" "true"
+assert_cbm_health_warn "mismatched ag_cmd != cl_cmd" "$CBM_H4"
+
+CBM_H5="$TMP_BASE/cbm_nvm"; make_clean_home "$CBM_H5"
+make_mock_cbm_bin "$CBM_H5/.nvm/versions/node/v20/bin/codebase-memory-mcp" "codebase-memory-mcp 0.12.1" "ignore_worktrees = true"
+wire_cbm_configs "$CBM_H5" "$CBM_H5/.nvm/versions/node/v20/bin/codebase-memory-mcp" "$CBM_H5/.nvm/versions/node/v20/bin/codebase-memory-mcp"
+seed_cbm_config_db "$CBM_H5" "true"
+assert_cbm_health_warn "/.nvm/ binary path" "$CBM_H5"
+
+# 6-10: version, config list, and _config.db checks
+for old_ver in 0.8.1 0.10.0; do
+    setup_cbm_case "$TMP_BASE/cbm_ver_${old_ver//./_}" "codebase-memory-mcp $old_ver" "ignore_worktrees = true" "true"
+    assert_cbm_health_warn "version $old_ver < 0.12.1" "$TMP_BASE/cbm_ver_${old_ver//./_}"
+done
+setup_cbm_case "$TMP_BASE/cbm_badver" "garbage-no-semver" "ignore_worktrees = true" "true"
+assert_cbm_health_warn "garbage unparseable --version" "$TMP_BASE/cbm_badver"
+
+setup_cbm_case "$TMP_BASE/cbm_no_iw_flag" "codebase-memory-mcp 0.12.1" "some_other_key = true" "true"
+assert_cbm_health_warn "ignore_worktrees unadvertised in config list" "$TMP_BASE/cbm_no_iw_flag"
+
+setup_cbm_case "$TMP_BASE/cbm_no_db" "codebase-memory-mcp 0.12.1" "ignore_worktrees = false" ""
+assert_cbm_health_warn "missing _config.db (defaults to false)" "$TMP_BASE/cbm_no_db"
+
+setup_cbm_case "$TMP_BASE/cbm_iw_false" "codebase-memory-mcp 0.12.1" "ignore_worktrees = false" "false"
+assert_cbm_health_warn "persisted ignore_worktrees = false" "$TMP_BASE/cbm_iw_false"
+
+setup_cbm_case "$TMP_BASE/cbm_corrupt_db" "codebase-memory-mcp 0.12.1" "ignore_worktrees = true" ""
+mkdir -p "$TMP_BASE/cbm_corrupt_db/.cache/codebase-memory-mcp"
+printf 'NOT A SQLITE DATABASE\x00\xff\xfe' > "$TMP_BASE/cbm_corrupt_db/.cache/codebase-memory-mcp/_config.db"
+assert_cbm_health_warn "corrupt _config.db" "$TMP_BASE/cbm_corrupt_db"
+
+# 11. Uncheckpointed WAL + zero-write + XDG_CACHE_HOME isolation proof
+CBM_WAL_HOME="$TMP_BASE/cbm_wal_home"
+XDG_TRACK_DIR="$TMP_BASE/xdg_track_dir"
+mkdir -p "$XDG_TRACK_DIR"
+make_clean_home "$CBM_WAL_HOME"
+LEAK_PROBE='mkdir -p "$HOME/.cache/probe-canary" && printf leaked > "$HOME/.cache/probe-canary/home.txt"
+if [ -n "${XDG_CACHE_HOME:-}" ]; then printf leaked > "$XDG_CACHE_HOME/xdg_cache_leaked.txt"; fi
+if [ -n "${XDG_CONFIG_HOME:-}" ]; then printf leaked > "$XDG_CONFIG_HOME/xdg_config_leaked.txt"; fi'
+make_mock_cbm_bin "$CBM_WAL_HOME/.local/bin/codebase-memory-mcp" "codebase-memory-mcp 0.12.1" "ignore_worktrees = true" "$LEAK_PROBE"
+wire_cbm_configs "$CBM_WAL_HOME" "$CBM_WAL_HOME/.local/bin/codebase-memory-mcp" "$CBM_WAL_HOME/.local/bin/codebase-memory-mcp"
+mkdir -p "$CBM_WAL_HOME/.cache/codebase-memory-mcp"
+WAL_READY="$TMP_BASE/wal_ready"
+WAL_STOP="$TMP_BASE/wal_stop"
+python3 -B -c "
+import pathlib, sqlite3, sys, time
+db, ready, stop = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
+conn = sqlite3.connect(db)
+conn.execute('PRAGMA journal_mode=WAL')
+conn.execute('PRAGMA wal_autocheckpoint=0')
+conn.execute('CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT)')
+conn.execute('INSERT INTO config (key, value) VALUES (?, ?)', ('ignore_worktrees', 'false'))
+conn.commit()
+conn.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+conn.execute('UPDATE config SET value = ? WHERE key = ?', ('true', 'ignore_worktrees'))
+conn.commit()
+ready.write_text('ready', encoding='utf-8')
+deadline = time.monotonic() + 15.0
+while not stop.exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+conn.close()
+" "$CBM_WAL_HOME/.cache/codebase-memory-mcp/_config.db" "$WAL_READY" "$WAL_STOP" &
+WAL_PID=$!
+for _ in $(seq 1 100); do
+    [ -f "$WAL_READY" ] && break
+    sleep 0.05
+done
+wal_pre_home="$(snapshot_tree "$CBM_WAL_HOME")"
+wal_pre_xdg="$(snapshot_tree "$XDG_TRACK_DIR")"
+set +e
+wal_out="$(HOME="$CBM_WAL_HOME" XDG_CACHE_HOME="$XDG_TRACK_DIR" XDG_CONFIG_HOME="$XDG_TRACK_DIR" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$CBM_WAL_HOME/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+wal_rc=$?
+set -e
+wal_post_home="$(snapshot_tree "$CBM_WAL_HOME")"
+wal_post_xdg="$(snapshot_tree "$XDG_TRACK_DIR")"
+touch "$WAL_STOP"
+wait "$WAL_PID" 2>/dev/null || true
+
+if [ "$wal_rc" -eq 0 ] \
+    && [ "$wal_pre_home" = "$wal_post_home" ] \
+    && [ "$wal_pre_xdg" = "$wal_post_xdg" ] \
+    && [ -z "$(ls -A "$XDG_TRACK_DIR")" ] \
+    && printf '%s\n' "$wal_out" | jq -e '.summary.fail == 0 and .summary.warn == 0' >/dev/null \
+    && printf '%s\n' "$wal_out" | jq -e '.checks[] | select(.id=="CBM-HEALTH" and .status=="PASS")' >/dev/null; then
+    pass "S24.5a CBM-HEALTH: uncheckpointed WAL reads true (PASS, exit 0) with zero writes to HOME and XDG_CACHE_HOME"
+else
+    fail "S24.5a CBM-HEALTH: uncheckpointed WAL/zero-write proof failed (rc=$wal_rc home_eq=$([ "$wal_pre_home" = "$wal_post_home" ] && echo yes || echo no) xdg_eq=$([ "$wal_pre_xdg" = "$wal_post_xdg" ] && echo yes || echo no))"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

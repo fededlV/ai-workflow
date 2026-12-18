@@ -8,6 +8,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -34,6 +35,8 @@ MIN_CBM_VERSION = (0, 12, 1)
 CODEGRAPH_MD_RE = re.compile(
     r"<!--\s*/?gentle-ai:codegraph-guidance\s*-->|\bmcp__codegraph__[A-Za-z0-9_-]+"
 )
+SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+CBM_REMEDIATION = "Run 'ai-workflow migrate-codebase-memory --dry-run' to inspect codebase-memory health."
 
 
 def read_sqlite_snapshot(db_path: Path, query: str, params: tuple = ()) -> list[tuple]:
@@ -137,3 +140,147 @@ def collect_codegraph_remnants(home: Path, repo_root: Path | None = None) -> lis
         hits.append("~/.codegraph")
 
     return hits
+
+
+def disposable_home_env(tmp_home: Path) -> dict[str, str]:
+    """Return subprocess env with HOME pointed at tmp_home and XDG cache/config vars stripped."""
+    env = dict(os.environ)
+    env["HOME"] = str(tmp_home)
+    env.pop("XDG_CACHE_HOME", None)
+    env.pop("XDG_CONFIG_HOME", None)
+    return env
+
+
+def _run_probe(argv: list[str], timeout: int, env: dict[str, str], label: str) -> tuple[subprocess.CompletedProcess[str] | None, str]:
+    try:
+        res = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"{label} failed: {exc}"
+    if res.returncode != 0:
+        return None, f"{label} exited {res.returncode}"
+    return res, ""
+
+
+def probe_cbm_binary(cmd: Path, check_list_projects: bool = False) -> tuple[bool, str]:
+    """Probe a codebase-memory-mcp binary using a disposable HOME (never touches real HOME/XDG)."""
+    cmd_str = str(cmd)
+    if not cmd_str or not os.path.isabs(cmd_str):
+        return False, f"binary path must be absolute: {cmd_str!r}"
+    cmd_path = Path(cmd_str)
+    try:
+        resolved_str = str(cmd_path.resolve())
+    except OSError:
+        resolved_str = cmd_str
+    if "/.nvm/" in cmd_str or "/.nvm/" in resolved_str:
+        return False, f"binary path uses /.nvm/: {cmd_str}"
+    if not cmd_path.is_file() or not os.access(cmd_path, os.X_OK):
+        return False, f"binary missing or not executable: {cmd_str}"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        os.chmod(tmpdir, 0o700)
+        env = disposable_home_env(Path(tmpdir))
+        ver_res, err = _run_probe([cmd_str, "--version"], 3, env, "--version")
+        if ver_res is None:
+            return False, err
+        ver_out = f"{ver_res.stdout or ''}\n{ver_res.stderr or ''}"
+        m = SEMVER_RE.search(ver_out)
+        if not m:
+            return False, f"unparseable --version output: {ver_out.strip()!r}"
+        ver = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if ver < MIN_CBM_VERSION:
+            min_s = ".".join(str(x) for x in MIN_CBM_VERSION)
+            return False, f"version {ver[0]}.{ver[1]}.{ver[2]} < {min_s}"
+
+        cfg_res, err = _run_probe([cmd_str, "config", "list"], 3, env, "config list")
+        if cfg_res is None or "ignore_worktrees" not in (cfg_res.stdout or ""):
+            return False, err or "config list does not advertise ignore_worktrees"
+
+        if check_list_projects:
+            lp_res, err = _run_probe([cmd_str, "cli", "list_projects", "{}"], 5, env, "cli list_projects")
+            if lp_res is None:
+                return False, err
+            try:
+                lp_data = json.loads(lp_res.stdout or "")
+            except json.JSONDecodeError as exc:
+                return False, f"cli list_projects invalid JSON: {exc}"
+            if not isinstance(lp_data, dict) or not isinstance(lp_data.get("projects"), list):
+                return False, "cli list_projects response missing projects list"
+
+    return True, f"v{ver[0]}.{ver[1]}.{ver[2]}"
+
+
+def read_ignore_worktrees(home: Path) -> str | None:
+    """Read persisted ignore_worktrees from _config.db via WAL-safe snapshot ('false' if DB absent)."""
+    cfg_db = Path(home) / ".cache" / "codebase-memory-mcp" / "_config.db"
+    if not cfg_db.is_file():
+        return "false"
+    rows = read_sqlite_snapshot(cfg_db, "SELECT value FROM config WHERE key = 'ignore_worktrees'")
+    if not rows or rows[0][0] is None:
+        return None
+    return str(rows[0][0])
+
+
+def _read_cbm_mcp_command(path: Path) -> tuple[bool, object]:
+    if not path.is_file():
+        return False, None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False, None
+    if not isinstance(data, dict):
+        return False, None
+    srv = data.get("mcpServers")
+    if not isinstance(srv, dict) or "codebase-memory" not in srv:
+        return False, None
+    entry = srv["codebase-memory"]
+    return True, entry.get("command") if isinstance(entry, dict) else None
+
+
+def check_cbm_health(home: Path) -> tuple[str, str, str]:
+    """Validate codebase-memory registration, binary health, and persisted ignore_worktrees."""
+    home_dir = Path(home)
+    ag_present, ag_cmd = _read_cbm_mcp_command(home_dir / ".gemini" / "config" / "mcp_config.json")
+    cl_present, cl_cmd = _read_cbm_mcp_command(home_dir / ".claude.json")
+    default_bin = home_dir / ".local" / "bin" / "codebase-memory-mcp"
+
+    if not ag_present and not cl_present and not os.path.lexists(default_bin):
+        return "PASS", "codebase-memory not configured (minimal environment)", ""
+
+    if not ag_present or not cl_present:
+        return (
+            "WARN",
+            f"Asymmetric codebase-memory registration (antigravity={'present' if ag_present else 'missing'}, claude={'present' if cl_present else 'missing'})",
+            CBM_REMEDIATION,
+        )
+
+    if not isinstance(ag_cmd, str) or not ag_cmd.strip() or not isinstance(cl_cmd, str) or not cl_cmd.strip():
+        return (
+            "WARN",
+            f"Invalid codebase-memory command value (antigravity={ag_cmd!r}, claude={cl_cmd!r})",
+            CBM_REMEDIATION,
+        )
+    if not os.path.isabs(ag_cmd) or not os.path.isabs(cl_cmd):
+        return (
+            "WARN",
+            f"codebase-memory command must be an absolute path (antigravity={ag_cmd!r}, claude={cl_cmd!r})",
+            CBM_REMEDIATION,
+        )
+    if ag_cmd != cl_cmd:
+        return (
+            "WARN",
+            f"Mismatched codebase-memory commands (antigravity={ag_cmd}, claude={cl_cmd})",
+            CBM_REMEDIATION,
+        )
+
+    ok, detail = probe_cbm_binary(Path(ag_cmd))
+    if not ok:
+        return "WARN", f"codebase-memory binary unhealthy ({ag_cmd}): {detail}", CBM_REMEDIATION
+
+    try:
+        iw = read_ignore_worktrees(home_dir)
+    except sqlite3.DatabaseError as exc:
+        return "WARN", f"codebase-memory _config.db unreadable: {exc}", CBM_REMEDIATION
+    if iw != "true":
+        return "WARN", f"codebase-memory ignore_worktrees is {iw!r} (expected 'true')", CBM_REMEDIATION
+
+    return "PASS", f"codebase-memory healthy ({ag_cmd}, {detail}, ignore_worktrees=true)", ""

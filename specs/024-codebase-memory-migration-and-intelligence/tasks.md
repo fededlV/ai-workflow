@@ -152,13 +152,13 @@
   - `bin/lib/doctor.py`
   - `tests/test_doctor.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_doctor.sh` verify:
+  - [x] RED tests in `tests/test_doctor.sh` verify:
     1. Minimal `make_clean_home` keeps `CBM-HEALTH: PASS`, `exit 0`, completing in `< 1.5s`.
     2. `CBM-HEALTH` emits `WARN` (`exit 3`, `0 FAIL`, never uncaught exit `1`) on: asymmetric registration, bare name OR `./relative` path (`os.path.isabs`), mismatched `ag_cmd != cl_cmd`, `/.nvm/` path, `< 0.12.1` version (`0.8.1`, `0.10.0`), garbage unparseable `--version`, `ignore_worktrees` unadvertised in `config list`, persisted `ignore_worktrees != "true"` (including missing `_config.db`), or corrupt/torn `_config.db` (`sqlite3.DatabaseError`).
     3. **Uncheckpointed WAL + zero-write proof:** With an open SQLite writer holding `PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0` where main `_config.db` has `"false"` and uncheckpointed `-wal` updates it to `"true"`, plus a mock binary writing `$HOME/.cache/...` if `HOME` were inherited, `doctor --global` reports `CBM-HEALTH: PASS` (`exit 0`) AND leaves `snapshot_tree` byte-identical.
-  - [ ] Implement disposable-`HOME` probe and `CBM-HEALTH` in `bin/lib/codebase_memory_migrate.py` and `bin/lib/doctor.py`.
+  - [x] Implement disposable-`HOME` probe and `CBM-HEALTH` in `bin/lib/codebase_memory_migrate.py` and `bin/lib/doctor.py`.
 - **Verification Command:** `python3 -m py_compile bin/lib/codebase_memory_migrate.py bin/lib/doctor.py && TMP_H="$(mktemp -d)" && trap 'rm -rf "$TMP_H"' EXIT && HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null && HOME="$TMP_H" bash tests/test_doctor.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5b`: Implement `ai-workflow migrate-codebase-memory` CLI & unconditional two-gate live-`$HOME` agent guard
 - **Covers Spec IDs:** `S24.5b` (CLI parsing, unconditional two-gate live-`$HOME` guard running before any target read)

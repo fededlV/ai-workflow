@@ -503,6 +503,21 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
                 )
             )
 
+    # 8. codebase-memory health check (S24.5a)
+    try:
+        cbm_status, cbm_msg, cbm_fix = codebase_memory_migrate.check_cbm_health(home)
+    except Exception as exc:
+        checks.append(
+            make_check(
+                "CBM-HEALTH",
+                "WARN",
+                f"Unable to inspect codebase-memory health: {exc}",
+                codebase_memory_migrate.CBM_REMEDIATION,
+            )
+        )
+    else:
+        checks.append(make_check("CBM-HEALTH", cbm_status, cbm_msg, cbm_fix))
+
     return checks
 
 
