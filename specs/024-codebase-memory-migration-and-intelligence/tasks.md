@@ -137,10 +137,10 @@
   - `tests/test_doctor.sh`
   - `tests/test_codebase_memory.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests verify: (1) `CBM_READONLY_TOOLS` & `CBM_MUTATING_TOOLS` parity with `tests/validate_schemas.py`; (2) minimal `make_clean_home` keeps `CODEGRAPH-RETIRED: PASS`, `summary.warn == 0`, `exit 0`; (3) every shared target (`~/.claude.json` top-level & `projects.*.mcpServers`, `~/.claude/settings.json`, `~/.gemini/config/mcp_config.json`, `~/.gentle-ai/state.json`, `mcp__codegraph__*` or opening/closing `codegraph-guidance` markers across `~/.claude/agents/*.md`, symlinked `~/.gemini/config/agents/*.md`, and `~/.gemini/config/gentle-ai/guidance.md`, broken/valid `~/.local/bin/codegraph`, empty/non-empty `~/.codegraph`) triggers `CODEGRAPH-RETIRED: WARN` (`exit 3`, `0 FAIL`) with zero writes.
-  - [ ] Implement shared module and `CODEGRAPH-RETIRED` in `bin/lib/doctor.py` (wrapping in `except Exception` -> `WARN`).
+  - [x] RED tests verify: (1) `CBM_READONLY_TOOLS` & `CBM_MUTATING_TOOLS` parity with `tests/validate_schemas.py`; (2) minimal `make_clean_home` keeps `CODEGRAPH-RETIRED: PASS`, `summary.warn == 0`, `exit 0`; (3) every shared target (`~/.claude.json` top-level & `projects.*.mcpServers`, `~/.claude/settings.json`, `~/.gemini/config/mcp_config.json`, `~/.gentle-ai/state.json`, `mcp__codegraph__*` or opening/closing `codegraph-guidance` markers across `~/.claude/agents/*.md`, symlinked `~/.gemini/config/agents/*.md`, and `~/.gemini/config/gentle-ai/guidance.md`, broken/valid `~/.local/bin/codegraph`, empty/non-empty `~/.codegraph`) triggers `CODEGRAPH-RETIRED: WARN` (`exit 3`, `0 FAIL`) with zero writes.
+  - [x] Implement shared module and `CODEGRAPH-RETIRED` in `bin/lib/doctor.py` (wrapping in `except Exception` -> `WARN`).
 - **Verification Command:** `python3 -m py_compile bin/lib/codebase_memory_migrate.py bin/lib/doctor.py && bash tests/test_codebase_memory.sh && TMP_H="$(mktemp -d)" && trap 'rm -rf "$TMP_H"' EXIT && HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null && HOME="$TMP_H" bash tests/test_doctor.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5a-2`: Add `CBM-HEALTH` check & uncheckpointed-WAL zero-write proof in `bin/lib/doctor.py`
 - **Covers Spec IDs:** `S24.5a` (`CBM-HEALTH`)

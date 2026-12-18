@@ -14,6 +14,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 sys.path.insert(0, str(SCRIPT_DIR))
+import codebase_memory_migrate  # noqa: E402
 import secret_scan  # noqa: E402
 
 CONFLICTING_PLUGINS = (
@@ -470,6 +471,37 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
                 "Configure git config --global init.defaultBranch main && core.excludesfile ~/.config/git/ignore",
             )
         )
+
+    # 7. Retired codegraph remnant detection (S24.5a)
+    try:
+        cg_remnants = codebase_memory_migrate.collect_codegraph_remnants(home, repo_root)
+    except Exception as exc:
+        checks.append(
+            make_check(
+                "CODEGRAPH-RETIRED",
+                "WARN",
+                f"Unable to inspect retired codegraph remnants: {exc}",
+                "Run 'ai-workflow migrate-codebase-memory --dry-run' to inspect remnants.",
+            )
+        )
+    else:
+        if cg_remnants:
+            checks.append(
+                make_check(
+                    "CODEGRAPH-RETIRED",
+                    "WARN",
+                    f"Retired codegraph remnant(s) detected: {'; '.join(cg_remnants)}",
+                    "Run 'ai-workflow migrate-codebase-memory --dry-run' to review cleanup.",
+                )
+            )
+        else:
+            checks.append(
+                make_check(
+                    "CODEGRAPH-RETIRED",
+                    "PASS",
+                    "Zero retired codegraph remnants detected",
+                )
+            )
 
     return checks
 

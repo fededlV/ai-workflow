@@ -588,6 +588,85 @@ assert_verifier_mutation_fails \
     "S24.3b: mutating tool in adversarial-verifier.md enabledTools rejected" \
     'txt = txt.replace("  - find_by_name\n", "  - find_by_name\n  - mcp__codebase-memory__delete_project\n", 1)'
 
+# --- Section 8: T5a-1 codebase_memory_migrate.py Tuple Parity, WAL Snapshot & Remnants ---
+
+s24_5a_unit_err="$TMP_DIR/s24_5a_unit_err.txt"
+set +e
+python3 -I -B - "$VALIDATOR" "$REPO_ROOT/bin/lib/codebase_memory_migrate.py" "$TMP_DIR/t5a1_unit" 2>"$s24_5a_unit_err" << 'PYEOF'
+import hashlib, importlib.util, os, sqlite3, sys
+from pathlib import Path
+
+validator_path = Path(sys.argv[1])
+migrate_path = Path(sys.argv[2])
+work_dir = Path(sys.argv[3])
+work_dir.mkdir(parents=True, exist_ok=True)
+
+assert migrate_path.is_file(), f"missing {migrate_path}"
+
+def load_mod(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+val_mod = load_mod("validate_schemas", validator_path)
+mig_mod = load_mod("codebase_memory_migrate", migrate_path)
+
+assert mig_mod.CBM_READONLY_TOOLS == val_mod.CBM_READONLY_TOOLS, (
+    f"CBM_READONLY_TOOLS mismatch: {mig_mod.CBM_READONLY_TOOLS!r} != {val_mod.CBM_READONLY_TOOLS!r}"
+)
+assert mig_mod.CBM_MUTATING_TOOLS == val_mod.CBM_MUTATING_TOOLS, (
+    f"CBM_MUTATING_TOOLS mismatch: {mig_mod.CBM_MUTATING_TOOLS!r} != {val_mod.CBM_MUTATING_TOOLS!r}"
+)
+assert mig_mod.MIN_CBM_VERSION == (0, 12, 1), f"MIN_CBM_VERSION={mig_mod.MIN_CBM_VERSION!r}"
+
+# Uncheckpointed WAL read_sqlite_snapshot leaves source dir untouched
+wal_dir = work_dir / "wal_db"
+wal_dir.mkdir(parents=True, exist_ok=True)
+db_path = wal_dir / "_config.db"
+conn = sqlite3.connect(str(db_path))
+try:
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute("INSERT INTO config VALUES ('ignore_worktrees', 'true')")
+    conn.commit()
+    assert Path(f"{db_path}-wal").exists(), "expected uncheckpointed -wal sidecar"
+
+    def snap(d: Path) -> dict[str, bytes]:
+        return {
+            str(p.relative_to(d)): hashlib.sha256(p.read_bytes()).digest()
+            for p in sorted(d.rglob("*"))
+            if p.is_file()
+        }
+
+    before = snap(wal_dir)
+    rows = mig_mod.read_sqlite_snapshot(db_path, "SELECT value FROM config WHERE key = ?", ("ignore_worktrees",))
+    after = snap(wal_dir)
+    assert rows == [("true",)], f"unexpected WAL snapshot rows: {rows!r}"
+    assert before == after, "read_sqlite_snapshot mutated source DB directory"
+finally:
+    conn.close()
+
+# Corrupt JSON / non-UTF-8 / non-dict handled gracefully as warning hits (no crash)
+bad_home = work_dir / "bad_home"
+(bad_home / ".claude").mkdir(parents=True, exist_ok=True)
+(bad_home / ".gemini" / "config").mkdir(parents=True, exist_ok=True)
+(bad_home / ".gentle-ai").mkdir(parents=True, exist_ok=True)
+(bad_home / ".claude.json").write_bytes(b"\xff\xfeinvalid-utf8")
+(bad_home / ".claude" / "settings.json").write_text("{corrupt json", encoding="utf-8")
+(bad_home / ".gemini" / "config" / "mcp_config.json").write_text("[]\n", encoding="utf-8")
+(bad_home / ".gentle-ai" / "state.json").write_text('"not-a-dict"\n', encoding="utf-8")
+hits = mig_mod.collect_codegraph_remnants(bad_home)
+assert len(hits) >= 4, f"expected >=4 warning hits for corrupt configs, got {hits!r}"
+PYEOF
+s24_5a_unit_rc=$?
+set -e
+if [ "$s24_5a_unit_rc" -eq 0 ]; then
+    pass "T5a-1: codebase_memory_migrate.py tuple parity, WAL snapshot zero-write, and corrupt-config handling verified"
+else
+    fail "T5a-1: codebase_memory_migrate.py unit check failed ($(cat "$s24_5a_unit_err"))"
+fi
+
 echo ""
 echo "test_codebase_memory.sh summary: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

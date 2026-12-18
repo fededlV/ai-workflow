@@ -66,6 +66,7 @@ after_hash="$(snapshot_tree "$CLEAN_HOME")-$(snapshot_tree "$PROJ_DIR")"
 
 if [ "$before_hash" = "$after_hash" ] && [ "$g_rc" -eq 0 ] && [ "$p_rc" -eq 0 ] \
     && printf '%s\n' "$g_out" | jq -e '.summary.fail == 0 and .summary.warn == 0' >/dev/null \
+    && printf '%s\n' "$g_out" | jq -e '.checks[] | select(.id=="CODEGRAPH-RETIRED" and .status=="PASS")' >/dev/null \
     && printf '%s\n' "$p_out" | jq -e '.summary.fail == 0 and .summary.warn == 0' >/dev/null; then
     pass "S2.1/S2.4: symlinked doctor --global and --project pass (exit 0), valid JSON, zero files mutated"
 else
@@ -277,6 +278,125 @@ if [ "$ag_bad_rc" -eq 3 ] \
     pass "S23.4a(3): malformed config.json fails safe and treats plugins as enabled"
 else
     fail "S23.4a(3): malformed config.json fail-safe check failed (rc=$ag_bad_rc)"
+fi
+
+# S24.5a: CODEGRAPH-RETIRED shared-inventory checks (exit 3, 0 FAIL, zero writes to HOME)
+assert_cg_retired_warn() {
+    local label="$1"
+    local h_dir="$2"
+    local expected_sub="$3"
+    local pre_h post_h out rc
+    pre_h="$(snapshot_tree "$h_dir")"
+    set +e
+    out="$(HOME="$h_dir" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$h_dir/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+    rc=$?
+    set -e
+    post_h="$(snapshot_tree "$h_dir")"
+    if [ "$pre_h" = "$post_h" ] && [ "$rc" -eq 3 ] \
+        && printf '%s\n' "$out" | jq -e '.summary.fail == 0' >/dev/null \
+        && printf '%s\n' "$out" | jq -e --arg sub "$expected_sub" '.checks[] | select(.id=="CODEGRAPH-RETIRED" and .status=="WARN" and (.message | contains($sub)))' >/dev/null; then
+        pass "S24.5a CODEGRAPH-RETIRED: $label"
+    else
+        fail "S24.5a CODEGRAPH-RETIRED: $label (rc=$rc hash_eq=$([ "$pre_h" = "$post_h" ] && echo yes || echo no))"
+    fi
+}
+
+CG_H1="$TMP_BASE/cg_cl_top"
+make_clean_home "$CG_H1"
+printf '{"mcpServers": {"engram": {}, "codegraph": {"command": "/usr/local/bin/codegraph"}}}\n' > "$CG_H1/.claude.json"
+assert_cg_retired_warn "~/.claude.json top-level mcpServers.codegraph" "$CG_H1" ".claude.json"
+
+CG_H2="$TMP_BASE/cg_cl_proj"
+make_clean_home "$CG_H2"
+printf '{"mcpServers": {"engram": {}}, "projects": {"/tmp/p": {"mcpServers": {"codegraph": {}}}}}\n' > "$CG_H2/.claude.json"
+assert_cg_retired_warn "~/.claude.json projects.*.mcpServers.codegraph" "$CG_H2" "projects"
+
+CG_H3="$TMP_BASE/cg_cl_settings"
+make_clean_home "$CG_H3"
+printf '{"enabledPlugins": {"engram@engram": true}, "mcpServers": {"codegraph": {}}}\n' > "$CG_H3/.claude/settings.json"
+assert_cg_retired_warn "~/.claude/settings.json mcpServers.codegraph" "$CG_H3" "settings.json"
+
+CG_H4="$TMP_BASE/cg_ag_mcp"
+make_clean_home "$CG_H4"
+printf '{"mcpServers": {"context7": {}, "codegraph": {}}}\n' > "$CG_H4/.gemini/config/mcp_config.json"
+assert_cg_retired_warn "~/.gemini/config/mcp_config.json mcpServers.codegraph" "$CG_H4" "mcp_config.json"
+
+CG_H5="$TMP_BASE/cg_gentle_state"
+make_clean_home "$CG_H5"
+printf '{"installed_agents": [], "community_tools": ["engram", "codegraph"]}\n' > "$CG_H5/.gentle-ai/state.json"
+assert_cg_retired_warn "~/.gentle-ai/state.json community_tools codegraph" "$CG_H5" "state.json"
+
+CG_H6="$TMP_BASE/cg_cl_agent_tool"
+make_clean_home "$CG_H6"
+mkdir -p "$CG_H6/.claude/agents"
+printf '# agent\nUse mcp__codegraph__search here.\n' > "$CG_H6/.claude/agents/a.md"
+assert_cg_retired_warn "~/.claude/agents/*.md mcp__codegraph__*" "$CG_H6" "a.md"
+
+CG_H7="$TMP_BASE/cg_cl_agent_open"
+make_clean_home "$CG_H7"
+mkdir -p "$CG_H7/.claude/agents"
+printf '<!-- gentle-ai:codegraph-guidance -->\n' > "$CG_H7/.claude/agents/open.md"
+assert_cg_retired_warn "~/.claude/agents/*.md opening codegraph-guidance marker" "$CG_H7" "open.md"
+
+CG_H8="$TMP_BASE/cg_cl_agent_close"
+make_clean_home "$CG_H8"
+mkdir -p "$CG_H8/.claude/agents"
+printf '<!-- /gentle-ai:codegraph-guidance -->\n' > "$CG_H8/.claude/agents/close.md"
+assert_cg_retired_warn "~/.claude/agents/*.md closing codegraph-guidance marker" "$CG_H8" "close.md"
+
+CG_H9="$TMP_BASE/cg_ag_symlink_agents"
+make_clean_home "$CG_H9"
+EXT_AGENTS="$TMP_BASE/ext_ag_agents"
+mkdir -p "$EXT_AGENTS"
+printf '# symlinked agent\nCall mcp__codegraph__trace.\n' > "$EXT_AGENTS/sym.md"
+ln -s "$EXT_AGENTS" "$CG_H9/.gemini/config/agents"
+assert_cg_retired_warn "symlinked ~/.gemini/config/agents/*.md" "$CG_H9" "sym.md"
+
+CG_H10="$TMP_BASE/cg_ag_gentle_guidance"
+make_clean_home "$CG_H10"
+mkdir -p "$CG_H10/.gemini/config/gentle-ai"
+printf '<!-- gentle-ai:codegraph-guidance -->\n' > "$CG_H10/.gemini/config/gentle-ai/guidance.md"
+assert_cg_retired_warn "~/.gemini/config/gentle-ai/guidance.md" "$CG_H10" "guidance.md"
+
+CG_H11="$TMP_BASE/cg_bin_broken"
+make_clean_home "$CG_H11"
+mkdir -p "$CG_H11/.local/bin"
+ln -s "/nonexistent/codegraph" "$CG_H11/.local/bin/codegraph"
+assert_cg_retired_warn "broken symlink ~/.local/bin/codegraph" "$CG_H11" ".local/bin/codegraph"
+
+CG_H12="$TMP_BASE/cg_bin_valid"
+make_clean_home "$CG_H12"
+mkdir -p "$CG_H12/.local/bin"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$CG_H12/.local/bin/codegraph"
+chmod +x "$CG_H12/.local/bin/codegraph"
+assert_cg_retired_warn "valid binary ~/.local/bin/codegraph" "$CG_H12" ".local/bin/codegraph"
+
+CG_H13="$TMP_BASE/cg_dir_empty"
+make_clean_home "$CG_H13"
+mkdir -p "$CG_H13/.codegraph"
+assert_cg_retired_warn "empty ~/.codegraph directory" "$CG_H13" ".codegraph"
+
+CG_H14="$TMP_BASE/cg_dir_nonempty"
+make_clean_home "$CG_H14"
+mkdir -p "$CG_H14/.codegraph"
+printf 'index\n' > "$CG_H14/.codegraph/data.db"
+assert_cg_retired_warn "non-empty ~/.codegraph directory" "$CG_H14" ".codegraph"
+
+# File symlink resolving inside repo_root is skipped (stays PASS / exit 0)
+CG_HSKIP="$TMP_BASE/cg_skip_repo_link"
+make_clean_home "$CG_HSKIP"
+mkdir -p "$CG_HSKIP/.claude/agents"
+ln -s "$REPO_ROOT/specs/024-codebase-memory-migration-and-intelligence/spec.md" "$CG_HSKIP/.claude/agents/spec-link.md"
+set +e
+cg_skip_out="$(HOME="$CG_HSKIP" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$CG_HSKIP/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+cg_skip_rc=$?
+set -e
+if [ "$cg_skip_rc" -eq 0 ] \
+    && printf '%s\n' "$cg_skip_out" | jq -e '.summary.warn == 0 and .summary.fail == 0' >/dev/null \
+    && printf '%s\n' "$cg_skip_out" | jq -e '.checks[] | select(.id=="CODEGRAPH-RETIRED" and .status=="PASS")' >/dev/null; then
+    pass "S24.5a CODEGRAPH-RETIRED: file symlink resolving inside repo_root is skipped (PASS, exit 0)"
+else
+    fail "S24.5a CODEGRAPH-RETIRED: repo_root symlink skip failed (rc=$cg_skip_rc)"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
