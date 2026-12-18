@@ -58,10 +58,10 @@
   - `tests/test_t4_skills.sh`
   - `tests/test_codebase_memory.sh`
 - **Acceptance Criteria:**
-  - [ ] RED tests in `tests/test_t4_skills.sh` and `tests/test_codebase_memory.sh` verify: `sdlc-code-intelligence` registered as 9th skill (`max_lines=50` negative test at `51` lines fails); `adversarial-verifier.md` frontmatter matches exact 10 read-only `mcp__codebase-memory__*` tools in `tools`, 4 mutating `mcp__codebase-memory__*` tools in `disallowedTools`, unchanged `enabledTools: ["read_file", "grep_search", "find_by_name"]` (no generic `call_mcp_tool`), and fails `validate_schemas.py --skills` if any mutating tool is allowed or read-only tool is omitted.
-  - [ ] Author `sdlc-code-intelligence/SKILL.md` (`<= 50` lines, `<= 3,500 B`), update `plugin.json` (`"Nine focused SDLC skills..."`), `adversarial-verifier.md`, `sdlc-security-and-adversarial-review/SKILL.md`, and `tests/validate_schemas.py`.
+  - [x] RED tests in `tests/test_t4_skills.sh` and `tests/test_codebase_memory.sh` verify: `sdlc-code-intelligence` registered as 9th skill (`max_lines=50` negative test at `51` lines fails); `adversarial-verifier.md` frontmatter matches exact 10 read-only `mcp__codebase-memory__*` tools in `tools`, 4 mutating `mcp__codebase-memory__*` tools in `disallowedTools`, unchanged `enabledTools: ["read_file", "grep_search", "find_by_name"]` (no generic `call_mcp_tool`), and fails `validate_schemas.py --skills` if any mutating tool is allowed or read-only tool is omitted.
+  - [x] Author `sdlc-code-intelligence/SKILL.md` (`<= 50` lines, `<= 3,500 B`), update `plugin.json` (`"Nine focused SDLC skills..."`), `adversarial-verifier.md`, `sdlc-security-and-adversarial-review/SKILL.md`, and `tests/validate_schemas.py`.
 - **Verification Command:** `python3 -B tests/validate_schemas.py --skills --no-duplication && bash tests/test_codebase_memory.sh && TMP_H="$(mktemp -d)" && trap 'rm -rf "$TMP_H"' EXIT && HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null && HOME="$TMP_H" bash tests/test_t4_skills.sh && HOME="$TMP_H" python3 -B tests/verify_budgets.py --strict-footprint`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3b`: Update `adversarial-diff-review@v4`, `reverse-spec@v2`, `health-audit@v2`, `GLOSSARY.md`, and `CHANGELOG.md`
 - **Covers Spec IDs:** `S24.3c`

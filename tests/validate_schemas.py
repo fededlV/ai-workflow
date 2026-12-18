@@ -52,13 +52,34 @@ REQUIRED_SKILLS = [
     "sdlc-release-and-observability",
     "sdlc-testing-strategy",
     "sdlc-orchestrator",
+    "sdlc-code-intelligence",
 ]
 
 SKILL_MAX_LINES = {
     "sdlc-model-router": 35,
     "sdlc-testing-strategy": 40,
     "sdlc-orchestrator": 55,
+    "sdlc-code-intelligence": 50,
 }
+
+CBM_READONLY_TOOLS: tuple[str, ...] = (
+    "search_graph",
+    "get_code_snippet",
+    "trace_path",
+    "detect_changes",
+    "get_architecture",
+    "query_graph",
+    "search_code",
+    "get_graph_schema",
+    "list_projects",
+    "index_status",
+)
+CBM_MUTATING_TOOLS: tuple[str, ...] = (
+    "index_repository",
+    "delete_project",
+    "manage_adr",
+    "ingest_traces",
+)
 
 RETIRED_MODEL_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"gemini-4-argon", re.IGNORECASE),
@@ -349,11 +370,19 @@ def validate_skills(plugin_dir: Path) -> int:
     else:
         try:
             vmeta, vbody = split_frontmatter(verifier.read_text(encoding="utf-8"))
-            if vmeta.get("tools") != "Read, Grep, Glob":
-                errors.append(f"adversarial-verifier.md tools must be 'Read, Grep, Glob', got {vmeta.get('tools')!r}")
-            if vmeta.get("disallowedTools") != "Write, Edit, MultiEdit, Bash":
+            expected_tools = "Read, Grep, Glob, " + ", ".join(
+                f"mcp__codebase-memory__{t}" for t in CBM_READONLY_TOOLS
+            )
+            expected_disallowed = "Write, Edit, MultiEdit, Bash, " + ", ".join(
+                f"mcp__codebase-memory__{t}" for t in CBM_MUTATING_TOOLS
+            )
+            if vmeta.get("tools") != expected_tools:
                 errors.append(
-                    f"adversarial-verifier.md disallowedTools must be 'Write, Edit, MultiEdit, Bash', got {vmeta.get('disallowedTools')!r}"
+                    f"adversarial-verifier.md tools must be {expected_tools!r}, got {vmeta.get('tools')!r}"
+                )
+            if vmeta.get("disallowedTools") != expected_disallowed:
+                errors.append(
+                    f"adversarial-verifier.md disallowedTools must be {expected_disallowed!r}, got {vmeta.get('disallowedTools')!r}"
                 )
             if vmeta.get("enabledTools") != ["read_file", "grep_search", "find_by_name"]:
                 errors.append(f"adversarial-verifier.md enabledTools invalid: {vmeta.get('enabledTools')!r}")

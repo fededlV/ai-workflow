@@ -442,6 +442,152 @@ else
     fail "S24.2b: verify_budgets.py JSON UnicodeDecodeError check failed (rc=$bj_rc, stderr='$(cat "$bj_err")')"
 fi
 
+# --- Section 7: S24.3a & S24.3b sdlc-code-intelligence Skill & Verifier Graph Allowlist ---
+
+s24_3_err="$TMP_DIR/s24_3_err.txt"
+set +e
+python3 -I -B - "$VALIDATOR" "$REPO_ROOT/plugins/sdlc-studio" 2>"$s24_3_err" << 'PYEOF'
+import importlib.util, json, sys
+from pathlib import Path
+
+validator_path = Path(sys.argv[1])
+plugin_dir = Path(sys.argv[2])
+
+spec = importlib.util.spec_from_file_location("validate_schemas", validator_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+expected_ro = (
+    "search_graph",
+    "get_code_snippet",
+    "trace_path",
+    "detect_changes",
+    "get_architecture",
+    "query_graph",
+    "search_code",
+    "get_graph_schema",
+    "list_projects",
+    "index_status",
+)
+expected_mut = ("index_repository", "delete_project", "manage_adr", "ingest_traces")
+
+assert getattr(mod, "CBM_READONLY_TOOLS", None) == expected_ro, f"CBM_READONLY_TOOLS mismatch: {getattr(mod, 'CBM_READONLY_TOOLS', None)!r}"
+assert getattr(mod, "CBM_MUTATING_TOOLS", None) == expected_mut, f"CBM_MUTATING_TOOLS mismatch: {getattr(mod, 'CBM_MUTATING_TOOLS', None)!r}"
+assert "sdlc-code-intelligence" in mod.REQUIRED_SKILLS, "sdlc-code-intelligence missing from REQUIRED_SKILLS"
+assert mod.SKILL_MAX_LINES.get("sdlc-code-intelligence") == 50, f"SKILL_MAX_LINES['sdlc-code-intelligence']={mod.SKILL_MAX_LINES.get('sdlc-code-intelligence')!r}"
+
+pjson = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
+assert "skills/sdlc-code-intelligence" in pjson.get("skills", []), "plugin.json missing skills/sdlc-code-intelligence"
+assert len(pjson.get("skills", [])) == 9, f"expected 9 skills in plugin.json, got {len(pjson.get('skills', []))}"
+assert pjson.get("description", "").startswith("Nine focused SDLC skills"), f"unexpected plugin.json description: {pjson.get('description')!r}"
+
+ci_skill = plugin_dir / "skills/sdlc-code-intelligence/SKILL.md"
+assert ci_skill.is_file(), f"missing {ci_skill}"
+ci_txt = ci_skill.read_text(encoding="utf-8")
+assert len(ci_txt.splitlines()) <= 50, f"sdlc-code-intelligence/SKILL.md exceeds 50 lines ({len(ci_txt.splitlines())})"
+assert len(ci_txt.encode("utf-8")) <= 3500, f"sdlc-code-intelligence/SKILL.md exceeds 3500 bytes ({len(ci_txt.encode('utf-8'))})"
+for tok in (
+    "get_architecture",
+    "Leiden",
+    "search_graph",
+    "query",
+    "name_pattern",
+    "semantic_query",
+    "has_more",
+    "offset",
+    "get_code_snippet",
+    "trace_path",
+    "calls",
+    "data_flow",
+    "cross_service",
+    "risk_labels",
+    "query_graph",
+    "LIMIT",
+    "complexity",
+    "cognitive",
+    "loop_depth",
+    "transitive_loop_depth",
+    "recursive",
+    "detect_changes",
+    "since",
+    "index_repository",
+    'mode="fast"',
+    "delete_project",
+    "manage_adr",
+):
+    assert tok in ci_txt, f"sdlc-code-intelligence/SKILL.md missing required token: {tok}"
+
+verifier = plugin_dir / "agents/adversarial-verifier.md"
+vmeta, vbody = mod.split_frontmatter(verifier.read_text(encoding="utf-8"))
+expected_tools = "Read, Grep, Glob, " + ", ".join(f"mcp__codebase-memory__{t}" for t in expected_ro)
+expected_disallowed = "Write, Edit, MultiEdit, Bash, " + ", ".join(f"mcp__codebase-memory__{t}" for t in expected_mut)
+assert vmeta.get("tools") == expected_tools, f"tools mismatch: {vmeta.get('tools')!r}"
+assert vmeta.get("disallowedTools") == expected_disallowed, f"disallowedTools mismatch: {vmeta.get('disallowedTools')!r}"
+assert vmeta.get("enabledTools") == ["read_file", "grep_search", "find_by_name"], f"enabledTools mismatch: {vmeta.get('enabledTools')!r}"
+assert vmeta.get("disabledTools") == ["write_file", "edit_file", "run_command"], f"disabledTools mismatch: {vmeta.get('disabledTools')!r}"
+
+sec_skill = (plugin_dir / "skills/sdlc-security-and-adversarial-review/SKILL.md").read_text(encoding="utf-8")
+for doc_name, doc_txt in (("adversarial-verifier.md", vbody), ("sdlc-security-and-adversarial-review/SKILL.md", sec_skill)):
+    for req in ("mcp__codebase-memory__", "EnableWriteTools: false", "audit-r<N>.impact"):
+        assert req in doc_txt, f"{doc_name} missing required contract phrase: {req}"
+PYEOF
+s24_3_rc=$?
+set -e
+if [ "$s24_3_rc" -eq 0 ]; then
+    pass "S24.3a/b: canonical tuples, 9th skill registration/content, and adversarial-verifier contract verified"
+else
+    fail "S24.3a/b: contract check failed ($(cat "$s24_3_err"))"
+fi
+
+assert_verifier_mutation_fails() {
+    local label="$1"
+    local py_mutate="$2"
+    local dir="$TMP_DIR/vmut_$(printf '%s' "$label" | tr -cs 'A-Za-z0-9' '_')"
+    rm -rf "$dir"
+    cp -a "$REPO_ROOT/plugins/sdlc-studio" "$dir"
+    python3 -I -B - "$dir/agents/adversarial-verifier.md" "$py_mutate" << 'PYEOF'
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8")
+ns = {"txt": txt}
+exec(sys.argv[2], ns)
+p.write_text(ns["txt"], encoding="utf-8")
+PYEOF
+    local err_f="$TMP_DIR/vmut_err.txt"
+    local rc=0
+    set +e
+    AI_WORKFLOW_PLUGIN_DIR="$dir" python3 -B "$VALIDATOR" --skills >/dev/null 2>"$err_f"
+    rc=$?
+    set -e
+    if [ "$rc" -eq 1 ] && grep -Fq "adversarial-verifier.md" "$err_f"; then
+        pass "$label"
+    else
+        fail "$label (rc=$rc, stderr='$(cat "$err_f")')"
+    fi
+}
+
+assert_verifier_mutation_fails \
+    "S24.3b: mutating tool in adversarial-verifier.md tools rejected" \
+    'txt = txt.replace("mcp__codebase-memory__index_status", "mcp__codebase-memory__index_status, mcp__codebase-memory__index_repository", 1)'
+
+assert_verifier_mutation_fails \
+    "S24.3b: omitted read-only tool in adversarial-verifier.md tools rejected" \
+    'txt = txt.replace(", mcp__codebase-memory__trace_path", "", 1)'
+
+assert_verifier_mutation_fails \
+    "S24.3b: omitted mutating tool in adversarial-verifier.md disallowedTools rejected" \
+    'txt = txt.replace(", mcp__codebase-memory__manage_adr", "", 1)'
+
+assert_verifier_mutation_fails \
+    "S24.3b: generic call_mcp_tool in adversarial-verifier.md enabledTools rejected" \
+    'txt = txt.replace("  - find_by_name\n", "  - find_by_name\n  - call_mcp_tool\n", 1)'
+
+assert_verifier_mutation_fails \
+    "S24.3b: mutating tool in adversarial-verifier.md enabledTools rejected" \
+    'txt = txt.replace("  - find_by_name\n", "  - find_by_name\n  - mcp__codebase-memory__delete_project\n", 1)'
+
 echo ""
 echo "test_codebase_memory.sh summary: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]
