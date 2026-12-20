@@ -240,10 +240,13 @@ sess s0; check "S21.9: repositories outside the workflow are not reminded" silen
 printf '# Rules\n\n## High-Risk Surfaces\n' > AGENTS.md
 sess s1; check "S21.9: a commit without saved knowledge blocks once" blocks "mem_save"
 check "S21.9: the reminder tells Claude not to retry a blocked save" blocks "do not retry"
+check "S25.3b: the reminder names the memory adapter as the single fallback" blocks "ai-workflow memory save"
 sess s1; check "S21.9: the same session is not reminded twice" silent
 sess s2; check "S21.9: another session is reminded" blocks "mem_save"
 rm AGENTS.md && touch .ai-workflow.yml
 sess s3; check "S21.9: .ai-workflow.yml also marks a workflow repository" blocks "mem_save"
+: > "$T"; call Bash "$commit_cmd"; call Bash "printf x | ai-workflow memory save --topic t --title t"
+sess a1; check "S25.3a: the memory adapter after a commit counts as a save" silent
 
 quiet_ok=1
 quiet() { if ! silent; then quiet_ok=0; echo "not silent: $1 ($OUT)" >&2; fi; }
