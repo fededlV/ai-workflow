@@ -16,7 +16,7 @@
 
 All items verified in `docs/roadmap/00-baseline.md` (human-approved actions only):
 1. **`P-01` (Secret Hygiene):** Inspect and remediate the literal `API_KEY` (len=13) detected in `~/.gemini/config/projects/cc2f36fa-8645-4f83-91ab-bf8e107dc0d0.json` if sensitive.
-2. **`P-03` (Duplicate Engram in Claude Code):** Remove duplicate Engram registration (keep either `engram@engram` plugin in `~/.claude/settings.json` OR `mcpServers.engram` in `~/.claude.json`, not both).
+2. **`P-03` (Duplicate Engram in Claude Code):** *Resolved upstream (verified `2026-12-20`, Spec 025 `A4`).* `engram@engram` plugin `0.1.16` ships no `.mcp.json` and no `mcpServers` entry, so `mcpServers.engram` in `~/.claude.json` is the only Engram MCP registration; the plugin contributes hooks and a skill only.
 3. **`P-06` (Antigravity Skill Footprint):** Review the 105 discovered skills in Antigravity (especially semantic overlaps from `agent-skills` vs `sdlc-studio`).
 4. **`P-09` (Optional):** Human decision on upgrading `gentle-ai` binary `4.5.0 → 5.1.0` while keeping `installed_agents: []`.
 
@@ -132,7 +132,7 @@ ai-delegate claude --prompt-id architect/spec-challenge \
 
 ---
 
-## 9. Post-v3.3 Roadmap (Specs 023–026 — Updated 2026-12-17)
+## 9. Post-v3.3 Roadmap (Specs 023–027 — Updated 2026-12-20)
 
 Following completion of Specs `014`–`022` (smart bootstrap, cloud/K8s/mobile/ai-app packs, portability, serverless doctor, headless `agy` plan mode, automated review gates, and symmetric orchestrator), the agreed next sequence is:
 
@@ -140,7 +140,8 @@ Following completion of Specs `014`–`022` (smart bootstrap, cloud/K8s/mobile/a
 | :--- | :--- | :--- |
 | **Spec 023** | **Model Routing & Footprint Hygiene** | Deterministic `policies/model-routing.json` (`Hydrogen` / `Carbon` / `Neon` / `Orchestrator` / `Sonnet 5.5` / `Opus 5.5`), retiring `Argon`/`3.8 Flash` references, `ai-delegate` + `review_runner.py` model resolution, enabled-plugin-aware duplicate MCP (`context7`) & skill footprint checks in `doctor.py` + `verify_budgets.py`. |
 | **Spec 024** | **Codebase Memory Migration & Code Intelligence** | Upgrade `codebase-memory-mcp` (`>= 0.10.0` in `~/.local/bin/`, fixing CVEs + worktree isolation), symmetric Claude/Antigravity MCP setup, full `codegraph` removal, `rules/codebase-memory-compact.md`, `sdlc-code-intelligence` skill, prompt/verifier read-only graph integration, and headless `detect_changes` blast-radius context in `review_runner.py`. |
-| **Spec 025** | **Engram Auto Mode & Third-Party Framework Resilience** | `ai-workflow memory save` CLI adapter (bypassing `engram@engram` `updatedInput` conflict in Claude auto mode) + `review_gate.py` support + duplicate Engram cleanup; `policies/ownership.json`, `policies/tool-contracts.json`, drift/compat checks in `doctor.py`, live compat smoke suite, and third-party upgrade playbook (`gentle-ai`, `engram`, `codebase-memory-mcp`, `claude`, `agy`). |
+| **Spec 025** | **Engram Auto Mode Memory Adapter** | `ai-workflow memory save` CLI adapter (Claude auto mode refuses `mem_save` because the `engram@engram` hook rewrites its input) + `review_gate.py` recognition + rule-block fallback line. Split from the original Spec 025 on `2026-12-20`. |
 | **Spec 026** | **Mechanical Anti-Hallucination** *(formerly Phase 3 / Spec 024)* | `ai-workflow spec lint` (`0` LLM tokens before Spec-Challenge), `--run-verify` in `review_runner.py` (runner-captured verification evidence), strict `--json-schema` for review verdicts and per-`S#` coverage, and CLI-validated phase transitions. |
+| **Spec 027** | **Third-Party Framework Resilience** *(split from Spec 025)* | `policies/ownership.json`, `policies/tool-contracts.json`, drift/compat checks in `doctor.py`, live compat smoke suite, and third-party upgrade playbook (`gentle-ai`, `engram`, `codebase-memory-mcp`, `claude`, `agy`). |
 
 > **Renumbering note:** In [ADR 0008](../adr/0008-symmetric-orchestrator-and-autonomous-gates.md) and `specs/022-symmetric-orchestrator-and-gates/spec.md`, **Phase 3 — Mechanical Anti-Hallucination** was originally numbered **Spec 024**. It is shifted to **Spec 026** so **Codebase Memory Migration** (`024`) and **Engram Auto Mode & Third-Party Framework Resilience** (`025`) land immediately after **Spec 023**.

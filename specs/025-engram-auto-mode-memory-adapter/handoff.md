@@ -11,8 +11,9 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `None`
-- **Pending Tasks:** `T1`, `T2` (`Route: human-only`), `T3`, `T4`, `T5` (`Route: human-only`)
+- **Completed Tasks:** `T1` (`481fffb`), `T2` (`ae3bb97`, human-applied), `T3` (`a6c37c1`), `T4`
+- **Pending Tasks:** `T5` (`Route: human-only`, post-merge)
+- **`T4` Regression Evidence (`2026-12-20`):** exit `0`, 34 suites (all `tests/test_*.sh` except `test_t0_rdd_env.sh`) in a throwaway `HOME` after `sync-links`, plus `bash -n`, `validate_schemas.py`, `verify_budgets.py`. Log: `/tmp/claude-1000/s/832061308249/scratchpad/spec-025-t4.Kro8.log`.
 
 ---
 
