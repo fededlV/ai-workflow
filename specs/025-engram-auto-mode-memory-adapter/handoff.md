@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/025-engram-auto-mode-memory-adapter/spec.md`
 - **Tasks:** `specs/025-engram-auto-mode-memory-adapter/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-20`
 
