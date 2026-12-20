@@ -21,6 +21,7 @@ DEFAULT_BUDGET = 5.0
 TYPES = ("decision", "architecture", "bugfix", "discovery", "pattern", "config", "preference")
 TOPIC_RE = re.compile(r"[a-z0-9][a-z0-9._/-]{0,127}")
 OPTIONS = ("--topic", "--title", "--type", "--project", "--cwd")
+SAFE_OPTION_RE = re.compile(r"--?[a-z][a-z0-9-]{0,29}")
 USAGE = (
     "usage: ai-workflow memory save --topic <key> --title <title> [--type <type>] [--project <name>] [--cwd <dir>]"
     f" < content\n  types: {', '.join(TYPES)}"
@@ -108,7 +109,9 @@ def parse_memory_args(argv: list[str]) -> dict[str, str] | None:
             return None
         name, sep, inline = token.partition("=")
         if name not in OPTIONS:
-            raise UsageError(f"unknown option {name[:40]}" if name.startswith("-") else "unexpected positional argument")
+            # Echo only plain option names: argv may hold newlines or text the user did not mean to print.
+            shown = f" {name}" if SAFE_OPTION_RE.fullmatch(name) else ""
+            raise UsageError(f"unknown option{shown}" if name.startswith("-") else "unexpected positional argument")
         if name in values:
             raise UsageError(f"{name} given more than once")
         if sep:
@@ -120,15 +123,17 @@ def parse_memory_args(argv: list[str]) -> dict[str, str] | None:
     return values
 
 
-def validate(values: dict[str, str], raw: str) -> tuple[Path, str, str, str, str, str | None]:
-    """Return (cwd, topic, title, content, type, project) or raise UsageError."""
+def validate(values: dict[str, str], stdin: TextIO) -> tuple[Path, str, str, str, str, str | None]:
+    """Return (cwd, topic, title, content, type, project) or raise UsageError.
+
+    Arguments are checked before stdin is read, so misuse fails at once instead of waiting for input.
+    """
     for name in ("--topic", "--title"):
         if name not in values:
             raise UsageError(f"{name} is required")
     topic, title = values["--topic"], values["--title"]
     type_, project, cwd = values.get("--type", "decision"), values.get("--project"), values.get("--cwd", ".")
-    content = raw.rstrip("\n")
-    if any("\0" in v for v in (title, content, project or "", cwd)):
+    if any("\0" in v for v in (title, project or "", cwd)):
         raise UsageError("input contains a NUL byte")
     if not title.strip():
         raise UsageError("--title must not be empty")
@@ -140,6 +145,12 @@ def validate(values: dict[str, str], raw: str) -> tuple[Path, str, str, str, str
         raise UsageError("invalid --project")
     if not cwd.strip() or not Path(cwd).is_dir():
         raise UsageError("--cwd is not a directory")
+    try:
+        content = stdin.read().rstrip("\n")
+    except UnicodeDecodeError:
+        raise UsageError("content on stdin is not valid UTF-8") from None
+    if "\0" in content:
+        raise UsageError("input contains a NUL byte")
     if not content.strip():
         raise UsageError("content on stdin is empty")
     if len(content) > MAX_CHARS:
@@ -171,7 +182,7 @@ def memory_save_main(argv: list[str], stdin: TextIO) -> int:
         if values is None:
             print(USAGE)
             return 0
-        checked = validate(values, stdin.read())
+        checked = validate(values, stdin)
     except UsageError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return EXIT_USAGE
