@@ -30,7 +30,7 @@ DONE_WORDS = ("done", "complete", "completed", "skipped")
 OUTAGE_PAUSE = 3600  # seconds without asking again after an attempt that ended without a verdict
 # Each option matches exactly one branch, so a long option list cannot backtrack exponentially.
 GIT_COMMIT_RE = re.compile(r"\bgit(?:\s+-[cC]\s+\S+|\s+--\w[\w-]*(?:=\S+)?|\s+-(?![cC]\s)\w+)*\s+commit\b")
-ENGRAM_SAVE_RE = re.compile(r"\bengram\s+save\b")
+ENGRAM_SAVE_RE = re.compile(r"\b(?:engram\s+save|ai-workflow\s+memory\s+save)\b")
 
 
 def warn(message: str) -> None:
@@ -424,8 +424,10 @@ def memory_reminder(repo: rr.Repo, payload: dict[str, Any]) -> str:
         return ""
     return (
         "This session made commits but saved nothing to Engram. If there are durable decisions, fixes with a root "
-        "cause, or discoveries, save them with mem_save for this project. If there are none, finish. If the save is "
-        "blocked or denied, tell the user and finish; do not retry or use another route."
+        "cause, or discoveries, save them with mem_save for this project. If there are none, finish. If auto mode "
+        "refuses mem_save because a hook changed its input, run `ai-workflow memory save --topic <key> --title <title> "
+        "--type <type>` once with the content on stdin. If that also fails or a save is denied, tell the user and "
+        "finish; do not retry or use another route."
     )
 
 
