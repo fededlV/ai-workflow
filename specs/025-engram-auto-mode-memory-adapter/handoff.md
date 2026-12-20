@@ -13,7 +13,7 @@
 - **Spec Status:** `Approved`
 - **Completed Tasks:** `T1` (`481fffb`), `T2` (`ae3bb97`, human-applied), `T3` (`a6c37c1`), `T4`
 - **Pending Tasks:** `T5` (`Route: human-only`, post-merge)
-- **`T4` Regression Evidence (`2026-12-20`):** exit `0`, 34 suites (all `tests/test_*.sh` except `test_t0_rdd_env.sh`) in a throwaway `HOME` after `sync-links`, plus `bash -n`, `validate_schemas.py`, `verify_budgets.py`. Log: `/tmp/claude-1000/s/832061308249/scratchpad/spec-025-t4.Kro8.log`.
+- **`T4` Regression Evidence (`2026-12-20`):** exit `0`, 27 suites (all 28 `tests/test_*.sh` except `test_t0_rdd_env.sh`) in a throwaway `HOME` after `sync-links`, plus `bash -n`, `validate_schemas.py`, `verify_budgets.py`. Log: `/tmp/claude-1000/s/832061308249/scratchpad/spec-025-t4.Kro8.log`.
 
 ---
 
@@ -47,6 +47,7 @@
 | challenge-r2 | gemini | gemini-4-neon-high | ca6a4701-f3ce-4dda-9653-b8a17bd809d7 | - | 2026-12-20 |
 | challenge-r3 | gemini | gemini-4-neon-high | ae67d5fd-3cbe-4b9f-a95c-6cff41e173dc | - | 2026-12-20 |
 | challenge-r4 | gemini | gemini-4-neon-high | 9254c1ed-e202-4da1-a024-09f32ad898ac | - | 2026-12-20 |
+| audit-r1 | gemini | gemini-4-neon-high | abf3cf56-cbc7-4632-b560-af5f415485c4 | - | 2026-12-20 |
 
 ---
 
@@ -58,6 +59,7 @@
 | challenge-r2 | architect/spec-challenge@v3 | - | gemini-4-neon-high | - | - |
 | challenge-r3 | architect/spec-challenge@v3 | - | gemini-4-neon-high | - | NOT_READY |
 | challenge-r4 | architect/spec-challenge@v3 | - | gemini-4-neon-high | - | READY |
+| audit-r1 | reviewer/adversarial-diff-review@v4 | - | gemini-4-neon-high | - | FAIL |
 
 ---
 

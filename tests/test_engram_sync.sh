@@ -156,6 +156,15 @@ BAD_IN='a\0b' bad "NUL in content" --topic a --title t
 case_ok "S25.1c/S25.1d: invalid input exits 2 with one ERROR line and never calls engram" test "$bad_ok" -eq 1
 rm -f "$MOCK_ARGS"; ms --topic a --title t --type bogus <<< body
 case_ok "S25.1c: unknown type names --type" grep -Fq "ERROR: invalid --type" <<< "$ERR"
+rm -f "$MOCK_ARGS"; ms --topic a --title t $'--bad\nAKIAZZZZZZZZZZZZZZZZ' <<< body
+case_ok "S25.1d: an unknown option with a newline gives one line and echoes nothing of it" \
+    test "$(rejected 2 'ERROR:' && echo ok):$(grep -c 'AKIA' <<< "$ERR")" = "ok:0"
+rm -f "$MOCK_ARGS"; start=$SECONDS
+RC=0; OUT="$(cd "$TMP/one" && PATH="$PATH_MOCK" timeout 10 python3 -B "$SYNC" memory-save --topic a < /dev/zero 2>"$TMP/ms_err")" || RC=$?
+ERR="$(cat "$TMP/ms_err")"
+case_ok "S25.1d: arguments are checked before stdin is read" test "$(rejected 2 'ERROR:' && echo ok):$(( SECONDS - start <= 3 ))" = "ok:1"
+rm -f "$MOCK_ARGS"; ms --topic a --title t < <(printf '\xff\xfe bad')
+case_ok "S25.1d: content that is not UTF-8 exits 2" rejected 2 "ERROR:"
 
 secret="AKIA$(printf 'A%.0s' {1..16})"
 rm -f "$MOCK_ARGS"; ms --topic a --title t <<< "key $secret"
@@ -163,16 +172,21 @@ case_ok "S25.1e: secret in content is refused with exit 3 and no leak" \
     test "$(rejected 3 'REFUSED: secret pattern detected (redacted)' && echo ok):$ERR" = "ok:REFUSED: secret pattern detected (redacted)"
 rm -f "$MOCK_ARGS"; ms --topic a --title t --project "$secret" <<< "body"
 case_ok "S25.1e: secret in project is refused" rejected 3 "REFUSED:"
+rm -f "$MOCK_ARGS"; ms --topic a --title "key $secret" <<< "body"
+case_ok "S25.1e: secret in title is refused" rejected 3 "REFUSED:"
+lower_secret="sk-$(printf 'a%.0s' {1..24})"
+rm -f "$MOCK_ARGS"; ms --topic "$lower_secret" --title t <<< "body"
+case_ok "S25.1e: secret in a valid-looking topic is refused" rejected 3 "REFUSED:"
 
 rm -f "$MOCK_ARGS"; MOCK_MODE=fail ms --topic a --title t <<< body
-case_ok "S25.1f: engram exit code is reported as exit 4" test "$RC:$ERR" = "4:ERROR: engram save failed: exit 3"
+case_ok "S25.1f: engram exit code is reported as exit 4" test "$RC:$OUT:$ERR" = "4::ERROR: engram save failed: exit 3"
 rm -f "$MOCK_ARGS"; start=$SECONDS; MOCK_MODE=hang ms --topic a --title t <<< body
 case_ok "S25.1f: a hang is cut at the budget and reported as timeout" \
-    test "$RC:$ERR:$(( SECONDS - start <= 7 ))" = "4:ERROR: engram save failed: timeout:1"
+    test "$RC:$OUT:$ERR:$(( SECONDS - start <= 7 ))" = "4::ERROR: engram save failed: timeout:1"
 MS_PATH="$TMP/badmock:/usr/bin:/bin" ms --topic a --title t <<< body
-case_ok "S25.1f: an OSError at spawn is reported by class name" test "$RC:$ERR" = "4:ERROR: engram save failed: FileNotFoundError"
+case_ok "S25.1f: an OSError at spawn is reported by class name" test "$RC:$OUT:$ERR" = "4::ERROR: engram save failed: FileNotFoundError"
 MS_PATH="/usr/bin:/bin" ms --topic a --title t <<< body
-case_ok "S25.1f: a missing engram is reported as not installed" test "$RC:$ERR" = "4:ERROR: engram save failed: not installed"
+case_ok "S25.1f: a missing engram is reported as not installed" test "$RC:$OUT:$ERR" = "4::ERROR: engram save failed: not installed"
 
 rm -f "$MOCK_ARGS"; AI_WORKFLOW_ENGRAM=off ms --topic a --title t <<< "key $secret"
 case_ok "S25.1g: AI_WORKFLOW_ENGRAM=off exits 5 before the secret scan" rejected 5 "SKIPPED: AI_WORKFLOW_ENGRAM=off"
