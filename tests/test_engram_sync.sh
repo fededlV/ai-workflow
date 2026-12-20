@@ -81,6 +81,125 @@ else
     fail "S21.8: off switch failed (rc=$RC err='$ERR')"
 fi
 
+# --- Spec 025 S25.1 / S25.2: strict `memory-save` entry point ---
+mkdir -p "$TMP/badmock"
+printf '#!/nonexistent/interp\n' > "$TMP/badmock/engram"
+chmod +x "$TMP/badmock/engram"
+ms() { # ms <args...> ; content on stdin, run from $TMP/one
+    RC=0
+    OUT="$(cd "$TMP/one" && PATH="${MS_PATH:-$PATH_MOCK}" python3 -B "$SYNC" memory-save "$@" 2>"$TMP/ms_err")" || RC=$?
+    ERR="$(cat "$TMP/ms_err")"
+}
+args() { tr '\0' '\n' < "$MOCK_ARGS" 2>/dev/null; }
+one_line() { [ -n "$ERR" ] && [ "$(printf '%s\n' "$ERR" | wc -l)" -eq 1 ]; }
+rejected() { # rejected <rc> <stderr prefix>
+    [ "$RC" -eq "$1" ] && [ -z "$OUT" ] && one_line && [[ "$ERR" == "$2"* ]] && [ ! -e "$MOCK_ARGS" ]
+}
+case_ok() { if "${@:2}"; then pass "$1"; else fail "$1 (rc=$RC out='$OUT' err='$ERR' args='$(args)')"; fi; }
+
+rm -f "$MOCK_ARGS"
+ms --topic arch/x --title X --type architecture < <(printf 'What: x\n')
+want="$(printf '%s\n' save X "What: x" --type architecture --topic arch/x "cwd=$TMP/one")"
+case_ok "S25.1a: saves, prints SAVED and passes exact argv from the caller cwd" \
+    test "$RC:$OUT:$ERR:$(args)" = "0:SAVED topic=arch/x type=architecture::$want"
+
+rm -f "$MOCK_ARGS"
+ms --topic arch/x --title=X --project p1 --cwd "$TMP/two" <<< "body"
+want="$(printf '%s\n' save X body --type decision --project p1 --topic arch/x "cwd=$TMP/two")"
+case_ok "S25.1b/S25.1c: --project, --cwd, --opt=value and the decision default" test "$RC:$(args)" = "0:$want"
+
+rm -f "$MOCK_ARGS"
+ms --topic arch/x --title -T < <(printf -- '- What: x')
+want="$(printf '%s\n' save " -T" " - What: x" --type decision --topic arch/x "cwd=$TMP/one")"
+case_ok "S25.1h: dash-leading title and content get one leading space" test "$RC:$(args)" = "0:$want"
+rm -f "$MOCK_ARGS"
+ms --topic arch/x --title=-T <<< "body"
+case_ok "S25.1h: --title=-T works too" test "$RC:$(args | sed -n 2p)" = "0: -T"
+rm -f "$MOCK_ARGS"
+ms --topic arch/x --title -h <<< "body"
+case_ok "S25.1: -h in value position is a title, not help" test "$RC:$(args | sed -n 2p)" = "0: -h"
+
+rm -f "$MOCK_ARGS"
+ms -h <<< "body"
+case_ok "S25.1: -h prints usage to stdout and exits 0" test "$RC:${OUT%% *}:$([ -e "$MOCK_ARGS" ] && echo called)" = "0:usage::"
+
+long="$(python3 -c 'print("y" * 8000)')"
+rm -f "$MOCK_ARGS"
+ms --topic arch/x --title t <<< "$long"
+len="$(python3 -c 'import sys; print(len(open(sys.argv[1]).read().split("\0")[2]))' "$MOCK_ARGS" 2>/dev/null || echo none)"
+case_ok "S25.1d: trailing newlines are stripped before the 8000-character limit" test "$RC:$len" = "0:8000"
+
+bad_ok=1
+bad() { # bad <label> <args...> ; stdin from $BAD_IN
+    rm -f "$MOCK_ARGS"
+    ms "${@:2}" < <(printf '%b' "${BAD_IN-body}")
+    if ! rejected 2 "ERROR:"; then bad_ok=0; echo "not rejected: $1 (rc=$RC out='$OUT' err='$ERR')" >&2; fi
+}
+bad "missing topic" --title t
+bad "missing title" --topic a
+bad "blank title" --topic a --title "   "
+bad "invalid topic" --topic "Bad Topic" --title t
+bad "topic with trailing newline" --topic $'a\n' --title t
+bad "invalid type" --topic a --title t --type bogus
+bad "empty project" --topic a --title t --project ""
+bad "dash project" --topic a --title t --project -x
+bad "empty cwd" --topic a --title t --cwd ""
+bad "missing cwd" --topic a --title t --cwd "$TMP/nonexistent"
+bad "unknown flag" --topic a --title t --bogus x
+bad "abbreviated flag" --top a --title t
+bad "positional" --topic a --title t extra
+bad "repeated option" --topic a --topic b --title t
+bad "option without value" --topic a --title
+BAD_IN='  \n' bad "blank content" --topic a --title t
+BAD_IN="$(python3 -c 'print("z" * 8001)')" bad "oversized content" --topic a --title t
+BAD_IN='a\0b' bad "NUL in content" --topic a --title t
+case_ok "S25.1c/S25.1d: invalid input exits 2 with one ERROR line and never calls engram" test "$bad_ok" -eq 1
+rm -f "$MOCK_ARGS"; ms --topic a --title t --type bogus <<< body
+case_ok "S25.1c: unknown type names --type" grep -Fq "ERROR: invalid --type" <<< "$ERR"
+rm -f "$MOCK_ARGS"; ms --topic a --title t $'--bad\nAKIAZZZZZZZZZZZZZZZZ' <<< body
+case_ok "S25.1d: an unknown option with a newline gives one line and echoes nothing of it" \
+    test "$(rejected 2 'ERROR:' && echo ok):$(grep -c 'AKIA' <<< "$ERR")" = "ok:0"
+rm -f "$MOCK_ARGS"; start=$SECONDS
+RC=0; OUT="$(cd "$TMP/one" && PATH="$PATH_MOCK" timeout 10 python3 -B "$SYNC" memory-save --topic a < /dev/zero 2>"$TMP/ms_err")" || RC=$?
+ERR="$(cat "$TMP/ms_err")"
+case_ok "S25.1d: arguments are checked before stdin is read" test "$(rejected 2 'ERROR:' && echo ok):$(( SECONDS - start <= 3 ))" = "ok:1"
+rm -f "$MOCK_ARGS"; ms --topic a --title t < <(printf '\xff\xfe bad')
+case_ok "S25.1d: content that is not UTF-8 exits 2" rejected 2 "ERROR:"
+
+secret="AKIA$(printf 'A%.0s' {1..16})"
+rm -f "$MOCK_ARGS"; ms --topic a --title t <<< "key $secret"
+case_ok "S25.1e: secret in content is refused with exit 3 and no leak" \
+    test "$(rejected 3 'REFUSED: secret pattern detected (redacted)' && echo ok):$ERR" = "ok:REFUSED: secret pattern detected (redacted)"
+rm -f "$MOCK_ARGS"; ms --topic a --title t --project "$secret" <<< "body"
+case_ok "S25.1e: secret in project is refused" rejected 3 "REFUSED:"
+rm -f "$MOCK_ARGS"; ms --topic a --title "key $secret" <<< "body"
+case_ok "S25.1e: secret in title is refused" rejected 3 "REFUSED:"
+lower_secret="sk-$(printf 'a%.0s' {1..24})"
+rm -f "$MOCK_ARGS"; ms --topic "$lower_secret" --title t <<< "body"
+case_ok "S25.1e: secret in a valid-looking topic is refused" rejected 3 "REFUSED:"
+
+rm -f "$MOCK_ARGS"; MOCK_MODE=fail ms --topic a --title t <<< body
+case_ok "S25.1f: engram exit code is reported as exit 4" test "$RC:$OUT:$ERR" = "4::ERROR: engram save failed: exit 3"
+rm -f "$MOCK_ARGS"; start=$SECONDS; MOCK_MODE=hang ms --topic a --title t <<< body
+case_ok "S25.1f: a hang is cut at the budget and reported as timeout" \
+    test "$RC:$OUT:$ERR:$(( SECONDS - start <= 7 ))" = "4::ERROR: engram save failed: timeout:1"
+MS_PATH="$TMP/badmock:/usr/bin:/bin" ms --topic a --title t <<< body
+case_ok "S25.1f: an OSError at spawn is reported by class name" test "$RC:$OUT:$ERR" = "4::ERROR: engram save failed: FileNotFoundError"
+MS_PATH="/usr/bin:/bin" ms --topic a --title t <<< body
+case_ok "S25.1f: a missing engram is reported as not installed" test "$RC:$OUT:$ERR" = "4::ERROR: engram save failed: not installed"
+
+rm -f "$MOCK_ARGS"; AI_WORKFLOW_ENGRAM=off ms --topic a --title t <<< "key $secret"
+case_ok "S25.1g: AI_WORKFLOW_ENGRAM=off exits 5 before the secret scan" rejected 5 "SKIPPED: AI_WORKFLOW_ENGRAM=off"
+rm -f "$MOCK_ARGS"; AI_WORKFLOW_ENGRAM=off ms --topic a <<< body
+case_ok "S25.1: argument errors come before the off switch" rejected 2 "ERROR:"
+
+rm -f "$MOCK_ARGS"
+run "$TMP/one" sdlc/demo/audit t <<< "- bullet"
+case_ok "S25.2a: closure saves also protect dash-leading content" test "$RC:$(args | sed -n 3p)" = "0: - bullet"
+RC=0
+ERR="$(PATH="$TMP/badmock:/usr/bin:/bin" python3 -B "$SYNC" --cwd "$TMP/one" --topic sdlc/demo/audit --title t 2>&1 >/dev/null <<< body)" || RC=$?
+case_ok "S25.2a: closure saves stay fail-open on OSError" test "$RC:$(grep -c 'WARN: ENGRAM_SYNC_SKIPPED' <<< "$ERR")" = "0:1"
+
 REAL="$(command -v engram || true)"
 if [ -n "$REAL" ]; then
     for r in one two; do

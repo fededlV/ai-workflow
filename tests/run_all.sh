@@ -87,6 +87,7 @@ bash tests/test_t5_secret_hygiene.sh
 bash tests/test_doctor.sh
 bash tests/test_hooks.sh
 bash tests/test_engram_sync.sh
+bash tests/test_memory_save.sh
 bash tests/test_review_runner.sh
 bash tests/test_review_gate.sh
 bash tests/test_devsecops.sh

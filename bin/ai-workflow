@@ -66,6 +66,8 @@ COMMANDS:
                                           Read-only health, secret-hygiene, and context-footprint check
     metrics [--project <path>] [--since <N>d] [--json]
                                           Summarize local workflow routing telemetry and project DORA metrics
+    memory save --topic <key> --title <title> [--type <type>] [--project <name>] [--cwd <dir>] < content
+                                          Save stdin to Engram (fallback when auto mode refuses mem_save)
     prompts resolve <role/task> [--meta]  Resolve active prompt body or <id>@<version>
     prompts review [<id> --approve|--reject <vN>]
                                           List pending/reverted prompts or promote/reject a version
@@ -829,6 +831,17 @@ cmd_doctor() {
     python3 -B "$script_dir/lib/doctor.py" "$@"
 }
 
+cmd_memory() {
+    local sub="${1:-}" script_dir
+    if [ "$sub" != "save" ]; then
+        printf 'usage: ai-workflow memory save --topic <key> --title <title> [--type <type>] [--project <name>] [--cwd <dir>] < content\n' >&2
+        exit 1
+    fi
+    shift
+    script_dir="$(resolve_script_dir)"
+    python3 -B "$script_dir/lib/engram_sync.py" memory-save "$@"
+}
+
 cmd_review() {
     local script_dir
     script_dir="$(resolve_script_dir)"
@@ -889,6 +902,9 @@ main() {
             ;;
         metrics)
             cmd_metrics "$@"
+            ;;
+        memory)
+            cmd_memory "$@"
             ;;
         prompts)
             cmd_prompts "$@"

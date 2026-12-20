@@ -16,4 +16,5 @@
 - **Prompt Library:** Resolve prompts from `~/.config/ai-workflow/prompts/` via `ai-workflow prompts resolve`; enforce write boundaries with `ai-workflow prompts check-boundary`.
 - **Human-Owned Switches:** Never invoke `gentle-ai review mode enable|disable` (status inspection only). Never pass `--dangerously-skip-permissions` or `--yolo`.
 - **Commit Hygiene:** Conventional Commits (`<= 400` authored changed lines per work unit).
+- **Engram in Auto Mode:** If auto mode refuses `mem_save` because a hook changed its input, run `ai-workflow memory save --topic <key> --title <title> --type <type>` once with the content on stdin; if that fails, tell the user and stop.
 <!-- ai-workflow:end -->

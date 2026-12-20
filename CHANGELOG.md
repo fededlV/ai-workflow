@@ -4,6 +4,9 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **Engram auto-mode memory adapter (`specs/025`):**
+  - `ai-workflow memory save --topic <key> --title <title> [--type <type>] [--project <name>] [--cwd <dir>]` saves stdin to Engram when Claude Code auto mode refuses `mem_save` (the `engram@engram` hook rewrites its input). Strict exit codes: `0` saved, `2` invalid input, `3` secret refused, `4` engram failure, `5` disabled.
+  - The `Stop` gate counts the adapter as a save, its reminder names it as the single fallback, and the Claude rule block gains one line for it.
 - **Codebase Memory MCP migration & code intelligence (`specs/024`):**
   - Replaced legacy graph tooling with `codebase-memory-mcp >= 0.12.1` across rules (`rules/codebase-memory-compact.md`), MCP allowlist (`policies/mcp-allowlist.json`), `sync-links`, and `verify_budgets.py`.
   - Added 9th SDLC skill `sdlc-code-intelligence`, mechanical 10-read-only / 4-mutating tool separation in `adversarial-verifier.md`, and read-only graph-aware prompts (`adversarial-diff-review@v4`, `reverse-spec@v2`, `health-audit@v2`).
@@ -23,6 +26,8 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
   - Review verdicts and completed specs are saved to the repository's Engram project. `AI_WORKFLOW_REVIEW_GATE=off` and `AI_WORKFLOW_ENGRAM=off` disable each part.
   - `ai-delegate --allow-read` lets `gemini` in `plan` mode read exact files in `<git-common-dir>/ai-workflow/`.
 
+### Fixed
+- **Engram saves with dash-leading text (`specs/025`):** `engram save` parsed a title or content starting with `-` as a flag; `engram_sync.py` now prefixes one space, which Engram trims on storage. Subprocess `OSError`s are also caught.
 ### Changed
 - **Retired `Argon` & `3.8 Flash` in active skills, prompt metadata, and glossary (`specs/023`):** Updated `sdlc-model-router/SKILL.md`, 16 `prompts/**/*.md` `model_targets` headers, and `GLOSSARY.md` to the verified `Gemini 4` (`Hydrogen`/`Carbon`/`Neon`/`Orchestrator`) and `Claude 5.5` (`Sonnet`/`Opus`) ladder.
 - **`ai-delegate claude` in `plan` mode (`specs/022`):** Only `Read`, `Grep` and `Glob` are available, without MCP servers. Invalid JSON, a Claude error, a denied read or an empty result exits `7`.

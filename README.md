@@ -84,6 +84,7 @@ Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
 | `ai-workflow upgrade [path] [--dry-run] [--packs <csv>]` | Non-destructively upgrade `.ai-workflow.yml` and additive pack files |
 | `ai-workflow new-spec <slug> [--type feature\|refactor\|audit\|migration\|incident\|deprecation]` | Scaffold `specs/<slug>/{spec.md,tasks.md,handoff.md}` |
 | `ai-workflow review <challenge\|audit\|status> <slug> [--reviewer gemini\|claude]` | Run the cross-vendor Spec-Challenge or adversarial audit, or check whether their receipts are current |
+| `ai-workflow memory save --topic <key> --title <title> [--type <type>]` | Save stdin to Engram when Claude Code auto mode refuses `mem_save` |
 | `ai-workflow status [path]` | Inspect manifest, packs, and active specifications |
 | `ai-workflow doctor (--global\|--project [path]) [--json]` | Read-only health, secret-hygiene, and context-budget check |
 | `ai-workflow metrics [--project <path>] [--since <N>d] [--json]` | Local workflow telemetry and DORA summary |
