@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/025-engram-auto-mode-memory-adapter/spec.md`
 - **Tasks:** `specs/025-engram-auto-mode-memory-adapter/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-20`
 
@@ -11,9 +11,9 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1` (`481fffb`), `T2` (`ae3bb97`, human-applied), `T3` (`a6c37c1`), `T4`
+- **Completed Tasks:** `T1` (`481fffb`), `T2` (`ae3bb97`, human-applied), `T3` (`a6c37c1`), `T4` (`b5b589e`)
 - **Pending Tasks:** `T5` (`Route: human-only`, post-merge)
-- **`T4` Regression Evidence (`2026-12-20`):** exit `0`, 27 suites (all 28 `tests/test_*.sh` except `test_t0_rdd_env.sh`) in a throwaway `HOME` after `sync-links`, plus `bash -n`, `validate_schemas.py`, `verify_budgets.py`. Log: `/tmp/claude-1000/s/832061308249/scratchpad/spec-025-t4.Kro8.log`.
+- **`T4` Regression Evidence (`2026-12-20`):** exit `0`, 27 suites (all 28 `tests/test_*.sh` except `test_t0_rdd_env.sh`) in a throwaway `HOME` after `sync-links`, plus `bash -n`, `validate_schemas.py`, `verify_budgets.py`. Log: `/tmp/claude-1000/s/832061308249/scratchpad/spec-025-t4.Kro8.log`. Re-run after audit-r1 fixes: exit `0`, 27 suites, `0` failures (`/tmp/claude-1000/s/832061308249/scratchpad/spec-025-r2.iTCu.log`).
 
 ---
 
@@ -25,6 +25,9 @@
   1. Reject empty `--cwd` before `Path(cwd).is_dir()` (`Path("")` resolves to `.`); validate topic with `re.fullmatch` (a `$` anchor accepts a trailing `\n`); reject `\x00` in title/project/content with exit `2` (`subprocess.run` raises `ValueError`, not `OSError`).
   2. Treat `-h`/`--help` as help only in option position during the argv scan (`--title -h` is a title).
   3. Use `rm -rf "$COPY/.git"` in the `T1` detach step; add `PYTHONDONTWRITEBYTECODE=1 AI_WORKFLOW_TELEMETRY=off` to the `T4` loop.
+
+- **Audit Round 1 (`gemini`, `audit-r1`): `REVIEW_VERDICT: FAIL`.** Blocking: missing `S25.1e` title/topic secret tests (code already scanned all four fields). Non-blocking fixed: multi-line/echoing unknown-option error, stdin read before argument checks, non-UTF-8 stdin traceback (engine patch `fc689ad`, human-applied); exit-4 stdout assertions; ROADMAP renumbering note; handoff suite count; README command row (`45a0b42`).
+- **Audit Round 2 (`gemini`, `audit-r2`): `REVIEW_VERDICT: PASS`** (0 blocking, 2 non-blocking: `_find_engram()` lacks `is_file()` but `_run()` maps the `OSError` to exit `4`; dispatcher tests do not re-check empty stderr or exit `3`, both covered at the engine layer). `S25.4b` and `S25.6a` (`T5`, `Route: human-only`) await the human after merge.
 
 ### Parent Evidence (`2026-12-20`)
 
@@ -48,6 +51,7 @@
 | challenge-r3 | gemini | gemini-4-neon-high | ae67d5fd-3cbe-4b9f-a95c-6cff41e173dc | - | 2026-12-20 |
 | challenge-r4 | gemini | gemini-4-neon-high | 9254c1ed-e202-4da1-a024-09f32ad898ac | - | 2026-12-20 |
 | audit-r1 | gemini | gemini-4-neon-high | abf3cf56-cbc7-4632-b560-af5f415485c4 | - | 2026-12-20 |
+| audit-r2 | gemini | gemini-4-neon-high | 7b1418d8-9d78-47e7-b737-11592d99d66f | - | 2026-12-20 |
 
 ---
 
@@ -60,6 +64,7 @@
 | challenge-r3 | architect/spec-challenge@v3 | - | gemini-4-neon-high | - | NOT_READY |
 | challenge-r4 | architect/spec-challenge@v3 | - | gemini-4-neon-high | - | READY |
 | audit-r1 | reviewer/adversarial-diff-review@v4 | - | gemini-4-neon-high | - | FAIL |
+| audit-r2 | reviewer/adversarial-diff-review@v4 | - | gemini-4-neon-high | - | PASS |
 
 ---
 
