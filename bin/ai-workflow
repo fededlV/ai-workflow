@@ -61,6 +61,7 @@ COMMANDS:
     review audit <slug> --evidence <file> [--reviewer <gemini|agy|claude>] [--force-round]
                                           Run the cross-vendor adversarial audit of an Approved spec
     review status <slug>                  Show whether each review receipt matches the current content
+    spec lint <slug> [--json]             Check the structure of a spec, its tasks and its handoff (no LLM)
     status [path]                         Inspect workflow status, agents configuration, and active specs
     doctor (--global|--project [path]) [--json]
                                           Read-only health, secret-hygiene, and context-footprint check
@@ -848,6 +849,19 @@ cmd_review() {
     python3 -B "$script_dir/lib/review_runner.py" "$@"
 }
 
+cmd_spec() {
+    local script_dir
+    case "${1:-}" in
+        lint) ;;
+        *)
+            printf 'usage: ai-workflow spec lint <slug> [--json]\n' >&2
+            exit 1
+            ;;
+    esac
+    script_dir="$(resolve_script_dir)"
+    python3 -B "$script_dir/lib/spec_tools.py" "$@"
+}
+
 cmd_metrics() {
     local script_dir
     script_dir="$(resolve_script_dir)"
@@ -899,6 +913,9 @@ main() {
             ;;
         review)
             cmd_review "$@"
+            ;;
+        spec)
+            cmd_spec "$@"
             ;;
         metrics)
             cmd_metrics "$@"

@@ -157,20 +157,20 @@ bad "S26.1c: a missing section is SL06" spec.md '/^## 5\./d' spec.md:1:SL06
 bad "S26.1c: sections out of order are SL06" spec.md 's/^## 1\. Objective/## X/;s/^## 2\. Assumptions/## 2. A\n## 1. Objective/;/^## X$/d' spec.md:14:SL06
 fixture; sed -i -E '/^### |^- \*\*`S|^  - /d' "$D/spec.md"; sed -i '/^### /,$d' "$D/tasks.md"; lint demo
 check "S26.1c: section 3 without leaves is SL06 at its heading" found "spec.md:$(line_of spec.md '## 3.'):SL06"
-bad "S26.1c: a missing Then is SL07" spec.md '22d' spec.md:19:SL07
-bad "S26.1c: When before Given is SL07" spec.md '20s/Given/When/;21s/When/Given/' spec.md:19:SL07
-bad "S26.1c: markers quoted in prose do not count" spec.md '22s/.*/  - text with **Then:** inside/' spec.md:19:SL07
-bad "S26.1c: a duplicate leaf is SL08 at the second one" spec.md '30s/S1\.2/S1.1a/;' spec.md:30:SL08
-bad "S26.1c: a duplicate group is SL08" spec.md '29s/S1`/S1.1`/' spec.md:29:SL08 spec.md:30:SL12 tasks.md:9:SL11
-bad "S26.1c: a group and leaf collision is SL08" spec.md '30s/S1\.2/S1/' spec.md:30:SL08
-bad "S26.1c: a group without leaves is SL09" spec.md 's/^## 4\./### `S9`: Empty\n\n## 4./' spec.md:35:SL09
+bad "S26.1c: a missing Then is SL07" spec.md '21d' spec.md:18:SL07
+bad "S26.1c: When before Given is SL07" spec.md '19s/Given/When/;20s/When/Given/' spec.md:18:SL07
+bad "S26.1c: markers quoted in prose do not count" spec.md '21s/.*/  - text with **Then:** inside/' spec.md:18:SL07
+bad "S26.1c: a duplicate leaf is SL08 at the second one" spec.md '29s/S1\.2/S1.1a/' spec.md:29:SL08
+bad "S26.1c: a duplicate group is SL08" spec.md '28s/S1`/S1.1`/' spec.md:28:SL08 spec.md:29:SL12 tasks.md:9:SL11
+bad "S26.1c: a group and leaf collision is SL08" spec.md '29s/S1\.2/S1/' spec.md:29:SL08
+bad "S26.1c: a group without leaves is SL09" spec.md 's/^## 4\./### `S9`: Empty\n\n## 4./' spec.md:34:SL09
 
 # --- S26.1d task coverage ---
 bad "S26.1d: a task without Status is SL10" tasks.md '6d' tasks.md:3:SL10
 bad "S26.1d: a task without Verification Command is SL10" tasks.md '5d' tasks.md:3:SL10
-bad "S26.1d: a task without Covers is SL10, its leaf SL12" tasks.md '9d' spec.md:30:SL12 tasks.md:8:SL10
+bad "S26.1d: a task without Covers is SL10, its leaf SL12" tasks.md '9d' spec.md:29:SL12 tasks.md:8:SL10
 bad "S26.1d: an unknown ID is SL11" tasks.md '9s/`S1`/`S1`, `S7.7`/' tasks.md:9:SL11
-bad "S26.1d: an uncovered leaf is SL12" tasks.md '4s/–`S1.1b`//' spec.md:23:SL12
+bad "S26.1d: an uncovered leaf is SL12" tasks.md '4s/–`S1.1b`//' spec.md:22:SL12
 range() { # range <label> <covers value> : T1 also covers the group, so only the range is wrong
     bad "S26.1d: $1 is SL11" tasks.md "4s/\`S1.1a.*/\`S1.1\`, $2/" tasks.md:4:SL11
 }

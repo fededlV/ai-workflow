@@ -17,11 +17,11 @@
   - `T1a`: `tests/test_spec_lint.sh` (new, RED), `tests/run_all.sh`
   - `T1b`: `bin/lib/spec_tools.py` (new: `lint` subcommand and the exact `S26.1` grammar), `bin/ai-workflow` (`cmd_spec` dispatch via `resolve_script_dir` and `python3 -B`, `help` rows)
 - **Acceptance Criteria:**
-  - [ ] `T1a` RED: fixture specs in a temporary git repo for every rule `SL01`–`SL14`, one defect per fixture, asserting exit `1`, the exact `<file>:<line>: <RULE>` prefix, and sort order; empty header value → `SL01`; §3 without leaves → `SL06`; group/leaf ID collision → `SL08`; range cases (valid letter range, group coverage, reversed range, gap in range, mixed prefixes → `SL11`); leaf with a parenthesized label; `--json` shape; usage errors → exit `2` with one `ERROR:` line; clean fixture → `LINT_OK`; `git status --porcelain --ignored` unchanged after lint.
-  - [ ] `T1b` GREEN: standard library only, no network, no writes.
-  - [ ] Dogfood: `./bin/ai-workflow spec lint 026-mechanical-anti-hallucination` exits `0`.
+  - [x] `T1a` RED: fixture specs in a temporary git repo for every rule `SL01`–`SL14`, one defect per fixture, asserting exit `1`, the exact `<file>:<line>: <RULE>` prefix, and sort order; empty header value → `SL01`; §3 without leaves → `SL06`; group/leaf ID collision → `SL08`; range cases (valid letter range, group coverage, reversed range, gap in range, mixed prefixes → `SL11`); leaf with a parenthesized label; `--json` shape; usage errors → exit `2` with one `ERROR:` line; clean fixture → `LINT_OK`; `git status --porcelain --ignored` unchanged after lint.
+  - [x] `T1b` GREEN: standard library only, no network, no writes.
+  - [x] Dogfood: `./bin/ai-workflow spec lint 026-mechanical-anti-hallucination` exits `0`.
 - **Verification Command:** `bash -n bin/ai-workflow && python3 -B -m py_compile bin/lib/spec_tools.py && bash tests/test_spec_lint.sh && ./bin/ai-workflow spec lint 026-mechanical-anti-hallucination`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T2`: `ai-workflow spec phase`
 - **Covers Spec IDs:** `S26.5`
