@@ -4,6 +4,11 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **Mechanical anti-hallucination (`specs/026`):**
+  - `ai-workflow spec lint <slug> [--json]` checks headers, sections, `Given/When/Then`, IDs, task coverage and handoff fields (`SL01`–`SL14`). `review challenge` and `review audit` exit `8` without calling a reviewer while it fails.
+  - `ai-workflow review audit --run-verify` runs the verification commands of `AGENTS.md` at the Baseline Commit, after the tool guard allows them, and sends their output to the reviewer. A failing command exits `8`, a changed tree exits `2`, and receipts record the evidence source. `AI_WORKFLOW_VERIFY_TIMEOUT` limits each command.
+  - `ai-workflow spec phase <slug> <Phase>` moves `Current Phase` only when lint, approval, tasks and receipts allow it.
+  - `ai-delegate --json-schema <file>` requires structured output and exits `7` (`SCHEMA_MISSING`, `INVALID_JSON`) without it.
 - **Engram auto-mode memory adapter (`specs/025`):**
   - `ai-workflow memory save --topic <key> --title <title> [--type <type>] [--project <name>] [--cwd <dir>]` saves stdin to Engram when Claude Code auto mode refuses `mem_save` (the `engram@engram` hook rewrites its input). Strict exit codes: `0` saved, `2` invalid input, `3` secret refused, `4` engram failure, `5` disabled.
   - The `Stop` gate counts the adapter as a save, its reminder names it as the single fallback, and the Claude rule block gains one line for it.
@@ -29,6 +34,7 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 ### Fixed
 - **Engram saves with dash-leading text (`specs/025`):** `engram save` parsed a title or content starting with `-` as a flag; `engram_sync.py` now prefixes one space, which Engram trims on storage. Subprocess `OSError`s are also caught.
 ### Changed
+- **Structured review verdicts (`specs/026`):** Reviews follow `policies/review-verdict-*.schema.json` instead of a final `REVIEW_VERDICT` line. Verdicts that contradict their findings or skip a criterion exit `7` (`REVIEW_VERDICT_INVALID`). `architect/spec-challenge` is now `v4` and `reviewer/adversarial-diff-review` is `v5`. `--evidence` is optional with `--run-verify`.
 - **Retired `Argon` & `3.8 Flash` in active skills, prompt metadata, and glossary (`specs/023`):** Updated `sdlc-model-router/SKILL.md`, 16 `prompts/**/*.md` `model_targets` headers, and `GLOSSARY.md` to the verified `Gemini 4` (`Hydrogen`/`Carbon`/`Neon`/`Orchestrator`) and `Claude 5.5` (`Sonnet`/`Opus`) ladder.
 - **`ai-delegate claude` in `plan` mode (`specs/022`):** Only `Read`, `Grep` and `Glob` are available, without MCP servers. Invalid JSON, a Claude error, a denied read or an empty result exits `7`.
 - `ai-workflow review` rejects abbreviated flags, such as `--force` for `--force-round` (`specs/022`).

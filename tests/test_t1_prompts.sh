@@ -346,15 +346,39 @@ for pid in architect/spec-challenge reviewer/adversarial-diff-review; do
     body="$(env -u AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve "$pid")"
     meta="$(env -u AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve "$pid" --meta)"
     case "$pid" in
-        architect/*) want_meta="$pid@v3"; good="REVIEW_VERDICT: READY"; bad="REVIEW_VERDICT: NOT_READY" ;;
-        *) want_meta="$pid@v4"; good="REVIEW_VERDICT: PASS"; bad="REVIEW_VERDICT: FAIL" ;;
+        architect/*) want_meta="$pid@v4"; tokens='READY NOT_READY verdict findings Blocking' ;;
+        *) want_meta="$pid@v5"; tokens='PASS FAIL verdict findings criteria met unmet human_only' ;;
     esac
-    if [ "$meta" != "$want_meta" ] || ! grep -Fq "\`$good\`" <<< "$body" || ! grep -Fq "\`$bad\`" <<< "$body"; then
-        fail "S21.5: $pid lacks the verdict contract (meta=$meta, want=$want_meta)"
+    ok=1
+    for token in $tokens; do grep -Fq "\`$token\`" <<< "$body" || ok=0; done
+    if [ "$meta" != "$want_meta" ] || [ "$ok" -ne 1 ] || ! grep -Fq "JSON schema" <<< "$body" || grep -Fq "REVIEW_VERDICT:" <<< "$body"; then
+        fail "S26.3e: $pid lacks the structured-output contract (meta=$meta, want=$want_meta)"
         verdict_ok=0
     fi
 done
-[ "$verdict_ok" -eq 1 ] && pass "S21.5: both review prompts (spec-challenge@v3, adversarial-diff-review@v4) require a final REVIEW_VERDICT line"
+[ "$verdict_ok" -eq 1 ] && pass "S26.3e: both review prompts (spec-challenge@v4, adversarial-diff-review@v5) state the structured-output contract"
+
+# --- S26.3a: verdict schemas stay inside the keyword subset both CLIs support ---
+schema_case() { # schema_case <label> <file> <jq edit> <expected JSON path>
+    local dir="$TMP_BASE/schema-policies" rc=0 out
+    rm -rf "$dir" && mkdir -p "$dir" && cp "$REPO_ROOT"/policies/*.json "$dir/"
+    jq "$3" "$REPO_ROOT/policies/$2" > "$dir/$2"
+    out="$(AI_WORKFLOW_POLICIES_DIR="$dir" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies 2>&1)" || rc=$?
+    if [ "$rc" -eq 1 ] && grep -Fq "$2: $4" <<< "$out"; then pass "S26.3a: $1"; else fail "S26.3a: $1 (rc=$rc out=$out)"; fi
+}
+AUDIT_SCHEMA=review-verdict-audit.schema.json
+if python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies >/dev/null 2>&1 && [ -f "$REPO_ROOT/policies/$AUDIT_SCHEMA" ]; then
+    pass "S26.3a: the real verdict schemas are valid"
+    schema_case "a nested object without additionalProperties: false is rejected" "$AUDIT_SCHEMA" \
+        'del(.properties.criteria.items.additionalProperties)' '$.properties.criteria.items'
+    schema_case "an optional property is rejected" "$AUDIT_SCHEMA" \
+        '.properties.findings.items.required -= ["refs"]' '$.properties.findings.items'
+    schema_case "an unsupported keyword is rejected" review-verdict-challenge.schema.json \
+        '.properties.summary.minLength = 1' '$.properties.summary'
+    schema_case "a schema that is not an object is rejected" review-verdict-challenge.schema.json '[]' '$'
+else
+    fail "S26.3a: the real verdict schemas are missing or invalid"
+fi
 
 # --- S24.3c: codebase-memory prompt versions (reverse-spec@v2, health-audit@v2) ---
 cbm_prompts_ok=1

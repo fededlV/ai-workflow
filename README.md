@@ -83,7 +83,10 @@ Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
 | `ai-workflow add <module> [path] [--dry-run] [--force]` | Add any of the 16 optional modules on demand |
 | `ai-workflow upgrade [path] [--dry-run] [--packs <csv>]` | Non-destructively upgrade `.ai-workflow.yml` and additive pack files |
 | `ai-workflow new-spec <slug> [--type feature\|refactor\|audit\|migration\|incident\|deprecation]` | Scaffold `specs/<slug>/{spec.md,tasks.md,handoff.md}` |
+| `ai-workflow spec lint <slug> [--json]` | Check the structure of a spec, its task coverage and its handoff without an LLM |
+| `ai-workflow spec phase <slug> <Phase>` | Move `Current Phase` when its preconditions are met (lint, approval, finished tasks, current receipts) |
 | `ai-workflow review <challenge\|audit\|status> <slug> [--reviewer gemini\|claude]` | Run the cross-vendor Spec-Challenge or adversarial audit, or check whether their receipts are current |
+| `ai-workflow review audit <slug> --run-verify [--evidence <file>]` | Audit with evidence that the runner captures itself: the commands of `AGENTS.md` at the Baseline Commit |
 | `ai-workflow memory save --topic <key> --title <title> [--type <type>]` | Save stdin to Engram when Claude Code auto mode refuses `mem_save` |
 | `ai-workflow status [path]` | Inspect manifest, packs, and active specifications |
 | `ai-workflow doctor (--global\|--project [path]) [--json]` | Read-only health, secret-hygiene, and context-budget check |
@@ -100,8 +103,9 @@ Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
 - **Automated loops (Claude Code and Antigravity, `--with-hooks`):** A `Stop` hook (`bin/lib/review_gate.py`) asks the agent for the work that is due on specs with `Review Gate: auto`, which `new-spec` adds by default. It reads `Current Phase` in `handoff.md`:
   - `Challenge` (Tier 3, `Draft`): `ai-workflow review challenge <slug>`, with fixes until `READY`.
   - `Build` (Tier 2/3, `Approved`): the next pending task in `tasks.md`, then `Verify`. `blocked` and `Route: human-only` tasks are left to you.
-  - `Verify` (Tier 2/3, `Approved`): `ai-workflow review audit <slug> --evidence <file>`, with fixes until `PASS`.
+  - `Verify` (Tier 2/3, `Approved`): `ai-workflow review audit <slug> --run-verify`, or `--evidence <file>` when the commands cannot run in the checkout, with fixes until `PASS`.
   - `Complete`: requires an audit with `PASS`.
+  - No reviewer is called while `spec lint` or a verification command fails (exit `8`). Each command may run for `AI_WORKFLOW_VERIFY_TIMEOUT` seconds (default `1800`).
   - The reviewer is the vendor that is not the `Author Agent` in `handoff.md`.
   - Build and fix requests go only to the session that last edited the spec files. A turn ends when nothing changed, after 8 continuations, or after 3 failed rounds, and you can always ask the agent to pause.
   - Reviews send the spec and its diff to the reviewer (Gemini or Claude) after a secret scan. Human approval is never automated. Set `Review Gate: manual` to opt a spec out, or set `AI_WORKFLOW_REVIEW_GATE=off` to disable the hook.

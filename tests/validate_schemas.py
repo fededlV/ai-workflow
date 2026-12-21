@@ -728,6 +728,54 @@ CONTEXT_BUDGET_INT_KEYS = (
 )
 
 
+VERDICT_SCHEMAS = ("review-verdict-challenge.schema.json", "review-verdict-audit.schema.json")
+SCHEMA_KEYWORDS = {  # the only keywords both reviewer CLIs are known to honor (Spec 026 A1)
+    "object": {"type", "properties", "required", "additionalProperties"},
+    "array": {"type", "items"},
+    "string": {"type", "enum"},
+}
+
+
+def check_schema_node(node: Any, path: str) -> list[str]:
+    kind = node.get("type") if isinstance(node, dict) else None
+    if not isinstance(kind, str) or kind not in SCHEMA_KEYWORDS:
+        return [f"{path}: must be an object with type object, array or string"]
+    errors = [f"{path}: unsupported keyword {key!r}" for key in sorted(set(node) - SCHEMA_KEYWORDS[kind])]
+    if kind == "array":
+        errors += check_schema_node(node.get("items"), f"{path}.items")
+    elif kind == "string" and "enum" in node:
+        values = node["enum"]
+        if not isinstance(values, list) or not values or not all(isinstance(value, str) for value in values):
+            errors.append(f"{path}: enum must be a non-empty list of strings")
+    elif kind == "object":
+        properties = node.get("properties")
+        if not isinstance(properties, dict) or not properties:
+            return [*errors, f"{path}: properties must be a non-empty object"]
+        if node.get("additionalProperties") is not False:
+            errors.append(f"{path}: additionalProperties must be false")
+        required = node.get("required")
+        if not isinstance(required, list) or sorted(map(str, required)) != sorted(properties):
+            errors.append(f"{path}: every property must be listed once in required")
+        for name, child in properties.items():
+            errors += check_schema_node(child, f"{path}.properties.{name}")
+    return errors
+
+
+def validate_verdict_schemas(policies_dir: Path) -> list[str]:
+    errors: list[str] = []
+    for name in VERDICT_SCHEMAS:
+        try:
+            data = json.loads((policies_dir / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            errors.append(f"{name}: cannot be read as JSON ({exc})")
+            continue
+        found = check_schema_node(data, "$")
+        if not found and data["type"] != "object":
+            found = ["$: the root must have type object"]
+        errors += [f"{name}: {error}" for error in found]
+    return errors
+
+
 def validate_policies(policies_dir: Path) -> int:
     errors: list[str] = []
     if not policies_dir.is_dir():
@@ -1008,6 +1056,7 @@ def validate_policies(policies_dir: Path) -> int:
                                             f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].effort invalid: {effort!r}"
                                         )
 
+    errors.extend(validate_verdict_schemas(policies_dir))
     errors.extend(validate_no_retired_codegraph(sorted(policies_dir.glob("*.json"))))
 
     if errors:

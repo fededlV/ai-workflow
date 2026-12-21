@@ -51,15 +51,16 @@ OPTIONS:
   --record-only                    Record session in handoff.md without invoking external CLI
   --mock-session-id <id>           Session ID used with --record-only
   --allow-read <path>              Let gemini plan mode read one file in <git-common-dir>/ai-workflow/ (repeatable)
+  --json-schema <file>             Require structured output that follows this JSON Schema; prints only that object
   --tier <1|2|3>                   Workflow tier for policy model routing and local telemetry
   --findings <int>                 Optional verifier findings count recorded in local telemetry
   -h, --help                       Show this help
 
 EXIT CODES:
   0  Success
-  2  Usage, untrusted-input, retired-model, or unsupported policy-effort error
+  2  Usage, invalid --json-schema, untrusted-input, retired-model, or unsupported policy-effort error
   5  Missing handoff.md for --spec
-  7  Delegated CLI failed, returned no response, or could not read a file (DELEGATE_STATUS_ERROR)
+  7  Delegated CLI failed, returned no response or no structured output, or could not read a file (DELEGATE_STATUS_ERROR)
   8  Git worktree conflict
 EOF
 }
@@ -89,6 +90,8 @@ RECORD_ONLY="0"
 MOCK_SESSION_ID=""
 UNTRUSTED_FILE=""
 ALLOW_READ=()
+JSON_SCHEMA=""
+JSON_SCHEMA_PATH=""
 TIER_LEVEL=""
 FINDINGS_COUNT=""
 PROMPT_PARTS=()
@@ -140,6 +143,15 @@ while [ $# -gt 0 ]; do
         --allow-read)
             [ $# -ge 2 ] || usage_error "--allow-read requires a file path"
             ALLOW_READ+=("$2"); shift 2 ;;
+        --json-schema)
+            [ $# -ge 2 ] || usage_error "--json-schema requires a file path"
+            if ! [ -f "$2" ] || ! JSON_SCHEMA="$(jq -cs 'if length == 1 and (.[0] | type) == "object" and .[0].type == "object"
+                    then .[0] else error("not an object schema") end' < "$2" 2>/dev/null)"; then
+                printf 'ERROR: invalid --json-schema: %s\n' "$2" >&2
+                exit 2
+            fi
+            JSON_SCHEMA_PATH="$(cd "$(dirname -- "$2")" && pwd -P)/$(basename -- "$2")"
+            shift 2 ;;
         --tier)
             [ $# -ge 2 ] || usage_error "--tier requires a value (1|2|3)"
             [[ "$2" =~ ^[123]$ ]] || usage_error "invalid --tier '$2' (expected 1, 2, or 3)"
@@ -577,8 +589,9 @@ if [ "$AGENT" = "claude" ]; then
     if [ "$RESOLVED_ROLE_MODE" = "plan" ]; then
         # Strict allowlist: no shell, edit, agent or MCP tools. Without `--`, --tools would consume the prompt.
         CMD+=(--tools Read,Grep,Glob --strict-mcp-config)
-        [ -n "$USER_PROMPT" ] && CMD+=(--)
     fi
+    [ -n "$JSON_SCHEMA" ] && CMD+=(--json-schema "$JSON_SCHEMA")
+    [ "$RESOLVED_ROLE_MODE" = "plan" ] && [ -n "$USER_PROMPT" ] && CMD+=(--)
     [ -n "$USER_PROMPT" ] && CMD+=("$USER_PROMPT")
 else
     CMD+=("$AGY_BIN" --output-format json)
@@ -588,6 +601,7 @@ else
     if [ "$RESOLVED_ROLE_MODE" = "plan" ]; then
         CMD+=(--settings "$AGY_PLAN_SETTINGS")
     fi
+    [ -n "$JSON_SCHEMA" ] && CMD+=(--json-schema "$JSON_SCHEMA_PATH")
     [ -n "$RESUME_SESSION_ID" ] && CMD+=(--conversation "$RESUME_SESSION_ID")
     SYS_CONTENT="$(cat "$SYS_PROMPT_TMP")"
     if [ -n "$USER_PROMPT" ]; then
@@ -749,7 +763,7 @@ if [ "$EXTRACTED_STATUS" = "SUCCESS" ] && [ "$RESOLVED_ROLE_MODE" = "plan" ]; th
         EXTRACTED_STATUS="READ_DENIED"
         [ "${EXTRACTED_ERROR% }" != "none" ] || EXTRACTED_ERROR="a file read was denied"
     fi
-    if [ -z "${EXTRACTED_TEXT//[[:space:]]/}" ]; then
+    if [ -z "$JSON_SCHEMA" ] && [ -z "${EXTRACTED_TEXT//[[:space:]]/}" ]; then
         EXTRACTED_STATUS="EMPTY_RESPONSE"
     fi
     if [ "$EXTRACTED_STATUS" != "SUCCESS" ]; then
@@ -757,21 +771,44 @@ if [ "$EXTRACTED_STATUS" = "SUCCESS" ] && [ "$RESOLVED_ROLE_MODE" = "plan" ]; th
     fi
 fi
 
-# Claude reports failures inside its JSON envelope. In plan mode they always exit 7, whatever the CLI's exit code was.
-if [ "$AGENT" = "claude" ] && [ "$RESOLVED_ROLE_MODE" = "plan" ]; then
-    EXTRACTED_STATUS="$(printf '%s' "$RAW_OUT" | jq -rs '
+# Claude reports failures inside its JSON envelope. In plan or schema mode they always exit 7, whatever the CLI's exit code was.
+if [ "$AGENT" = "claude" ] && { [ "$RESOLVED_ROLE_MODE" = "plan" ] || [ -n "$JSON_SCHEMA" ]; }; then
+    EXTRACTED_STATUS="$(printf '%s' "$RAW_OUT" | jq -rs --arg schema "$JSON_SCHEMA" '
         if length != 1 or (.[0] | type) != "object" then "INVALID_JSON"
         else .[0]
             | if .is_error == true then "CLAUDE_ERROR"
               elif (.permission_denials | type) == "array"
                   and any(.permission_denials[]; type == "object" and .tool_name == "Read") then "READ_DENIED"
-              elif (.result | type) != "string" or (.result | test("\\S") | not) then "EMPTY_RESPONSE"
+              elif $schema == "" and ((.result | type) != "string" or (.result | test("\\S") | not)) then "EMPTY_RESPONSE"
               else "SUCCESS" end
         end' 2>/dev/null || echo INVALID_JSON)"
     if [ "$EXTRACTED_STATUS" != "SUCCESS" ]; then
         EXTRACTED_TEXT=""
         CLI_RC=7
         [ "$EXTRACTED_STATUS" != "INVALID_JSON" ] || EXTRACTED_ID=""
+    fi
+fi
+
+# With --json-schema only an object structured_output is a result. The CLI's own failures take precedence, and raw
+# output never reaches stdout.
+if [ -n "$JSON_SCHEMA" ]; then
+    EXTRACTED_TEXT=""
+    SCHEMA_STATUS="$(printf '%s' "$RAW_OUT" | jq -rs '
+        if length != 1 or (.[0] | type) != "object" then "INVALID_JSON"
+        elif (.[0].structured_output | type) != "object" then "SCHEMA_MISSING"
+        else "SUCCESS" end' 2>/dev/null || echo INVALID_JSON)"
+    if [ "$SCHEMA_STATUS" = "INVALID_JSON" ]; then
+        EXTRACTED_STATUS="INVALID_JSON"
+        EXTRACTED_ID=""
+    elif [ -z "$EXTRACTED_STATUS" ]; then
+        EXTRACTED_STATUS="SCHEMA_MISSING"
+    elif [ "$EXTRACTED_STATUS" = "SUCCESS" ]; then
+        EXTRACTED_STATUS="$SCHEMA_STATUS"
+    fi
+    if [ "$EXTRACTED_STATUS" = "SUCCESS" ]; then
+        EXTRACTED_TEXT="$(printf '%s' "$RAW_OUT" | jq -c .structured_output)"
+    else
+        CLI_RC=7
     fi
 fi
 

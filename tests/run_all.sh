@@ -71,6 +71,7 @@ bash tests/test_t1_prompts.sh
 
 echo "=== T2: ai-delegate ==="
 bash tests/test_t2_ai_delegate.sh
+bash tests/test_ai_delegate_schema.sh
 
 echo "=== T3: Templates ==="
 bash tests/test_t3_templates.sh
@@ -88,6 +89,8 @@ bash tests/test_doctor.sh
 bash tests/test_hooks.sh
 bash tests/test_engram_sync.sh
 bash tests/test_memory_save.sh
+bash tests/test_spec_lint.sh
+bash tests/test_spec_phase.sh
 bash tests/test_review_runner.sh
 bash tests/test_review_gate.sh
 bash tests/test_devsecops.sh

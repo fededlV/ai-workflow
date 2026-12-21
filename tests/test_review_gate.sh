@@ -27,17 +27,27 @@ cat > "$TMP/bin/engram" << 'MOCK'
 [ -n "${MOCK_HANG:-}" ] && sleep 30
 printf '%s\n' "$@" >> "$ENGRAM_CALLS"
 MOCK
+cat > "$TMP/bin/verdict" << 'MOCK'
+#!/usr/bin/env bash
+# Print the structured verdict for MOCK_VERDICT (none when it is empty), with MOCK_CRITERIA for audits.
+criteria='[{"id":"S1.1","status":"met","evidence":"app.txt:1"}]'
+jq -cn --arg v "${MOCK_VERDICT:-}" --arg s "${MOCK_SUMMARY:-Looks fine}" --argjson c "${MOCK_CRITERIA:-$criteria}" '
+    (if $v == "NOT_READY" or $v == "FAIL" then [{severity:"Blocking",title:"Broken",detail:"It\n  fails",refs:["app.txt:1"]}] else [] end) as $f
+    | if $v == "" then null
+      elif $v == "READY" or $v == "NOT_READY" then {verdict:$v,summary:$s,findings:$f}
+      else {verdict:$v,summary:$s,criteria:$c,findings:$f} end'
+MOCK
 cat > "$TMP/bin/agy" << 'MOCK'
 #!/usr/bin/env bash
-jq -cn --arg r "$MOCK_RESPONSE" '{conversation_id:"c",status:"SUCCESS",response:$r}'
+jq -cn --argjson v "$("${0%/*}/verdict")" '{conversation_id:"c",status:"SUCCESS",response:"",structured_output:$v}'
 MOCK
 cat > "$TMP/bin/mock-claude" << 'MOCK'
 #!/usr/bin/env bash
-jq -cn --arg r "$MOCK_RESPONSE" '{session_id:"c",result:$r}'
+jq -cn --argjson v "$("${0%/*}/verdict")" '{session_id:"c",result:"",structured_output:$v}'
 MOCK
 chmod +x "$TMP/bin/"*
 export AI_DELEGATE_CLAUDE_BIN="$TMP/bin/mock-claude"
-export PATH="$TMP/bin:$PATH" ENGRAM_CALLS="$TMP/engram-calls" AI_DELEGATE_AGY_BIN="$TMP/bin/agy" MOCK_RESPONSE=""
+export PATH="$TMP/bin:$PATH" ENGRAM_CALLS="$TMP/engram-calls" AI_DELEGATE_AGY_BIN="$TMP/bin/agy" MOCK_VERDICT=""
 : > "$ENGRAM_CALLS"
 
 R="$TMP/repo"
@@ -48,11 +58,14 @@ git add -A && git commit -qm init
 printf 'run ok\n' > "$TMP/ev"
 
 set_field() { sed -i "s#^- \*\*$2:\*\*.*#- **$2:** \`$3\`#" "$1"; }
-mk_spec() { # mk_spec <slug> <tier> <status> <phase>
+mk_spec() { # mk_spec <slug> <tier> <status> <phase> ; lint-clean, so that reviews can run
     "$AI_WF" new-spec "$1" >/dev/null
     set_field "specs/$1/spec.md" Tier "$2"
     set_field "specs/$1/spec.md" Status "$3"
+    set_field "specs/$1/spec.md" "Approved By" human
+    set_field "specs/$1/spec.md" "Approval Date" 2026-12-15
     set_field "specs/$1/handoff.md" "Current Phase" "$4"
+    set_field "specs/$1/handoff.md" "Author Agent" claude
 }
 gate() { # gate [extra payload JSON] ; runs outside the repository so cwd must come from the payload
     local extra="${1:-}"
@@ -107,12 +120,12 @@ for _ in $(seq 50); do [ -s "$TMP/locked" ] && break; sleep 0.1; done
 gate; check "S21.7: a running review does not block" silent
 kill "$locker"; wait "$locker" 2>/dev/null || true
 
-MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge demo
+MOCK_VERDICT=NOT_READY review challenge demo
 gate; check "S22.3b: a current NOT_READY does not block a session that does not own the spec" silent
 printf 'fix\n' >> specs/demo/tasks.md
 gate; check "S21.7: editing after NOT_READY makes the challenge due again" blocks "ai-workflow review challenge demo"
-MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge demo
-MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge demo
+MOCK_VERDICT=NOT_READY review challenge demo
+MOCK_VERDICT=NOT_READY review challenge demo
 printf 'fix\n' >> specs/demo/tasks.md
 gate
 limit_ok() { silent && grep -Fq "WARN" <<< "$ERR" && grep -Fq "demo" <<< "$ERR"; }
@@ -125,7 +138,8 @@ for phase in Build Verify Complete; do
     gate
     case "$phase" in
         Build) check "S22.3b: Build does not block a session that does not own the spec" silent ;;
-        Verify) check "S21.7: Verify blocks with the audit command and mktemp evidence" blocks "ai-workflow review audit demo --evidence"
+        Verify) check "S21.7/S26.6a: Verify blocks with the audit command" blocks "ai-workflow review audit demo --run-verify --reviewer gemini"
+                check "S26.6a: the Verify reason names the fallback" blocks "add or use \`--evidence <file>\`"
                 check "S21.7: the Verify reason keeps evidence outside the repository" blocks "mktemp" ;;
         Complete) check "S21.7: Complete without any audit blocks" blocks "Verify" ;;
     esac
@@ -154,14 +168,14 @@ git branch -qD snapshot
 
 # --- S21.7: an outage pauses the requests for one hour ---
 PAUSE=.git/ai-workflow/reviews/demo/audit.unavailable
-MOCK_RESPONSE="no verdict" review audit demo --evidence "$TMP/ev"
+MOCK_VERDICT="" review audit demo --evidence "$TMP/ev"
 gate
 pause_ok() { silent && grep -Fq "WARN" <<< "$ERR" && grep -Fq "without a verdict" <<< "$ERR"; }
 check "S21.7: after an attempt without a verdict the gate warns instead of blocking" pause_ok
 touch -d '2 hours ago' "$PAUSE" 2>/dev/null || touch -t 202001010000 "$PAUSE"
 gate; check "S21.7: the review is requested again after the pause" blocks "audit demo"
 
-MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit demo --evidence "$TMP/ev"
+MOCK_VERDICT=FAIL review audit demo --evidence "$TMP/ev"
 check "S21.7: a completed review ends the pause" test ! -e "$PAUSE"
 gate; check "S22.3b: a current FAIL does not block a session that does not own the spec" silent
 set_field specs/demo/handoff.md "Current Phase" Complete
@@ -169,12 +183,12 @@ gate; check "S21.7: Complete after FAIL blocks" blocks "Verify"
 mv .git/ai-workflow "$TMP/state"
 gate; check "S21.7: a clone with a committed FAIL still blocks Complete" blocks "Verify"
 mv "$TMP/state" .git/ai-workflow
-MOCK_RESPONSE="no verdict" review audit demo --evidence "$TMP/ev"
+MOCK_VERDICT="" review audit demo --evidence "$TMP/ev"
 rm .git/ai-workflow/reviews/demo/audit.json
 gate; check "S21.7: an attempt without a verdict does not count as an audit" blocks "Verify"
 
 # --- S21.8: closure ---
-AI_WORKFLOW_ENGRAM=off MOCK_RESPONSE="REVIEW_VERDICT: PASS" review audit demo --evidence "$TMP/ev"
+AI_WORKFLOW_ENGRAM=off MOCK_VERDICT=PASS review audit demo --evidence "$TMP/ev"
 sed -i 's/^## 1. Objective$/&\n\nShip the probe objective./' specs/demo/spec.md
 sed -i 's/^| `2[^|]*` | `-` | `-` | `-` | `-` |$/| 2026-12-15 | Claude | Keep it simple | Fewer parts | S1 |/' specs/demo/handoff.md
 : > "$ENGRAM_CALLS"
@@ -194,7 +208,7 @@ check "S21.8: the first Complete with PASS saves objective and decisions" closur
 
 # One closure that cannot be recorded must not hide the others.
 mk_spec aac "Tier 2" Approved Complete
-AI_WORKFLOW_ENGRAM=off MOCK_RESPONSE="REVIEW_VERDICT: PASS" review audit aac --evidence "$TMP/ev"
+AI_WORKFLOW_ENGRAM=off MOCK_VERDICT=PASS review audit aac --evidence "$TMP/ev"
 rm .git/ai-workflow/reviews/demo/closure.saved
 ln -s missing/target .git/ai-workflow/reviews/aac/closure.saved # exists() is false and touch() fails
 gate
@@ -343,10 +357,10 @@ for pair in claude:gemini antigravity:claude; do
     gate_ag; continues "--reviewer ${pair##*:}" || author_bad="$author_bad [${pair%%:*} in Antigravity]"
 done
 check "S22.2b: the author decides the reviewer in both agents${author_bad}" test -z "$author_bad"
-MOCK_RESPONSE="REVIEW_VERDICT: READY" review challenge two --reviewer gemini
+MOCK_VERDICT=READY review challenge two --reviewer gemini
 author two antigravity
 gate; check "S22.2b: a same-vendor receipt is not accepted" blocks "--reviewer claude"
-MOCK_RESPONSE="REVIEW_VERDICT: READY" review challenge two --reviewer claude
+MOCK_VERDICT=READY review challenge two --reviewer claude
 ready_ok=1
 gate; silent || ready_ok=0
 gate_ag; allowed || ready_ok=0
@@ -364,7 +378,7 @@ set_field specs/two/spec.md Status Approved
 set_field specs/two/handoff.md "Current Phase" Verify
 author two antigravity
 gate; check "S22.1c: the Verify reason names the expected reviewer" blocks "no Claude audit"
-gate; check "S22.2b: the Verify reason includes --reviewer" blocks "ai-workflow review audit two --evidence <file> --reviewer claude"
+gate; check "S22.2b: the Verify reason includes --reviewer" blocks "ai-workflow review audit two --run-verify --reviewer claude"
 complete_bad=""
 for pair in claude:gemini antigravity:claude; do
     author two "${pair%%:*}"
@@ -373,7 +387,7 @@ for pair in claude:gemini antigravity:claude; do
     set_field specs/two/handoff.md "Current Phase" Complete
     sed -i '/^| audit-r/d' specs/two/handoff.md
     gate; blocks "its $(sed 's/./\U&/' <<< "${pair##*:}") audit has not passed" || complete_bad="$complete_bad [unverified ${pair##*:}: $OUT]"
-    MOCK_RESPONSE="REVIEW_VERDICT: PASS" AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer "${pair##*:}"
+    MOCK_VERDICT=PASS AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer "${pair##*:}"
     for state in receipt clone; do
         [ "$state" = receipt ] || rm -rf .git/ai-workflow
         AI_WORKFLOW_ENGRAM=off gate; silent || complete_bad="$complete_bad [${pair##*:} $state in Claude]"
@@ -382,7 +396,7 @@ for pair in claude:gemini antigravity:claude; do
 done
 check "S22.2b: Complete accepts a PASS from either reviewer in both agents${complete_bad}" test -z "$complete_bad"
 
-MOCK_RESPONSE="REVIEW_VERDICT: PASS" AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer claude
+MOCK_VERDICT=PASS AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer claude
 : > "$ENGRAM_CALLS"
 gate_ag
 claude_closure() { allowed && grep -Fq "Completed spec two; Claude audit PASS." "$ENGRAM_CALLS"; }
@@ -473,7 +487,7 @@ turn own1; check "S22.3b: a new commit is progress" blocks "pending tasks: T1, T
 sed -i '0,/\[ \] pending/s//[x] done/' "$BT"
 turn own1; check "S22.3b: a finished task is progress" blocks "pending tasks: T2. "
 sed -i 's/\[ \] pending/[x] done/' "$BT"
-turn own1; check "S22.3: finishing the tasks leads to Verify" blocks "set Current Phase to Verify"
+turn own1; check "S22.3/S26.6a: finishing the tasks leads to Verify" blocks "ai-workflow spec phase bld Verify"
 turn own1; check "S22.3b: the move to Verify is requested once" silent
 touch -d '40 days ago' "$GS/old.json" 2>/dev/null || touch -t 202001010000 "$GS/old.json"
 git commit -q --allow-empty -m more
@@ -494,7 +508,7 @@ turn own1; check "S22.3b: the first stop asks for the challenge" blocks "ai-work
 run_state() { jq -e --argjson n "$1" --arg k "loop:$2:" '.count == $n and (.last_fp | startswith($k))' "$GS/$(sha own1).json" >/dev/null; }
 check "S22.3b: the request is stored with a count of 1" run_state 1 challenge-run
 go_on own1; check "S22.3b: the same request without progress lets the agent stop" silent
-MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" review challenge loop
+MOCK_VERDICT=NOT_READY review challenge loop
 go_on own1; check "S22.3: NOT_READY asks the owner for fixes in the same turn" blocks "returned NOT_READY (failed round 1 of 3)"
 check "S22.3: the request for challenge fixes keeps approval human" blocks "Do not change Status"
 check "S22.3: the request for fixes allows a pause" blocks "If the user asked you to pause"
@@ -505,7 +519,7 @@ turn other; check "S22.3b: fixes are not asked from another session" silent
 gate_ag '{"conversationId":"own1"}'; check "S22.3b: fixes are not asked from the other agent" allowed
 printf 'fix\n' >> "$LT"
 go_on own1; check "S22.3: fixed content asks for another challenge in the same turn" blocks "ai-workflow review challenge loop"
-MOCK_RESPONSE="REVIEW_VERDICT: READY" review challenge loop
+MOCK_VERDICT=READY review challenge loop
 go_on own1; check "S22.3c: READY waits for the human" silent
 turn own1; check "S22.3c: READY waits for the human in new turns too" silent
 
@@ -513,12 +527,12 @@ set_field specs/loop/spec.md Status Approved
 set_field specs/loop/handoff.md "Current Phase" Verify
 printf 'change\n' >> app.txt
 turn own1; check "S22.3: Verify asks for the audit" blocks "ai-workflow review audit loop"
-MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit loop --evidence "$TMP/ev"
+MOCK_VERDICT=FAIL review audit loop --evidence "$TMP/ev"
 go_on own1; check "S22.3: FAIL asks the owner for fixes in the same turn" blocks "returned FAIL (failed round 1 of 3)"
 turn other; check "S22.3b: audit fixes are not asked from another session" silent
 printf 'fix\n' >> app.txt
 go_on own1; check "S22.3: fixed code asks for another audit in the same turn" blocks "ai-workflow review audit loop"
-for _ in 1 2; do MOCK_RESPONSE="REVIEW_VERDICT: FAIL" review audit loop --evidence "$TMP/ev"; done
+for _ in 1 2; do MOCK_VERDICT=FAIL review audit loop --evidence "$TMP/ev"; done
 turn own1
 fix_limit_ok() { silent && grep -Fq "round limit reached" <<< "$ERR"; }
 check "S22.3c: the third failed round goes to the human" fix_limit_ok
@@ -537,10 +551,11 @@ turn own1; check "S22.3b: a new turn starts a new count" blocks "review audit lo
 
 # Build and reviews share the turn: finishing the last task leads to the audit without a new user turn.
 set_field specs/loop/handoff.md "Current Phase" Build
-{ printf '# Tasks\n\n## Task Breakdown\n\n'; task 'T1: a' '[ ] pending'; } > "$LT"
+{ printf '# Tasks\n\n## Task Breakdown\n\n'; task '`T1`: a' '[ ] pending'; } > "$LT"
+sed -i 's/^- \*\*Route:.*/&\n- **Covers Spec IDs:** `S1.1`\n- **Verification Command:** `true`/' "$LT"
 turn own1; go_on own1; check "S22.3b: an idle Build continuation may stop" silent
 sed -i 's/\[ \] pending/[x] done/' "$LT"
-go_on own1; check "S22.3: a finished Build continues to Verify in the same turn" blocks "set Current Phase to Verify"
+go_on own1; check "S22.3: a finished Build continues to Verify in the same turn" blocks "ai-workflow spec phase loop Verify"
 set_field specs/loop/handoff.md "Current Phase" Verify
 go_on own1; check "S22.3: and then to the audit" blocks "review audit loop"
 
@@ -564,7 +579,7 @@ check "S22.3b: missing sessions and unusable state let the agent stop${safe_bad}
 
 # Closures and the reminder also run when a continuation ends.
 unset AI_WORKFLOW_ENGRAM
-MOCK_RESPONSE="REVIEW_VERDICT: PASS" AI_WORKFLOW_ENGRAM=off review audit loop --evidence "$TMP/ev"
+MOCK_VERDICT=PASS AI_WORKFLOW_ENGRAM=off review audit loop --evidence "$TMP/ev"
 set_field specs/loop/handoff.md "Current Phase" Complete
 : > "$ENGRAM_CALLS"
 go_on own1
