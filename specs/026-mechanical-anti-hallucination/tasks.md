@@ -89,9 +89,9 @@
 - **Route:** `human-only` (`hooks/pre-tool-guard.py` self-protection)
 - **Risk Tier:** `high (High-Risk Surface: bin/lib/review_runner.py, bin/lib/review_gate.py)`
 - **Acceptance Criteria:**
-  - [ ] Human runs `git apply` for patch A then patch B in the worktree and commits each as its own Conventional Commit.
+  - [x] Human runs `git apply` for patch A then patch B in the worktree and commits each as its own Conventional Commit.
 - **Verification Command:** `python3 -B -m py_compile bin/lib/review_runner.py bin/lib/review_gate.py && bash tests/test_review_runner.sh && bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T7`: Skills, records, and full regression
 - **Covers Spec IDs:** `S26.6b`, `S26.7`
@@ -102,8 +102,8 @@
   - `plugins/sdlc-studio/skills/sdlc-intake-and-spec/SKILL.md`, `plugins/sdlc-studio/skills/sdlc-orchestrator/SKILL.md`
   - `docs/adr/0011-mechanical-anti-hallucination.md`, `docs/roadmap/ROADMAP.md`, `GLOSSARY.md`, `CHANGELOG.md`, `README.md`
 - **Acceptance Criteria:**
-  - [ ] Skill wording per `S26.6b` within budgets and with no `>= 50`-char duplication against `GLOBAL_RULES.md`.
-  - [ ] Records per `S26.7a`.
-  - [ ] Full regression: the verification command below exits `0`; its output is saved to a `mktemp` file outside the repository for the Verify-phase `--evidence`.
+  - [x] Skill wording per `S26.6b` within budgets and with no `>= 50`-char duplication against `GLOBAL_RULES.md`.
+  - [x] Records per `S26.7a`.
+  - [x] Full regression: the verification command below exits `0`; its output is saved to a `mktemp` file outside the repository for the Verify-phase `--evidence`.
 - **Verification Command:** `bash -n install.sh && bash -n bin/ai-workflow && bash -n bin/ai-delegate && python3 -B tests/validate_schemas.py && ( TMP_H="$(mktemp -d)" && trap 'rm -rf "$TMP_H"' EXIT && HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null && HOME="$TMP_H" python3 -B tests/verify_budgets.py && for t in tests/test_*.sh; do [ "$t" = tests/test_t0_rdd_env.sh ] || HOME="$TMP_H" AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off PYTHONDONTWRITEBYTECODE=1 bash "$t" || exit 1; done )`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`

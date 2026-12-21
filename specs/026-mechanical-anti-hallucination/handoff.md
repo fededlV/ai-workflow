@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T5`
-- **Pending Tasks:** `T6` (human-only), `T7` (records written; full regression runs after `T6`)
+- **Completed Tasks:** `T1`–`T7`
+- **Pending Tasks:** `None`
 - **Patch A (`T4`, for `T6`):** `/tmp/tmp.fPbLQ7OZD8.patch` (sha256 `889477077002bd3e…`)
 - **Patch B (`T5`, after patch A):** `/tmp/tmp.JugOWLiQ2V.patch` (sha256 `dce70be570f2c494…`)
 
