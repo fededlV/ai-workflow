@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/026-mechanical-anti-hallucination/spec.md`
 - **Tasks:** `specs/026-mechanical-anti-hallucination/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-20`
 
@@ -36,6 +36,9 @@
   3. **`T4`:** the `specs/loop/tasks.md` fixture rewritten around line 515 of `tests/test_review_gate.sh` (`task 'T1: a'`) is part of the lint-clean migration.
   4. **`T1b`:** `SL07` matches the bullet markers `- **Given:**`, `- **When:**`, `- **Then:**` (line start after indentation), not bare substrings, so quoted markers in prose do not count. **`T5`:** unset or empty `AI_WORKFLOW_VERIFY_TIMEOUT` means `1800`; an empty diff after the commands (`build_diff` raising) is reported as `REVIEW_ERROR: verification commands changed the tree`.
 
+- **Audit round 1 (`gemini`, `2026-12-21`): `PASS`** (24 of 24 criteria met, 0 Blocking, 1 NonBlocking). Evidence: the exact `T7` command, exit `0`, 737 passing checks. Open follow-up, not fixed here so that the receipt stays current:
+  - `bin/ai-delegate` resolves `--json-schema` with a plain `cd`. An exported `CDPATH` or a directory starting with `-` breaks a relative path; use `CDPATH= cd -- …`. The runner always passes an absolute path.
+
 ### Parent Evidence (`2026-12-20`)
 
 - **Baseline Commit:** `8d1ef7af3dd2000694bdc02956339f2d0aa8d13a` (`main`, after the Spec 025 merge).
@@ -57,6 +60,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | gemini | gemini-4-neon-high | 8a4cb8df-ef75-4dc1-b8ab-8e53177ea93a | - | 2026-12-20 |
 | challenge-r2 | gemini | gemini-4-neon-high | 8fa1e1d7-b4c0-45a7-8673-d8c089aae1e5 | - | 2026-12-20 |
+| audit-r1 | gemini | gemini-4-neon-high | fa82c2c0-1f14-4e43-84e8-4a7e372ce42c | - | 2026-12-21 |
 
 ---
 
@@ -66,6 +70,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | architect/spec-challenge@v3 | - | gemini-4-neon-high | - | NOT_READY |
 | challenge-r2 | architect/spec-challenge@v3 | - | gemini-4-neon-high | - | READY |
+| audit-r1 | reviewer/adversarial-diff-review@v5 | - | gemini-4-neon-high | - | PASS |
 
 ---
 
