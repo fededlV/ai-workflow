@@ -33,10 +33,10 @@
   - `bin/ai-workflow` (`spec phase` routing and help)
   - `tests/test_spec_phase.sh` (new), `tests/run_all.sh`
 - **Acceptance Criteria:**
-  - [ ] RED: every allowed transition in `S26.5a` with fixture receipts written in the runner's format (current, stale, same-vendor, and wrong-verdict variants); every refusal in `S26.5b`, including an unresolvable Baseline Commit for `Verify → Complete`; usage and help cases in `S26.5c`; byte-identical `handoff.md` on refusal and only the `Current Phase` line changed on success (`cmp` against an expected copy); file mode preserved.
-  - [ ] GREEN: atomic write; never touches `Status`/`Approved By`/`Approval Date`.
+  - [x] RED: every allowed transition in `S26.5a` with fixture receipts written in the runner's format (current, stale, same-vendor, and wrong-verdict variants); every refusal in `S26.5b`, including an unresolvable Baseline Commit for `Verify → Complete`; usage and help cases in `S26.5c`; byte-identical `handoff.md` on refusal and only the `Current Phase` line changed on success (`cmp` against an expected copy); file mode preserved.
+  - [x] GREEN: atomic write; never touches `Status`/`Approved By`/`Approval Date`.
 - **Verification Command:** `bash -n bin/ai-workflow && python3 -B -m py_compile bin/lib/spec_tools.py && bash tests/test_spec_phase.sh && bash tests/test_spec_lint.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3`: Verdict schemas, prompt versions, `ai-delegate --json-schema`
 - **Covers Spec IDs:** `S26.3a`, `S26.3b`, `S26.3e`

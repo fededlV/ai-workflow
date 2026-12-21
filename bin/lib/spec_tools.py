@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import sys
@@ -12,6 +14,7 @@ from pathlib import Path
 from typing import NoReturn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import review_gate  # noqa: E402
 import review_runner as rr  # noqa: E402
 
 ID = r"S[0-9][0-9A-Za-z.]*"
@@ -239,6 +242,101 @@ def cmd_lint(spec: rr.Spec, as_json: bool) -> int:
     return 1 if findings else 0
 
 
+class PhaseRefused(Exception):
+    """A phase transition whose precondition is not met."""
+
+
+def require_lint(spec: rr.Spec) -> None:
+    if findings := Linter(spec).run():
+        raise PhaseRefused(f"{len(findings)} lint finding(s); run ai-workflow spec lint {spec.slug}")
+
+
+def require_status(spec: rr.Spec, status: str) -> None:
+    if spec.status != status:
+        raise PhaseRefused(f"the spec needs Status: {status} (found {spec.status or 'none'})")
+
+
+def require_author(spec: rr.Spec) -> str:
+    """Return the reviewer from the other vendor."""
+    if spec.author_agent not in rr.OPPOSITE:
+        raise PhaseRefused(f"Author Agent in handoff.md must be one of {', '.join(rr.OPPOSITE)}")
+    return rr.OPPOSITE[spec.author_agent]
+
+
+def require_receipt(spec: rr.Spec, kind: str) -> None:
+    """Refuse unless the receipt passed, came from the other vendor and matches the current content."""
+    reviewer = require_author(spec)
+    receipt, corrupt = rr.read_receipt(spec, kind)
+    if receipt is None:
+        raise PhaseRefused(f"the {kind} receipt is corrupt" if corrupt else f"there is no {kind} receipt")
+    if receipt.verdict != rr.PASSING[kind]:
+        raise PhaseRefused(f"the {kind} verdict is {receipt.verdict}, not {rr.PASSING[kind]}")
+    if receipt.reviewer != reviewer:
+        raise PhaseRefused(f"the {kind} reviewer {receipt.reviewer} is from the same vendor as the author")
+    try:
+        current = rr.content_hash(spec, kind)
+    except (rr.ReviewError, OSError) as exc:
+        raise PhaseRefused(f"cannot compute the current {kind} content: {exc}") from None
+    if receipt.content_sha256 != current:
+        raise PhaseRefused(f"the {kind} receipt is stale; run the {kind} again")
+
+
+def require_tasks_done(spec: rr.Spec) -> None:
+    with contextlib.redirect_stderr(io.StringIO()):  # a refusal prints exactly one line
+        tasks = review_gate.parse_tasks(spec)
+    if tasks.unparsed:
+        raise PhaseRefused(f"{tasks.unparsed} task(s) in tasks.md cannot be read; each needs an ID and a Status line")
+    if not tasks.total:
+        raise PhaseRefused("tasks.md has no tasks")
+    if unfinished := tasks.pending + tasks.blocked:
+        raise PhaseRefused(f"unfinished tasks: {', '.join(unfinished)}")
+
+
+def check_transition(spec: rr.Spec, current: str, target: str) -> None:
+    match (current, target):
+        case ("Align/Specify", "Challenge"):
+            require_author(spec)
+            require_lint(spec)
+            require_status(spec, "Draft")
+        case ("Align/Specify" | "Challenge", "Build"):
+            require_lint(spec)
+            require_status(spec, "Approved")
+            if spec.tier == "3":
+                require_receipt(spec, "challenge")
+        case ("Build", "Verify"):
+            require_status(spec, "Approved")
+            require_tasks_done(spec)
+        case ("Verify", "Complete"):
+            require_status(spec, "Approved")
+            require_receipt(spec, "audit")
+        case ("Challenge", "Align/Specify") | ("Verify", "Build"):
+            pass
+        case _:
+            raise PhaseRefused(f"{current} -> {target} is not allowed")
+
+
+def cmd_phase(spec: rr.Spec, target: str) -> int:
+    current = rr.header_field(spec.handoff_text, "Current Phase")
+    for phase in (current, target):
+        if phase not in PHASES:
+            raise rr.ReviewError(f"unknown phase {phase!r} (expected one of: {', '.join(PHASES)})")
+    if current == target:
+        print(f"PHASE {spec.slug}: {target} (unchanged)")
+        return 0
+    try:
+        check_transition(spec, current, target)
+    except PhaseRefused as exc:
+        print("PHASE_REFUSED: " + " ".join(str(exc).split()), file=sys.stderr)
+        return 1
+    path = spec.directory / "handoff.md"
+    # Bytes keep line endings; the first match is the header line that was read above.
+    line = rb"(?m)^- \*\*Current Phase:\*\*[^\r\n]*"
+    data = re.sub(line, f"- **Current Phase:** `{target}`".encode(), path.read_bytes(), count=1)
+    rr.atomic_write(path, data, path.stat().st_mode & 0o777)
+    print(f"PHASE {spec.slug}: {current} -> {target}")
+    return 0
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         raise rr.ReviewError(message)
@@ -250,10 +348,13 @@ def main(argv: list[str]) -> int:
     lint = sub.add_parser("lint", help="Check the structure of a spec", allow_abbrev=False)
     lint.add_argument("slug")
     lint.add_argument("--json", action="store_true", help="Print one JSON object")
+    phase = sub.add_parser("phase", help="Move Current Phase when its preconditions are met", allow_abbrev=False)
+    phase.add_argument("slug")
+    phase.add_argument("phase", help=", ".join(PHASES))
     try:
         args = parser.parse_args(argv)
         spec = rr.Spec.load(rr.Repo.find(Path.cwd()), args.slug)
-        return cmd_lint(spec, args.json)
+        return cmd_lint(spec, args.json) if args.command == "lint" else cmd_phase(spec, args.phase)
     except (rr.ReviewError, OSError) as exc:
         print("ERROR: " + " ".join(str(exc).split()), file=sys.stderr)
         return 2

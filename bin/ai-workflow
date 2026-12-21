@@ -62,6 +62,7 @@ COMMANDS:
                                           Run the cross-vendor adversarial audit of an Approved spec
     review status <slug>                  Show whether each review receipt matches the current content
     spec lint <slug> [--json]             Check the structure of a spec, its tasks and its handoff (no LLM)
+    spec phase <slug> <Phase>             Move Current Phase when its preconditions are met (Align/Specify|Challenge|Build|Verify|Complete)
     status [path]                         Inspect workflow status, agents configuration, and active specs
     doctor (--global|--project [path]) [--json]
                                           Read-only health, secret-hygiene, and context-footprint check
@@ -852,9 +853,9 @@ cmd_review() {
 cmd_spec() {
     local script_dir
     case "${1:-}" in
-        lint) ;;
+        lint|phase) ;;
         *)
-            printf 'usage: ai-workflow spec lint <slug> [--json]\n' >&2
+            printf 'usage: ai-workflow spec lint <slug> [--json]\n       ai-workflow spec phase <slug> <Phase>\n' >&2
             exit 1
             ;;
     esac
