@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": { "type": "string", "enum": ["PASS", "FAIL"] },
+    "summary": { "type": "string" },
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "type": "string", "enum": ["met", "unmet", "human_only"] },
+          "evidence": { "type": "string" }
+        },
+        "required": ["id", "status", "evidence"],
+        "additionalProperties": false
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "severity": { "type": "string", "enum": ["Blocking", "NonBlocking"] },
+          "title": { "type": "string" },
+          "detail": { "type": "string" },
+          "refs": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["severity", "title", "detail", "refs"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["verdict", "summary", "criteria", "findings"],
+  "additionalProperties": false
+}
