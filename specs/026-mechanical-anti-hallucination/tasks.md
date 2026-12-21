@@ -47,10 +47,10 @@
   - `T3a`: `policies/review-verdict-challenge.schema.json`, `policies/review-verdict-audit.schema.json` (new); `tests/validate_schemas.py` (`validate_verdict_schemas`: `A1` keyword subset, every property required, `additionalProperties: false` on every object); `prompts/architect/spec-challenge.md` (`v4`), `prompts/reviewer/adversarial-diff-review.md` (`v5`); `tests/test_t1_prompts.sh` (expected `@v4`/`@v5` and the structured-output contract)
   - `T3b`: `bin/ai-delegate` (`--json-schema <file>` validated during argument parsing, argv placement, `structured_output` extraction, `EMPTY_RESPONSE` exemption, `SCHEMA_MISSING` after existing statuses); `tests/test_ai_delegate_schema.sh` (new), `tests/run_all.sh`
 - **Acceptance Criteria:**
-  - [ ] `T3a` RED then GREEN: schema validator negative copies (`S26.3a`); prompt `current` versions, unchanged earlier versions, updated `test_t1_prompts.sh` (`S26.3e`).
-  - [ ] `T3b` RED then GREEN: mock `claude`/`agy` argv and stdout; invalid schema file → exit `2` with zero CLI calls and no handoff/telemetry write; `CLAUDE_ERROR`/`READ_DENIED`/non-`SUCCESS` precedence over `SCHEMA_MISSING`; object `structured_output` with empty `result`/`response` → success; missing `structured_output` → exit `7` (`S26.3b`). Existing delegate suites pass unchanged.
+  - [x] `T3a` RED then GREEN: schema validator negative copies (`S26.3a`); prompt `current` versions, unchanged earlier versions, updated `test_t1_prompts.sh` (`S26.3e`).
+  - [x] `T3b` RED then GREEN: mock `claude`/`agy` argv and stdout; invalid schema file → exit `2` with zero CLI calls and no handoff/telemetry write; `CLAUDE_ERROR`/`READ_DENIED`/non-`SUCCESS` precedence over `SCHEMA_MISSING`; object `structured_output` with empty `result`/`response` → success; missing `structured_output` → exit `7` (`S26.3b`). Existing delegate suites pass unchanged.
 - **Verification Command:** `bash -n bin/ai-delegate && python3 -B tests/validate_schemas.py --policies && python3 -B tests/validate_schemas.py --prompts && bash tests/test_t1_prompts.sh && bash tests/test_ai_delegate_schema.sh && for t in tests/test_*delegate*.sh; do bash "$t" || exit 1; done`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T4`: Tests plus reviewed patch A for `review_runner.py` (preflight order, lint gate, structured verdicts)
 - **Covers Spec IDs:** `S26.2`, `S26.3c`, `S26.3d`
