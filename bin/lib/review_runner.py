@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-vendor review runner with content-bound receipts (Specs 021 and 022)."""
+"""Cross-vendor review runner with content-bound receipts and structured verdicts (Specs 021, 022 and 026)."""
 
 from __future__ import annotations
 
@@ -341,12 +341,105 @@ def read_evidence(repo: Repo, raw: str) -> str:
     return text
 
 
-def parse_verdict(kind: str, text: str) -> str | None:
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    for verdict in VERDICTS[kind]:
-        if lines and lines[-1] == f"REVIEW_VERDICT: {verdict}":
-            return verdict
-    return None
+def lint_spec(spec: Spec) -> dict[str, bool]:
+    """Return {criterion ID: human-only} of a lint-clean spec. No reviewer is called while the linter complains.
+
+    The linter runs as a subprocess, so that it stays out of the import graph of the protected Stop gate.
+    """
+    unavailable = ReviewError("spec lint unavailable")
+    cmd = [str(BIN / "ai-workflow"), "spec", "lint", spec.slug, "--json"]
+    try:
+        res = subprocess.run(cmd, cwd=spec.repo.top, capture_output=True, text=True, errors="replace")
+        data = json.loads(res.stdout)
+        ok, findings, criteria = data["ok"], data["findings"], data["criteria"]
+        if type(ok) is not bool or not isinstance(findings, list) or not isinstance(criteria, list):
+            raise unavailable
+        if res.returncode != (0 if ok else 1) or ok == bool(findings):
+            raise unavailable
+        lines = [f"{item['file']}:{item['line']}: {item['rule']} {item['message']}" for item in findings]
+        human_only = {str(item["id"]): item["human_only"] is True for item in criteria}
+    except (OSError, ValueError, KeyError, TypeError):
+        raise unavailable from None
+    if lines:
+        summary = f"REVIEW_LINT_FAILED: {len(lines)} finding(s); run ai-workflow spec lint {spec.slug}"
+        raise ReviewError("\n".join([summary, *lines]), 8)
+    return human_only
+
+
+def schema_path(kind: str) -> Path:
+    return BIN.parent / "policies" / f"review-verdict-{kind}.schema.json"
+
+
+def check_shape(value: Any, schema: dict[str, Any], path: str = "$") -> str:
+    """Return the first violation of the schema subset the policies use (Spec 026 A1), or ""."""
+    kind = schema["type"]
+    if not isinstance(value, {"object": dict, "array": list, "string": str}[kind]):
+        return f"{path} must be of type {kind}"
+    if kind == "string" and value not in schema.get("enum", [value]):
+        return f"{path} must be one of {', '.join(schema['enum'])}"
+    children: list[tuple[Any, dict[str, Any], str]] = []
+    if kind == "array":
+        children = [(item, schema["items"], f"{path}[{index}]") for index, item in enumerate(value)]
+    elif kind == "object":
+        for key in schema["properties"]:
+            if key not in value:
+                return f"{path}.{key} is missing"
+        for key in value:
+            if key not in schema["properties"]:
+                return f"{path} has an unknown key {key!r}"
+        children = [(value[key], child, f"{path}.{key}") for key, child in schema["properties"].items()]
+    return next((error for child in children if (error := check_shape(*child))), "")
+
+
+def check_criteria(entries: list[dict[str, str]], human_only: dict[str, bool]) -> str:
+    """Every criterion of the spec is assessed exactly once, and only human-only ones are left to the human."""
+    seen: set[str] = set()
+    for entry in entries:
+        name = entry["id"]
+        if name not in human_only:
+            return f"criteria name an unknown ID {name!r}"
+        if name in seen:
+            return f"criteria name {name} more than once"
+        if entry["status"] == "human_only" and not human_only[name]:
+            return f"{name} is not a human-only criterion"
+        seen.add(name)
+    missing = [name for name in human_only if name not in seen]
+    return f"criteria do not assess {', '.join(missing)}" if missing else ""
+
+
+def parse_structured(kind: str, text: str, human_only: dict[str, bool]) -> dict[str, Any]:
+    """Return the verdict object, or raise when its shape is wrong or it contradicts itself."""
+
+    def invalid(reason: str) -> ReviewError:
+        return ReviewError("REVIEW_VERDICT_INVALID: " + " ".join(reason.split())[:300], 7)
+
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        raise invalid("the output is not JSON") from None
+    schema = json.loads(schema_path(kind).read_text(encoding="utf-8"))
+    if error := check_shape(data, schema):
+        raise invalid(error)
+    verdict = data["verdict"]
+    if kind == "audit" and (error := check_criteria(data["criteria"], human_only)):
+        raise invalid(error)
+    blocking = any(item["severity"] == "Blocking" for item in data["findings"])
+    unmet = [item["id"] for item in data.get("criteria", []) if item["status"] == "unmet"]
+    if verdict == PASSING[kind] and blocking:
+        raise invalid(f"{verdict} with a Blocking finding")
+    if verdict == PASSING[kind] and unmet:
+        raise invalid(f"{verdict} with unmet criteria: {', '.join(unmet)}")
+    if verdict != PASSING[kind] and not blocking and not unmet:
+        raise invalid(f"{verdict} without a Blocking finding" + (" or an unmet criterion" if kind == "audit" else ""))
+    return data
+
+
+def render_verdict(data: dict[str, Any]) -> str:
+    lines = [data["summary"].strip()]
+    for item in data["findings"]:
+        lines.append(" ".join(f"- [{item['severity']}] {item['title']}: {item['detail']}".split()))
+    lines += [f"- {item['id']}: {item['status']}" for item in data.get("criteria", [])]
+    return "\n".join([*lines, f"REVIEW_VERDICT: {data['verdict']}"])
 
 
 def record_verdict(spec: Spec, task: str, verdict: str) -> None:
@@ -368,7 +461,7 @@ def record_verdict(spec: Spec, task: str, verdict: str) -> None:
 
 def delegate(spec: Spec, kind: str, task: str, prompt: str, allow_read: list[Path], reviewer: str) -> str:
     cmd = [str(BIN / "ai-delegate"), reviewer, "--prompt-id", PROMPTS[kind], "--spec", spec.slug]
-    cmd += ["--task", task, "--tier", spec.tier]
+    cmd += ["--task", task, "--tier", spec.tier, "--json-schema", str(schema_path(kind))]
     for path in allow_read if reviewer == "gemini" else []:  # claude reads these files without a grant
         cmd += ["--allow-read", str(path)]
     env = {k: v for k, v in os.environ.items() if k != "AI_WORKFLOW_SPECS_DIR"}
@@ -548,8 +641,7 @@ def collect_blast_radius(spec: Spec, baseline_ref: str, diff: bytes) -> str | No
         return warn(str(exc) or exc.__class__.__name__)
 
 
-def prepare_audit(spec: Spec, number: int, evidence: str) -> tuple[str, list[Path], str]:
-    diff = build_diff(spec)
+def prepare_audit(spec: Spec, number: int, evidence: str, diff: bytes) -> tuple[str, list[Path], str]:
     baseline = header_field(spec.spec_text, "Baseline Commit")
     baseline_ref = run_git(spec.repo.top, "rev-parse", "--verify", "--end-of-options", f"{baseline}^{{commit}}").decode().strip()
     impact_text = collect_blast_radius(spec, baseline_ref, diff)
@@ -598,18 +690,24 @@ def cmd_review(
         attempts = [number for number, _ in spec.table_rows(kind)]
         number = max([0, previous.round if previous else 0, *attempts]) + 1
         task = f"{kind}-r{number}"
+        evidence, diff = (read_evidence(repo, evidence_path), build_diff(spec)) if kind == "audit" else ("", b"")
+        human_only = lint_spec(spec)
         scan_spec_files(spec)
         if kind == "audit":
-            prompt, allow_read, digest = prepare_audit(spec, number, read_evidence(repo, evidence_path))
+            prompt, allow_read, digest = prepare_audit(spec, number, evidence, diff)
         else:
             prompt, allow_read, digest = prepare_challenge(spec, number)
         version = prompt_version(kind)
         failure_marker(spec, kind).touch(mode=0o600)  # removed below, once there is a verdict
         text = delegate(spec, kind, task, prompt, allow_read, reviewer)
-        print(text, end="" if text.endswith("\n") else "\n")
-        verdict = parse_verdict(kind, text)
-        if verdict is None:
-            raise ReviewError("REVIEW_VERDICT_MISSING: the last line is not a valid REVIEW_VERDICT", 7)
+        try:
+            data = parse_structured(kind, text, human_only)
+        except ReviewError:
+            atomic_write(spec.state / f"{task}.invalid.json", text.encode())
+            raise
+        atomic_write(spec.state / f"{task}.json", text.encode())
+        print(render_verdict(data))
+        verdict = data["verdict"]
         failure_marker(spec, kind).unlink(missing_ok=True)
         passed = verdict == PASSING[kind]
         receipt = Receipt(verdict, digest, number, 0 if passed else failed + 1, reviewer)
