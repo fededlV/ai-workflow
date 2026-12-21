@@ -33,8 +33,8 @@ Check the diff and run the verification command before you accept a report.
 
 1. Take the next task that is not done, `blocked` or `human-only`. Commit each slice locally and mark it `[x] done`.
 2. Continue with the next task without asking for permission. If the user asks to pause or asks something else, answer and stop.
-3. When only `human-only` tasks remain, commit the final `tasks.md` **before** you set `Current Phase: Verify`. A later edit makes the audit stale.
-4. Run the audit with the reviewer from the other vendor. Fix its findings and repeat until `PASS`, then set `Complete`.
+3. When only `human-only` tasks remain, commit the final `tasks.md` **before** you run `ai-workflow spec phase <slug> Verify`. A later edit makes the audit stale.
+4. Run `ai-workflow review audit <slug> --run-verify` with the reviewer from the other vendor. When the project's commands cannot run in this checkout, pass their output from another run with `--evidence <file>`. Fix the findings and repeat until `PASS`, then run `ai-workflow spec phase <slug> Complete`.
 
 ## 4. Human Stop Gates
 

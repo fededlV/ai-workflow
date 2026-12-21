@@ -12,9 +12,9 @@
 
 - **Spec Status:** `Approved`
 - **Completed Tasks:** `T1`–`T5`
-- **Pending Tasks:** `T6` (human-only), `T7`
-- **Patch A (`T4`, for `T6`):** `/tmp/tmp.fPbLQ7OZD8.patch`
-- **Patch B (`T5`, after patch A):** `/tmp/tmp.JugOWLiQ2V.patch`
+- **Pending Tasks:** `T6` (human-only), `T7` (records written; full regression runs after `T6`)
+- **Patch A (`T4`, for `T6`):** `/tmp/tmp.fPbLQ7OZD8.patch` (sha256 `889477077002bd3e…`)
+- **Patch B (`T5`, after patch A):** `/tmp/tmp.JugOWLiQ2V.patch` (sha256 `dce70be570f2c494…`)
 
 ---
 
@@ -77,3 +77,5 @@
 | `2026-12-20` | `claude` | No text-verdict fallback when `structured_output` is missing | A fallback would reopen the prose path this spec closes; failure is loud (exit `7`) and Spec 027 owns compat checks | `S26.3b`, `R1` |
 | `2026-12-20` | `claude` | The runner calls the linter as a subprocess | Keeps `spec_tools.py` out of the protected Stop-gate import graph | `A7` |
 | `2026-12-20` | `claude` | `spec phase` is sanctioned, not enforced | Enforcing would need `hooks/**` changes; deferred | `R6` |
+| `2026-12-21` | `claude` | `tests/test_lifecycle_templates.sh` changed although it is not in Surfaces | It pins `adversarial-diff-review@v4`; `S26.3e` moves the prompt to `v5` | `S26.3e`, `S26.7a` |
+| `2026-12-21` | `claude` | `T1`–`T5` were built inline by the parent instead of by workers | The host does not start subagents unless the user asks | `tasks.md` |

@@ -95,15 +95,15 @@ check_tokens "$REPO_ROOT/packs/core/files/docs/decommission-checklist.md" "## De
 check_tokens "$REPO_ROOT/templates/README.md" "## Quickstart" "## Documentation (Diátaxis)" "AGENTS.md" || s12_1b_ok=0
 [ "$s12_1b_ok" -eq 1 ] && pass "S12.1b: Diataxis index files, README template, maintenance cadence, and decommission checklist verified"
 
-# S12.4: adversarial-diff-review v4 (source: manual) with Documentation DoD
+# S12.4: adversarial-diff-review v5 (source: manual) with Documentation DoD
 resolved_adv="$(AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve reviewer/adversarial-diff-review)"
 meta_adv="$(AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve reviewer/adversarial-diff-review --meta)"
 if printf '%s' "$resolved_adv" | grep -Fq "Documentation DoD" \
-    && [ "$meta_adv" = "reviewer/adversarial-diff-review@v4" ] \
+    && [ "$meta_adv" = "reviewer/adversarial-diff-review@v5" ] \
     && grep -Fq "source: manual" "$REPO_ROOT/prompts/reviewer/adversarial-diff-review.md"; then
-    pass "S12.4: adversarial-diff-review v4 (source: manual) resolves with Documentation DoD check"
+    pass "S12.4: adversarial-diff-review v5 (source: manual) resolves with Documentation DoD check"
 else
-    fail "S12.4: adversarial-diff-review v4 check failed (meta=$meta_adv)"
+    fail "S12.4: adversarial-diff-review v5 check failed (meta=$meta_adv)"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

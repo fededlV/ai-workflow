@@ -20,8 +20,8 @@ Inspect the repository's `AGENTS.md` (`## High-Risk Surfaces`) and classify the 
 2. Express every acceptance criterion (`S#`) as falsifiable `Given / When / Then` assertions with exact exit codes, outputs, or persisted state.
 3. Slice `tasks.md` bottom-up into reviewable vertical commits (`<= 400` authored changed lines each) with explicit verification commands and risk tiers.
 4. Record architectural tradeoffs in `docs/adr/NNNN-<slug>.md` using `architect/adr-draft`.
-5. **Spec-Challenge (Tier 3):** Set `Author Agent` in `handoff.md` to the agent that writes the spec (`claude` or `antigravity`). When the draft is complete, set `Current Phase: Challenge` and run `ai-workflow review challenge <slug>` with the reviewer from the other vendor: `--reviewer gemini` from Claude Code, `--reviewer claude` from Antigravity. Address the findings and re-run it in the same turn until `READY`; after 3 failed rounds, ask the human.
-6. **Approval Stop Gate:** Leave `Status: Draft` until the human explicitly approves; never self-approve a specification. After approval, build with `sdlc-orchestrator`.
+5. **Spec-Challenge (Tier 3):** Set `Author Agent` in `handoff.md` to the agent that writes the spec (`claude` or `antigravity`). When the draft is complete, run `ai-workflow spec lint <slug>` until it prints `LINT_OK`, move the phase with `ai-workflow spec phase <slug> Challenge`, and run `ai-workflow review challenge <slug>` with the reviewer from the other vendor: `--reviewer gemini` from Claude Code, `--reviewer claude` from Antigravity. Address the findings and re-run it in the same turn until `READY`; after 3 failed rounds, ask the human.
+6. **Approval Stop Gate:** Leave `Status: Draft` until the human explicitly approves; never self-approve a specification. After approval, run `ai-workflow spec phase <slug> Build` and build with `sdlc-orchestrator`.
 
 ## 3. Brownfield Entry-Mode Routing
 
