@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/026-mechanical-anti-hallucination/spec.md`
 - **Tasks:** `specs/026-mechanical-anti-hallucination/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-20`
 
