@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Spec 021 S21.3–S21.6 and Spec 022 S22.1: review runner, reviewers, receipts, diffs and secret gate (mock CLIs only).
+# Spec 021 S21.3–S21.6, Spec 022 S22.1 and Spec 026 S26.2–S26.4: review runner, reviewers, receipts, diffs, secret gate,
+# lint gate, structured verdicts and runner-captured evidence (mock CLIs only).
 set -euo pipefail
 export AI_WORKFLOW_TELEMETRY=off AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_CODEBASE_MEMORY_BIN=off PYTHONDONTWRITEBYTECODE=1
 unset AI_WORKFLOW_SPECS_DIR AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT AI_WORKFLOW_REVIEWER AI_WORKFLOW_HOST_AGENT
@@ -83,16 +84,27 @@ check "S21.6: a corrupt receipt is invalid" grep -Fxq "challenge: invalid verdic
 rm -f "$STATE/challenge.json"
 
 # --- S21.3 / S21.4a / S21.5: challenge ---
+cat > "$TMP/verdict" << 'MOCK'
+#!/usr/bin/env bash
+# Print the structured verdict for MOCK_VERDICT (none when it is empty), with MOCK_CRITERIA for audits.
+criteria='[{"id":"S1.1","status":"met","evidence":"app.txt:1"}]'
+jq -cn --arg v "${MOCK_VERDICT:-}" --arg s "${MOCK_SUMMARY:-Looks fine}" --argjson c "${MOCK_CRITERIA:-$criteria}" '
+    (if $v == "NOT_READY" or $v == "FAIL" then [{severity:"Blocking",title:"Broken",detail:"It\n  fails",refs:["app.txt:1"]}] else [] end) as $f
+    | if $v == "" then null
+      elif $v == "READY" or $v == "NOT_READY" then {verdict:$v,summary:$s,findings:$f}
+      else {verdict:$v,summary:$s,criteria:$c,findings:$f} end'
+MOCK
+chmod +x "$TMP/verdict"
 cat > "$TMP/agy" << 'MOCK'
 #!/usr/bin/env bash
 echo call >> "$MOCK_CALLS"
 printf '%s\0' "$@" > "$MOCK_ARGV"
 [ -n "${MOCK_SLEEP:-}" ] && sleep "$MOCK_SLEEP"
 [ -n "${MOCK_FAIL:-}" ] && { printf '{"conversation_id":"c","status":"ERROR","response":""}\n'; exit 0; }
-jq -cn --arg r "$MOCK_RESPONSE" '{conversation_id:"conv-x",status:"SUCCESS",response:$r}'
+jq -cn --argjson v "$("${0%/*}/verdict")" '{conversation_id:"conv-x",status:"SUCCESS",response:"REVIEW_VERDICT: PASS",structured_output:$v}'
 MOCK
 chmod +x "$TMP/agy"
-export AI_DELEGATE_AGY_BIN="$TMP/agy" MOCK_CALLS="$TMP/calls" MOCK_ARGV="$TMP/argv" MOCK_RESPONSE=""
+export AI_DELEGATE_AGY_BIN="$TMP/agy" MOCK_CALLS="$TMP/calls" MOCK_ARGV="$TMP/argv" MOCK_VERDICT=""
 calls() { if [ -f "$MOCK_CALLS" ]; then wc -l < "$MOCK_CALLS" | tr -d ' '; else echo 0; fi; }
 reset() { rm -rf "$STATE" "$MOCK_CALLS" "$MOCK_ARGV"; git -C "$R" checkout -q -- . 2>/dev/null || true; }
 
@@ -100,14 +112,14 @@ set_field "$SPEC" Status Draft
 set_field "$SPEC" Tier "Tier 3 (Critical)"
 git add -A && git commit -qm spec
 
-MOCK_RESPONSE=$'Looks fine\nREVIEW_VERDICT: READY\n' run challenge demo
+MOCK_SUMMARY="Looks fine" MOCK_VERDICT=READY run challenge demo
 ready_ok() {
     [ "$RC" -eq 0 ] && grep -Fq "Looks fine" <<< "$OUT" \
-        && jq -e '.verdict == "READY" and .round == 1 and .failed_rounds == 0 and .prompt == "architect/spec-challenge@v3"' "$STATE/challenge.json" >/dev/null \
+        && jq -e '.verdict == "READY" and .round == 1 and .failed_rounds == 0 and .prompt == "architect/spec-challenge@v4"' "$STATE/challenge.json" >/dev/null \
         && tr '\0' '\n' < "$MOCK_ARGV" | grep -A1 -Fx -- --model | grep -Fxq gemini-4-neon-high \
         && ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fxq -- --effort \
         && grep -Eq '^\| challenge-r1 \| gemini \| gemini-4-neon-high \|' "$HANDOFF" \
-        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v3 \| - \| gemini-4-neon-high \|.*\| READY \|$' "$HANDOFF" \
+        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v4 \| - \| gemini-4-neon-high \|.*\| READY \|$' "$HANDOFF" \
         && [ "$(grep -c 'Status:.*Draft' "$SPEC")" -eq 1 ] \
         && [ "$(stat -c '%a' "$STATE" 2>/dev/null || stat -f '%Lp' "$STATE")" = 700 ]
 }
@@ -116,17 +128,17 @@ run status demo
 check "S21.6: the new receipt is current" grep -Fxq "challenge: current verdict=READY round=1 failed_rounds=0" <<< "$OUT"
 
 unparsed_ok=1
-for resp in "NOT READY FOR APPROVAL" $'REVIEW_VERDICT: READY\ntrailing' "REVIEW_VERDICT: PASS" "Verdict REVIEW_VERDICT: READY" "REVIEW_VERDICT: READY."; do
+for verdict in "" PASS; do # no structured_output, and the verdict of the other review kind
     reset
-    MOCK_RESPONSE="$resp" run challenge demo
-    if [ "$RC" -ne 7 ] || [ -e "$STATE/challenge.json" ]; then unparsed_ok=0; echo "accepted: $resp (rc=$RC)" >&2; fi
+    MOCK_VERDICT="$verdict" run challenge demo
+    if [ "$RC" -ne 7 ] || [ -e "$STATE/challenge.json" ]; then unparsed_ok=0; echo "accepted: '$verdict' (rc=$RC)" >&2; fi
 done
 reset
 MOCK_FAIL=1 run challenge demo
 [ "$RC" -eq 7 ] && [ ! -e "$STATE/challenge.json" ] || unparsed_ok=0
 check "S21.5: unparseable or failed reviews exit 7 without a receipt" test "$unparsed_ok" -eq 1
 
-MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY" run challenge demo
+MOCK_VERDICT=NOT_READY run challenge demo
 retry_ok() {
     [ "$RC" -eq 1 ] && grep -Eq '^\| challenge-r2 .*\| NOT_READY \|$' "$HANDOFF" \
         && grep -Eq '^\| challenge-r1 \| architect.*\| - \|$' "$HANDOFF" \
@@ -134,14 +146,14 @@ retry_ok() {
         && jq -e '.round == 2 and .failed_rounds == 1' "$STATE/challenge.json" >/dev/null
 }
 check "S21.3: a retry after a failed attempt uses a new attempt ID and session" retry_ok
-export MOCK_RESPONSE="REVIEW_VERDICT: NOT_READY"
+export MOCK_VERDICT=NOT_READY
 run challenge demo
 run challenge demo
 before="$(calls)"
 run challenge demo
 limit_ok() { [ "$RC" -eq 9 ] && grep -Fq "REVIEW_ROUND_LIMIT" <<< "$ERR" && [ "$(calls)" = "$before" ]; }
 check "S21.3: the fourth consecutive failed round exits 9 without calling Gemini" limit_ok
-MOCK_RESPONSE="REVIEW_VERDICT: READY" run challenge demo --force-round
+MOCK_VERDICT=READY run challenge demo --force-round
 reset_ok() { jq -e '.verdict == "READY" and .failed_rounds == 0' "$STATE/challenge.json" >/dev/null; }
 check "S21.3: --force-round runs, and READY resets the failure count" reset_ok
 
@@ -164,7 +176,7 @@ secret_ok() { [ "$RC" -eq 2 ] && grep -Fq "REVIEW_SECRET_DETECTED" <<< "$ERR" &&
 check "S21.3: a secret in the spec files blocks the review without printing it" secret_ok
 reset
 
-MOCK_SLEEP=3 MOCK_RESPONSE="REVIEW_VERDICT: READY" "$AI_WF" review challenge demo >/dev/null 2>&1 &
+MOCK_SLEEP=3 MOCK_VERDICT=READY "$AI_WF" review challenge demo >/dev/null 2>&1 &
 bg=$!
 for _ in $(seq 50); do [ -f "$MOCK_CALLS" ] && break; sleep 0.1; done
 run challenge demo
@@ -188,7 +200,7 @@ mkdir -p ignored && printf 'no\n' > ignored/x.txt
 git config diff.noprefix true
 index_before="$(git ls-files -s | sha256sum) $(git status --porcelain | sha256sum)"
 objects_before="$(git count-objects)"
-MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV"
+MOCK_VERDICT=PASS run audit demo --evidence "$EV"
 cp "$HANDOFF" "$TMP/handoff-audit-g"
 git checkout -q -- specs/demo/handoff.md
 index_after="$(git ls-files -s | sha256sum) $(git status --porcelain | sha256sum)"
@@ -204,7 +216,7 @@ audit_ok() {
         && ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fxq -- --effort \
         && grep -Eq '^\| audit-r1 \| gemini \| gemini-4-neon-high \|' "$TMP/handoff-audit-g" \
         && tr '\0' '\n' < "$MOCK_ARGV" | grep -Fq "\"read_file($PATCH)\",\"read_file($STATE/audit-r1.evidence)\"" \
-        && jq -e '.verdict == "PASS" and .prompt == "reviewer/adversarial-diff-review@v4"' "$STATE/audit.json" >/dev/null
+        && jq -e '.verdict == "PASS" and .prompt == "reviewer/adversarial-diff-review@v5"' "$STATE/audit.json" >/dev/null
 }
 check "S21.4/S23.2a: audit routes gemini-4-neon-high (no --effort), records model in handoff, and sends readable diff files" audit_ok
 check "S21.4d: the user's index, working tree and object store are unchanged" test "$index_before$objects_before" = "$index_after$(git count-objects)"
@@ -218,7 +230,7 @@ printf 'later\n' >> "new file.txt"
 run status demo
 check "S21.6: handoff.md edits keep the audit current; code edits make it stale" test "$note_state:$(grep -c '^audit: stale' <<< "$OUT")" = "1:1"
 git checkout -q -- "$HANDOFF"
-MOCK_RESPONSE="REVIEW_VERDICT: FAIL" run audit demo --evidence "$EV"
+MOCK_VERDICT=FAIL run audit demo --evidence "$EV"
 check "S21.4: FAIL exits 1 and records a failed round" test "$RC:$(jq -r '.verdict, .failed_rounds' "$STATE/audit.json" | paste -sd,)" = "1:FAIL,1"
 git checkout -q -- "$HANDOFF"
 
@@ -243,7 +255,7 @@ key_name="API""_KEY"
 try_secret() { # try_secret <label> <expected rc>
     before="$(calls)"
     rm -f "$STATE"/audit-r*.patch
-    MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV" --force-round
+    MOCK_VERDICT=PASS run audit demo --evidence "$EV" --force-round
     if [ "$RC" -ne "$2" ] || { [ "$2" -eq 2 ] && { [ "$(calls)" != "$before" ] || ls "$STATE"/audit-r*.patch >/dev/null 2>&1 || ! grep -Fq REVIEW_SECRET_DETECTED <<< "$ERR"; }; } || grep -Fq hunter2hunter2 <<< "$ERR"; then
         secret_bad="$secret_bad [$1 rc=$RC $ERR]"
     fi
@@ -264,7 +276,7 @@ check "S21.3: secrets in the diff or evidence block the audit before anything is
 
 # --- S21.3: exit 1 is reserved for verdicts ---
 mv "$STATE" "$TMP/state-backup" && : > "$STATE"
-MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV" --force-round
+MOCK_VERDICT=PASS run audit demo --evidence "$EV" --force-round
 rm "$STATE" && mv "$TMP/state-backup" "$STATE"
 os_error_ok() { [ "$RC" -eq 2 ] && grep -Fq "REVIEW_ERROR" <<< "$ERR" && ! grep -Fq Traceback <<< "$ERR"; }
 check "S21.3: a filesystem error exits 2, not the code of a FAIL verdict" os_error_ok
@@ -294,27 +306,27 @@ saved() { # saved <kind> <verdict> <prompt version>
         && grep -Fq "commit $(git rev-parse --short HEAD)" "$ENGRAM_CALLS" && grep -Fxq "cwd=$R" "$ENGRAM_CALLS" \
         && ! grep -Eq "MODEL_OUTPUT|diff --git|uncommitted|You are" "$ENGRAM_CALLS"
 }
-MOCK_RESPONSE=$'MODEL_OUTPUT\nREVIEW_VERDICT: PASS' saving audit demo --evidence "$EV" --force-round
-audit_saved() { [ "$RC" -eq 0 ] && saved audit PASS reviewer/adversarial-diff-review@v4; }
+MOCK_SUMMARY="MODEL_OUTPUT" MOCK_VERDICT=PASS saving audit demo --evidence "$EV" --force-round
+audit_saved() { [ "$RC" -eq 0 ] && saved audit PASS reviewer/adversarial-diff-review@v5; }
 check "S21.8: an audit saves verdict, attempt, prompt and commit, without diff, prompt or model output" audit_saved
-AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$TMP/tel" MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV" --force-round
+AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$TMP/tel" MOCK_VERDICT=PASS run audit demo --evidence "$EV" --force-round
 set_field "$SPEC" Tier "Tier 2 (Feature)"
-AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$TMP/tel" MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV" --force-round
+AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$TMP/tel" MOCK_VERDICT=PASS run audit demo --evidence "$EV" --force-round
 set_field "$SPEC" Tier "Tier 3"
 check "S21.3: ai-delegate receives the spec's tier" test "$(jq -r .tier "$TMP/tel/telemetry.jsonl" | paste -sd,)" = "Tier 3,Tier 2"
 set_field "$SPEC" Status Draft
-MOCK_RESPONSE=$'MODEL_OUTPUT\nREVIEW_VERDICT: NOT_READY' saving challenge demo --force-round
-challenge_saved() { [ "$RC" -eq 1 ] && saved challenge NOT_READY architect/spec-challenge@v3; }
+MOCK_SUMMARY="MODEL_OUTPUT" MOCK_VERDICT=NOT_READY saving challenge demo --force-round
+challenge_saved() { [ "$RC" -eq 1 ] && saved challenge NOT_READY architect/spec-challenge@v4; }
 check "S21.8: a NOT_READY challenge is saved too" challenge_saved
 none_ok=1
-MOCK_RESPONSE="no verdict" saving challenge demo --force-round
+MOCK_VERDICT="" saving challenge demo --force-round
 { [ "$RC" -eq 7 ] && [ ! -s "$ENGRAM_CALLS" ]; } || none_ok=0
 MOCK_FAIL=1 saving challenge demo --force-round
 { [ "$RC" -eq 7 ] && [ ! -s "$ENGRAM_CALLS" ]; } || none_ok=0
 check "S21.8: reviews without a verdict save nothing" test "$none_ok" -eq 1
 fail_ok=1
 for pair in READY:0 NOT_READY:1; do
-    MOCK_ENGRAM_FAIL=1 MOCK_RESPONSE="REVIEW_VERDICT: ${pair%%:*}" saving challenge demo --force-round
+    MOCK_ENGRAM_FAIL=1 MOCK_VERDICT="${pair%%:*}" saving challenge demo --force-round
     { [ "$RC" -eq "${pair##*:}" ] && grep -Fq "WARN: ENGRAM_SYNC_SKIPPED" <<< "$ERR"; } || fail_ok=0
 done
 check "S21.8: an Engram failure warns and keeps the review's exit code" test "$fail_ok" -eq 1
@@ -326,14 +338,14 @@ cat > "$TMP/claude" << 'MOCK'
 #!/usr/bin/env bash
 echo call >> "$MOCK_CLAUDE_CALLS"
 printf '%s\n' "$@" > "$MOCK_CLAUDE_ARGV"
-jq -cn --arg r "$MOCK_RESPONSE" '{session_id:"claude-s",is_error:false,permission_denials:[],result:$r}'
+jq -cn --argjson v "$("${0%/*}/verdict")" '{session_id:"claude-s",is_error:false,permission_denials:[],result:"",structured_output:$v}'
 MOCK
 chmod +x "$TMP/claude"
 export AI_DELEGATE_CLAUDE_BIN="$TMP/claude" MOCK_CLAUDE_CALLS="$TMP/claude-calls" MOCK_CLAUDE_ARGV="$TMP/claude-argv"
 set_field "$SPEC" Status Draft
 sed -i '/Author Agent/d; s/^- \*\*Current Phase:.*/&\n- **Author Agent:** `-`/' "$HANDOFF"
 cp "$HANDOFF" "$TMP/handoff-s22"
-export MOCK_RESPONSE="REVIEW_VERDICT: READY"
+export MOCK_VERDICT=READY
 pick_bad=""
 pick() { # pick <label> <expected reviewer or "error"> <Author Agent> <review args...> ; environment comes from the caller
     local label="$1" want="$2" got
@@ -387,20 +399,20 @@ check "S22.1a: abbreviated flags exit 2" test "$abbrev_ok" -eq 1
 
 cp "$TMP/handoff-s22" "$HANDOFF"
 rm -f "$STATE/challenge.json"
-MOCK_RESPONSE="REVIEW_VERDICT: READY" run challenge demo --reviewer claude
+MOCK_VERDICT=READY run challenge demo --reviewer claude
 claude_challenge_ok() {
     [ "$RC" -eq 0 ] \
         && grep -A1 -Fx -- --model "$MOCK_CLAUDE_ARGV" | grep -Fxq opus \
         && grep -A1 -Fx -- --effort "$MOCK_CLAUDE_ARGV" | grep -Fxq high \
         && grep -Eq '^\| challenge-r1 \| claude \| opus \| claude-s \|' "$HANDOFF" \
-        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v3 \| - \| opus \|.*\| READY \|$' "$HANDOFF"
+        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v4 \| - \| opus \|.*\| READY \|$' "$HANDOFF"
 }
 check "S23.2a: Claude challenge passes --model opus --effort high and records opus in handoff.md" claude_challenge_ok
 
 set_field "$SPEC" Status Approved
 cp "$TMP/handoff-s22" "$HANDOFF"
 : > "$ENGRAM_CALLS"
-MOCK_RESPONSE="REVIEW_VERDICT: PASS" saving audit demo --evidence "$EV" --reviewer claude --force-round
+MOCK_VERDICT=PASS saving audit demo --evidence "$EV" --reviewer claude --force-round
 claude_audit_ok() {
     [ "$RC" -eq 0 ] && ! grep -Fxq -- --allow-read "$MOCK_CLAUDE_ARGV" && grep -Fxq Read,Grep,Glob "$MOCK_CLAUDE_ARGV" \
         && grep -A1 -Fx -- --model "$MOCK_CLAUDE_ARGV" | grep -Fxq opus \
@@ -503,7 +515,7 @@ PY
 run_cbm_audit() {
     rm -f "$STATE"/audit-r* "$STATE/audit.json" "$CBM_LOG" "$TMP/hostile-hit"
     CBM_LP_JSON="${CBM_LP_JSON:-$CBM_LP_DEFAULT}" CBM_DC_JSON="${CBM_DC_JSON:-$CBM_DC_DEFAULT}" \
-        MOCK_RESPONSE="REVIEW_VERDICT: PASS" run audit demo --evidence "$EV" --force-round
+        MOCK_VERDICT=PASS run audit demo --evidence "$EV" --force-round
     git checkout -q -- "$HANDOFF"
 }
 
@@ -625,6 +637,139 @@ cbm_secret_ok() {
         && [ ! -e "$STATE/audit-r1.patch" ] && [ ! -e "$STATE/audit-r1.evidence" ] && [ ! -e "$STATE/audit-r1.impact" ]
 }
 check "S24.4a: secret in detect_changes exits 2 before writing .patch/.evidence/.impact" cbm_secret_ok
+
+# --- Spec 026: a new repository whose spec has an ordinary and a human-only criterion ---
+R="$TMP/repo26"
+git init -q "$R"
+cd "$R"
+printf 'base\n' > app.txt
+git add -A && git commit -qm init
+"$AI_WF" new-spec demo >/dev/null
+SPEC="$R/specs/demo/spec.md" HANDOFF="$R/specs/demo/handoff.md" STATE="$R/.git/ai-workflow/reviews/demo"
+set_field "$SPEC" Tier "Tier 3"
+set_field "$HANDOFF" "Author Agent" claude
+sed -i 's/^## 4\. .*/- **`S1.2` (live):**\n  - Route: human-only\n  - **Given:** a\n  - **When:** b\n  - **Then:** c\n\n&/' "$SPEC"
+sed -i 's/^- \*\*Covers Spec IDs:\*\*.*/- **Covers Spec IDs:** `S1`/' "$R/specs/demo/tasks.md"
+git add -A && git commit -qm spec
+printf 'change\n' >> app.txt
+approve() { set_field "$SPEC" Status Approved; set_field "$SPEC" "Approved By" human; set_field "$SPEC" "Approval Date" 2026-12-21; }
+mode_of() { python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$1"; }
+no_calls() { [ ! -e "$MOCK_CALLS" ] && [ ! -e "$MOCK_CLAUDE_CALLS" ]; }
+no_attempt() { no_calls && [ ! -e "$STATE/challenge.unavailable" ] && [ ! -e "$STATE/audit.unavailable" ] && cmp -s "$TMP/h26" "$HANDOFF"; }
+cp "$HANDOFF" "$TMP/h26"
+rm -f "$MOCK_CALLS" "$MOCK_CLAUDE_CALLS"
+
+# --- S26.2a: lint gate ---
+lint_refused() {
+    [ "$RC" -eq 8 ] && [ -z "$OUT" ] && no_attempt \
+        && [ "$(sed -n 1p "$TMP/err")" = "REVIEW_LINT_FAILED: 1 finding(s); run ai-workflow spec lint demo" ] \
+        && [ "$(sed -n 2p "$TMP/err" | cut -d' ' -f2)" = SL07 ] && [ "$(wc -l < "$TMP/err")" -eq 2 ]
+}
+cp "$SPEC" "$TMP/s26"
+sed -i '0,/^  - \*\*Then:/{/^  - \*\*Then:/d}' "$SPEC"
+MOCK_VERDICT=READY run challenge demo
+check "S26.2a: a challenge of a spec with a lint finding exits 8 without a call" lint_refused
+approve
+MOCK_VERDICT=PASS run audit demo --evidence "$EV"
+check "S26.2a: so does an audit" lint_refused
+printf '%s\n' "$secret" >> "$HANDOFF"; cp "$HANDOFF" "$TMP/h26"
+MOCK_VERDICT=PASS run audit demo --evidence "$EV"
+check "S26.2: lint runs before the secret scan" lint_refused
+git checkout -q -- "$HANDOFF"; cp "$HANDOFF" "$TMP/h26"
+cp "$TMP/s26" "$SPEC"
+
+# --- S26.2b / S26.3d: a copy of the CLI whose linter or delegate is replaced ---
+FAKE="$TMP/fake"
+mkdir -p "$FAKE"
+cp -R "$REPO_ROOT/bin" "$REPO_ROOT/policies" "$REPO_ROOT/prompts" "$REPO_ROOT/hooks" "$FAKE/"
+mv "$FAKE/bin/ai-workflow" "$FAKE/bin/ai-workflow-real"
+cat > "$FAKE/bin/ai-workflow" << 'MOCK'
+#!/usr/bin/env bash
+if [ "$1" = spec ] && [ -n "${FAKE_LINT+x}" ]; then printf '%s' "$FAKE_LINT"; exit "${FAKE_LINT_RC:-0}"; fi
+exec "${0%/*}/ai-workflow-real" "$@"
+MOCK
+mv "$FAKE/bin/ai-delegate" "$FAKE/bin/ai-delegate-real"
+cat > "$FAKE/bin/ai-delegate" << 'MOCK'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$FAKE_ARGV"
+printf '%s' "$FAKE_OUT"
+MOCK
+chmod +x "$FAKE/bin/ai-workflow" "$FAKE/bin/ai-delegate"
+export FAKE_ARGV="$TMP/fake-argv" FAKE_OUT=""
+run_fake() { RC=0; OUT="$(python3 -B "$FAKE/bin/lib/review_runner.py" "$@" 2>"$TMP/err")" || RC=$?; ERR="$(cat "$TMP/err")"; }
+lint_bad=""
+for case in '2|' '0|not json' '0|[]' '0|{}' '0|{"ok":"yes","findings":[],"criteria":[]}' '0|{"ok":true,"findings":{},"criteria":[]}' \
+    '0|{"ok":true,"findings":[],"criteria":null}' '1|{"ok":true,"findings":[],"criteria":[]}' '0|{"ok":true,"findings":[],"criteria":[1]}'; do
+    rm -f "$FAKE_ARGV"
+    FAKE_LINT="${case#*|}" FAKE_LINT_RC="${case%%|*}" run_fake challenge demo
+    { [ "$RC" -eq 2 ] && [ "$ERR" = "REVIEW_ERROR: spec lint unavailable" ] && [ ! -e "$FAKE_ARGV" ] && no_attempt; } \
+        || lint_bad="$lint_bad [$case rc=$RC err=$ERR]"
+done
+check "S26.2b: a linter that fails or prints something else exits 2 without a call${lint_bad}" test -z "$lint_bad"
+
+# --- S26.3c: schema flag, raw JSON and rendering ---
+MOCK_VERDICT=NOT_READY run challenge demo
+rendered_challenge() {
+    [ "$RC" -eq 1 ] && [ "$OUT" = $'Looks fine\n- [Blocking] Broken: It fails\nREVIEW_VERDICT: NOT_READY' ] \
+        && tr '\0' '\n' < "$MOCK_ARGV" | grep -A1 -Fx -- --json-schema | grep -Fxq "$REPO_ROOT/policies/review-verdict-challenge.schema.json" \
+        && [ "$(mode_of "$STATE/challenge-r1.json")" = 0o600 ] && jq -e '.findings[0].refs == ["app.txt:1"]' "$STATE/challenge-r1.json" >/dev/null \
+        && jq -e '.verdict == "NOT_READY" and .round == 1 and .failed_rounds == 1 and (has("evidence") | not)' "$STATE/challenge.json" >/dev/null \
+        && grep -Eq '^\| challenge-r1 .*\| NOT_READY \|$' "$HANDOFF" && [ ! -e "$STATE/challenge.unavailable" ]
+}
+check "S26.3c: a challenge passes the schema, saves the raw JSON and prints one line per finding" rendered_challenge
+approve
+BOTH='[{"id":"S1.1","status":"met","evidence":"e"},{"id":"S1.2","status":"human_only","evidence":"live"}]'
+MOCK_CRITERIA="$BOTH" MOCK_VERDICT=PASS run audit demo --evidence "$EV" --reviewer claude
+rendered_audit() {
+    [ "$RC" -eq 0 ] && [ "$OUT" = $'Looks fine\n- S1.1: met\n- S1.2: human_only\nREVIEW_VERDICT: PASS' ] \
+        && grep -A1 -Fx -- --json-schema "$MOCK_CLAUDE_ARGV" | tail -n 1 | jq -e '.properties.criteria' >/dev/null \
+        && jq -e '.criteria | length == 2' "$STATE/audit-r1.json" >/dev/null && jq -e '.verdict == "PASS"' "$STATE/audit.json" >/dev/null
+}
+check "S26.3c: an audit prints one line per criterion" rendered_audit
+
+# --- S26.3d: shape and consistency ---
+F_BLOCK='{"severity":"Blocking","title":"t","detail":"d","refs":[]}'
+F_MINOR='{"severity":"Minor","title":"t","detail":"d","refs":[]}'
+F_NON='{"severity":"NonBlocking","title":"t","detail":"d","refs":[]}'
+met() { printf '{"id":"%s","status":"%s","evidence":"e"}' "$1" "$2"; }
+verdict_bad=""
+rejected() { # rejected <kind> <text expected in the reason> <reviewer output>
+    local receipt; receipt="$(cat "$STATE/$1.json")"
+    rm -f "$STATE/$1.unavailable" "$STATE"/*.invalid.json
+    if [ "$1" = challenge ]; then set_field "$SPEC" Status Draft; else approve; fi
+    if [ "$1" = challenge ]; then FAKE_OUT="$3" run_fake challenge demo; else FAKE_OUT="$3" run_fake audit demo --evidence "$EV"; fi
+    local raw=("$STATE/$1"-r*.invalid.json)
+    { [ "$RC" -eq 7 ] && [ -z "$OUT" ] && [ "$(wc -l < "$TMP/err")" -eq 1 ] && [[ "$ERR" == "REVIEW_VERDICT_INVALID: "* ]] \
+        && grep -Fq -- "$2" <<< "$ERR" && [ "$(cat "$STATE/$1.json")" = "$receipt" ] && [ -e "$STATE/$1.unavailable" ] \
+        && [ "$(cat "${raw[0]}")" = "$3" ] && [ "$(mode_of "${raw[0]}")" = 0o600 ]; } || verdict_bad="$verdict_bad [$1 '$2' rc=$RC err=$ERR]"
+}
+challenge() { printf '{"verdict":"%s","summary":"s","findings":[%s]}' "$1" "$2"; }
+audit() { printf '{"verdict":"%s","summary":"s","criteria":[%s],"findings":[%s]}' "$1" "$2" "$3"; }
+OK2="$(met S1.1 met),$(met S1.2 human_only)"
+rejected challenge "not JSON" "REVIEW_VERDICT: READY"
+rejected challenge "not JSON" ""
+rejected challenge '$ must be of type object' '["READY"]'
+rejected challenge '$.findings is missing' '{"verdict":"READY","summary":"s"}'
+rejected challenge "unknown key 'extra'" '{"verdict":"READY","summary":"s","findings":[],"extra":1}'
+rejected challenge '$.summary must be of type string' '{"verdict":"READY","summary":1,"findings":[]}'
+rejected challenge '$.verdict must be one of READY, NOT_READY' "$(challenge PASS '')"
+rejected challenge '$.findings[1].severity' "$(challenge READY "$F_MINOR,$F_NON")"
+rejected challenge '$.findings[0].refs[0]' "$(challenge READY '{"severity":"Minor","title":"t","detail":"d","refs":[1]}')"
+rejected challenge '$.findings[0]' "$(challenge READY '{"severity":"Minor","title":"t","detail":"d","refs":[],"x\ny":1}')"
+rejected challenge "READY with a Blocking finding" "$(challenge READY "$F_BLOCK")"
+rejected challenge "NOT_READY without a Blocking finding" "$(challenge NOT_READY "$F_MINOR")"
+rejected audit '$.criteria is missing' '{"verdict":"PASS","summary":"s","findings":[]}'
+rejected audit "unmet criteria: S1.1" "$(audit PASS "$(met S1.1 unmet),$(met S1.2 human_only)" '')"
+rejected audit "PASS with a Blocking finding" "$(audit PASS "$OK2" "$F_BLOCK")"
+rejected audit "FAIL without a Blocking finding" "$(audit FAIL "$OK2" "$F_NON")"
+rejected audit "do not assess S1.2" "$(audit PASS "$(met S1.1 met)" '')"
+rejected audit "unknown ID 'S9'" "$(audit PASS "$OK2,$(met S9 met)" '')"
+rejected audit "S1.1 more than once" "$(audit PASS "$OK2,$(met S1.1 met)" '')"
+rejected audit "S1.1 is not a human-only criterion" "$(audit PASS "$(met S1.1 human_only),$(met S1.2 human_only)" '')"
+check "S26.3d: malformed or contradictory verdicts exit 7 and change nothing${verdict_bad}" test -z "$verdict_bad"
+approve
+FAKE_OUT="$(audit FAIL "$(met S1.1 unmet),$(met S1.2 met)" '')" run_fake audit demo --evidence "$EV"
+check "S26.3d: FAIL with only an unmet criterion is consistent" test "$RC:$(jq -r .verdict "$STATE/audit.json")" = "1:FAIL"
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

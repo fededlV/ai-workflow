@@ -11,8 +11,9 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `None`
-- **Pending Tasks:** `T1`–`T7`
+- **Completed Tasks:** `T1`–`T4`
+- **Pending Tasks:** `T5`–`T7` (`T6` is human-only)
+- **Patch A (`T4`, for `T6`):** `/tmp/tmp.fPbLQ7OZD8.patch`
 
 ---
 

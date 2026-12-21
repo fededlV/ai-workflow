@@ -62,11 +62,11 @@
   - `tests/test_review_gate.sh`: mock `agy`/`claude` return `structured_output` envelopes; `mk_spec` fixtures become lint-clean (approval fields, `Author Agent`, §3 leaves covered by tasks); no decision assertion changes
   - Patch A `$(mktemp --suffix=.patch)` for `bin/lib/review_runner.py` (path recorded in `handoff.md` §1)
 - **Acceptance Criteria:**
-  - [ ] RED cases for `S26.2a`/`S26.2b` (zero mock calls, no marker, exit `8`/`2`, and the existing Tier/Status/Baseline/round-limit cases still exit `2`/`9`), `S26.3c` (schema flag, `<kind>-r<N>.json`, rendering, unchanged receipts and rounds), and each `S26.3d` case (exit `7`, one line, no traceback, no receipt change, marker kept, `.invalid.json`).
-  - [ ] Patch A: the `S26.2` preflight order; lint subprocess (`<BIN>/ai-workflow spec lint <slug> --json`, spec `A7`) with output shape check; `--json-schema` in `delegate()`; `parse_structured(kind, text, criteria)` (shape re-check, then consistency) replacing `parse_verdict`; rendering; `.json`/`.invalid.json` persistence. `<= 400` changed lines; `git apply --check` succeeds on the worktree.
-  - [ ] Parent applies patch A in a disposable copy of the worktree (`cp -a` into `mktemp -d`, then `rm -rf "$COPY/.git" && git -C "$COPY" init -q`) and runs the verification command there: GREEN; the real worktree stays RED until `T6`.
+  - [x] RED cases for `S26.2a`/`S26.2b` (zero mock calls, no marker, exit `8`/`2`, and the existing Tier/Status/Baseline/round-limit cases still exit `2`/`9`), `S26.3c` (schema flag, `<kind>-r<N>.json`, rendering, unchanged receipts and rounds), and each `S26.3d` case (exit `7`, one line, no traceback, no receipt change, marker kept, `.invalid.json`).
+  - [x] Patch A: the `S26.2` preflight order; lint subprocess (`<BIN>/ai-workflow spec lint <slug> --json`, spec `A7`) with output shape check; `--json-schema` in `delegate()`; `parse_structured(kind, text, criteria)` (shape re-check, then consistency) replacing `parse_verdict`; rendering; `.json`/`.invalid.json` persistence. `<= 400` changed lines; `git apply --check` succeeds on the worktree.
+  - [x] Parent applies patch A in a disposable copy of the worktree (`cp -a` into `mktemp -d`, then `rm -rf "$COPY/.git" && git -C "$COPY" init -q`) and runs the verification command there: GREEN; the real worktree stays RED until `T6`.
 - **Verification Command (in the disposable copy):** `git apply "$PATCH_A" && python3 -B -m py_compile bin/lib/review_runner.py && bash tests/test_review_runner.sh && bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5`: Tests plus reviewed patch B for `review_runner.py` and `review_gate.py` (`--run-verify`, gate wording)
 - **Covers Spec IDs:** `S26.4`, `S26.6a`
