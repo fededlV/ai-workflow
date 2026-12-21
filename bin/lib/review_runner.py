@@ -4,17 +4,20 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import json
 import os
 import re
 import shutil
+import signal
 import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -32,7 +35,12 @@ PASSING = {"challenge": "READY", "audit": "PASS"}
 VERDICTS = {"challenge": ("READY", "NOT_READY"), "audit": ("PASS", "FAIL")}
 REVIEWERS = {"gemini": "gemini", "agy": "gemini", "claude": "claude"}  # accepted name -> reviewer
 OPPOSITE = {"claude": "gemini", "antigravity": "claude"}  # authoring agent -> reviewer from the other vendor
+EVIDENCE_SOURCES = ("runner", "parent", "runner+parent")
 MAX_FAILED_ROUNDS = 3
+VERIFY_LABELS = ("Test (All)", "Typecheck", "Lint", "Build")  # `- **<label>:** `<command>`` bullets in AGENTS.md
+VERIFY_VERBS = ("lint", "fmt", "test", "build")  # rows of the command table in templates/AGENTS.md
+EVIDENCE_LIMIT = 65536  # bytes of output per command sent to the reviewer
+LOG_LIMIT = 1 << 20  # bytes of output per command kept in verify-latest.log
 SLUG_RE = re.compile(r"[a-z0-9][a-z0-9._-]*")
 APPROVAL_LINE_RE = re.compile(r"^- \*\*(Status|Approved By|Approval Date):\*\*.*\n?", re.MULTILINE)
 
@@ -171,13 +179,18 @@ def audit_hash(spec: Spec, diff: bytes) -> str:
     return hashlib.sha256(diff + b"\0" + spec.spec_text.encode()).hexdigest()
 
 
-def build_diff(spec: Spec) -> bytes:
-    """Diff baseline against the current tree, untracked files included, without touching the real index."""
-    top = spec.repo.top
+def baseline_commit(spec: Spec) -> str:
     baseline = header_field(spec.spec_text, "Baseline Commit")
     if not baseline or baseline == "none":
         raise ReviewError("the spec has no Baseline Commit")
-    ref = run_git(top, "rev-parse", "--verify", "--end-of-options", f"{baseline}^{{commit}}").decode().strip()
+    ref = ("rev-parse", "--verify", "--end-of-options", f"{baseline}^{{commit}}")
+    return run_git(spec.repo.top, *ref).decode().strip()
+
+
+def build_diff(spec: Spec) -> bytes:
+    """Diff baseline against the current tree, untracked files included, without touching the real index."""
+    top = spec.repo.top
+    ref = baseline_commit(spec)
     index = Path(os.fsdecode(run_git(top, "rev-parse", "--path-format=absolute", "--git-path", "index")).rstrip("\n"))
     objects = os.fsdecode(run_git(top, "rev-parse", "--path-format=absolute", "--git-path", "objects")).rstrip("\n")
     with tempfile.TemporaryDirectory(prefix="ai-workflow-diff-") as tmp:
@@ -209,6 +222,7 @@ class Receipt:
     round: int
     failed_rounds: int
     reviewer: str = "gemini"
+    evidence: str = ""  # who captured the audit evidence; empty for challenges and receipts older than Spec 026
 
 
 def read_receipt(spec: Spec, kind: str) -> tuple[Receipt | None, bool]:
@@ -227,12 +241,14 @@ def read_receipt(spec: Spec, kind: str) -> tuple[Receipt | None, bool]:
         or data.get("kind") != kind
         or data.get("verdict") not in VERDICTS[kind]
         or data.get("reviewer", "gemini") not in ("gemini", "claude")  # Spec 021 receipts have no reviewer
+        or ("evidence" in data and data["evidence"] not in EVIDENCE_SOURCES)
         or not isinstance(data.get("content_sha256"), str)
         or any(type(data.get(key)) is not int or data[key] < 0 for key in ("round", "failed_rounds"))
     ):
         return None, True
     reviewer = data.get("reviewer", "gemini")
-    return Receipt(data["verdict"], data["content_sha256"], data["round"], data["failed_rounds"], reviewer), False
+    evidence = data.get("evidence", "")
+    return Receipt(data["verdict"], data["content_sha256"], data["round"], data["failed_rounds"], reviewer, evidence), False
 
 
 def atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
@@ -266,6 +282,8 @@ def write_receipt(spec: Spec, kind: str, receipt: Receipt, prompt: str) -> None:
         "prompt": prompt,
         "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+    if receipt.evidence:
+        data["evidence"] = receipt.evidence
     atomic_write(spec.state / f"{kind}.json", (json.dumps(data, indent=2) + "\n").encode())
 
 
@@ -339,6 +357,124 @@ def read_evidence(repo: Repo, raw: str) -> str:
         if run_git(repo.top, "ls-files", "--others", "--exclude-standard", "--", f":(literal){resolved}"):
             raise ReviewError("--evidence is an untracked file in the repository and would enter the diff; use mktemp")
     return text
+
+
+def verify_timeout() -> int:
+    raw = os.environ.get("AI_WORKFLOW_VERIFY_TIMEOUT", "") or "1800"
+    if not re.fullmatch(r"[0-9]{1,5}", raw) or not 1 <= int(raw) <= 86400:
+        raise ReviewError("invalid AI_WORKFLOW_VERIFY_TIMEOUT")
+    return int(raw)
+
+
+def verify_commands(spec: Spec, ref: str) -> list[tuple[str, str]]:
+    """Return (label, command) pairs from AGENTS.md at the baseline, which the change under audit cannot edit."""
+    top = spec.repo.top
+    names = ("AGENTS.md", "justfile", "Justfile", "Makefile")
+    present = run_git(top, "ls-tree", "--name-only", ref, "--", *names).decode().split()
+    if "AGENTS.md" not in present:
+        raise ReviewError("AGENTS.md not found at Baseline Commit")
+    text = run_git(top, "show", f"{ref}:AGENTS.md").decode(errors="replace")
+    section = re.search(r"^## Commands\b[^\n]*\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    runners = ["just"] if {"justfile", "Justfile"} & set(present) else []
+    runners += ["make"] if "Makefile" in present else []
+    commands = []
+    for line in section.group(1).splitlines() if section else []:
+        if bullet := re.match(r"- \*\*(.+?):\*\*(.*)", line):
+            span = re.search(r"`([^`]+)`", bullet.group(2))
+            if span and bullet.group(1).startswith(VERIFY_LABELS):
+                commands.append((bullet.group(1), span.group(1)))
+        elif line.startswith("|"):
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) >= 3 and cells[0].strip("`") in VERIFY_VERBS:
+                spans = re.findall(r"`([^`]+)`", cells[2])
+                found = [span for runner in runners for span in spans if span.split()[:1] == [runner]]
+                commands += [(cells[0].strip("`"), span) for span in found[:1]]
+    if not commands:
+        raise ReviewError("no verification commands in AGENTS.md ## Commands")
+    return commands
+
+
+def guard_refusal(spec: Spec, command: str) -> str:
+    """Return why the agents' own command guard does not allow the command, or ""."""
+    guard = [sys.executable, "-B", str(BIN.parent / "hooks" / "pre-tool-guard.py"), "--agent", "claude"]
+    payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+    env = {k: v for k, v in os.environ.items() if k != "AI_WORKFLOW_ENFORCE"}  # "off" would allow everything
+    res = subprocess.run(guard, input=payload, cwd=spec.repo.top, env=env, capture_output=True, text=True)
+    try:
+        answer = json.loads(res.stdout)["hookSpecificOutput"]
+        decision, reason = answer["permissionDecision"], answer.get("permissionDecisionReason", "")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return "the guard gave no decision"
+    if res.returncode == 0 and decision == "allow":
+        return ""
+    return " ".join(str(reason or decision).split())
+
+
+@dataclass(frozen=True)
+class CommandRun:
+    label: str
+    command: str
+    exit_code: int | None  # None after a timeout
+    seconds: float
+    size: int
+    tail: bytes  # the last LOG_LIMIT bytes of stdout and stderr
+
+    def report(self, limit: int) -> str:
+        output = self.tail[-limit:].decode(errors="replace")
+        if self.size > limit:
+            output = f"[truncated {self.size - limit} bytes]\n{output}"
+        code = "timeout" if self.exit_code is None else self.exit_code
+        return f"\n## {self.label}\n$ {self.command}\nexit={code} duration={self.seconds:.1f}s\n{output.rstrip()}\n"
+
+
+def run_command(top: Path, label: str, command: str, timeout: int) -> CommandRun:
+    start = time.monotonic()
+    # A file instead of a pipe: a background process that keeps the output open cannot block the runner.
+    with tempfile.TemporaryFile() as out:
+        proc = subprocess.Popen(
+            ["bash", "-c", command],
+            cwd=top,
+            stdin=subprocess.DEVNULL,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        code: int | None = None
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:  # also stops leftovers of a finished command, which could still change the tree
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        size = out.seek(0, os.SEEK_END)
+        out.seek(max(0, size - LOG_LIMIT))
+        return CommandRun(label, command, code, time.monotonic() - start, size, out.read())
+
+
+def run_verification(spec: Spec, digest: str, timeout: int) -> str:
+    """Run the project's verification commands and return the evidence. Any failure ends the audit before a call."""
+    ref = baseline_commit(spec)
+    commands = verify_commands(spec, ref)
+    for label, command in commands:
+        if reason := guard_refusal(spec, command):
+            raise ReviewError(f"REVIEW_VERIFY_REFUSED: {label}: {reason}")
+    runs = [run_command(spec.repo.top, label, command, timeout) for label, command in commands]
+    header = f"# Runner-captured verification evidence\n\nCommands: AGENTS.md@{ref}\nAudit content: {digest}\n"
+    log = spec.state / "verify-latest.log"
+    atomic_write(log, "".join([header, *(run.report(LOG_LIMIT) for run in runs)]).encode())
+    for run in runs:
+        if run.exit_code != 0:
+            problem = f"timed out after {timeout}s" if run.exit_code is None else f"exited {run.exit_code}"
+            raise ReviewError(f"REVIEW_VERIFY_FAILED: {run.label} {problem}; see {log}", 8)
+    try:
+        after = content_hash(Spec.load(spec.repo, spec.slug), "audit")
+    except ReviewError:  # for example, the commands reverted the whole change
+        after = ""
+    if after != digest:
+        raise ReviewError("verification commands changed the tree")
+    return "".join([header, *(run.report(EVIDENCE_LIMIT) for run in runs)])
 
 
 def lint_spec(spec: Spec) -> dict[str, bool]:
@@ -641,10 +777,8 @@ def collect_blast_radius(spec: Spec, baseline_ref: str, diff: bytes) -> str | No
         return warn(str(exc) or exc.__class__.__name__)
 
 
-def prepare_audit(spec: Spec, number: int, evidence: str, diff: bytes) -> tuple[str, list[Path], str]:
-    baseline = header_field(spec.spec_text, "Baseline Commit")
-    baseline_ref = run_git(spec.repo.top, "rev-parse", "--verify", "--end-of-options", f"{baseline}^{{commit}}").decode().strip()
-    impact_text = collect_blast_radius(spec, baseline_ref, diff)
+def prepare_audit(spec: Spec, number: int, evidence: str, source: str, diff: bytes) -> tuple[str, list[Path], str]:
+    impact_text = collect_blast_radius(spec, baseline_commit(spec), diff)
     findings = scan_diff(diff.decode("utf-8", errors="replace")) + scan_text(evidence, "evidence")
     if impact_text is not None:
         findings += scan_text(impact_text, "impact")
@@ -663,14 +797,24 @@ def prepare_audit(spec: Spec, number: int, evidence: str, diff: bytes) -> tuple[
         f"Adversarial audit attempt {number} of the change specified in {spec.directory}/spec.md and "
         f"{spec.directory}/tasks.md. Project rules: {spec.repo.top}/AGENTS.md. "
         f"Read both files in full: the complete diff from the baseline commit, {patch}, and the output of the "
-        f"verification commands run by the parent, {proof}.{impact_note} Inspect the surrounding code in {spec.repo.top} as needed."
+        f"verification commands (captured by: {source}), {proof}.{impact_note} Inspect the surrounding code in {spec.repo.top} as needed."
     )
     return prompt, allow_read, audit_hash(spec, diff)
 
 
 def cmd_review(
-    slug: str, kind: str, required_status: str, force: bool, reviewer_flag: str, evidence_path: str = ""
+    slug: str,
+    kind: str,
+    required_status: str,
+    force: bool,
+    reviewer_flag: str,
+    evidence_path: str = "",
+    run_verify: bool = False,
 ) -> int:
+    source = "+".join(name for name, used in (("runner", run_verify), ("parent", evidence_path)) if used)
+    if kind == "audit" and not source:
+        raise ReviewError("audit needs --run-verify, --evidence, or both")
+    timeout = verify_timeout() if run_verify else 0
     repo = Repo.find(Path.cwd())
     with review_lock(Spec.load(repo, slug), kind):
         spec = Spec.load(repo, slug)
@@ -690,11 +834,15 @@ def cmd_review(
         attempts = [number for number, _ in spec.table_rows(kind)]
         number = max([0, previous.round if previous else 0, *attempts]) + 1
         task = f"{kind}-r{number}"
-        evidence, diff = (read_evidence(repo, evidence_path), build_diff(spec)) if kind == "audit" else ("", b"")
+        evidence = read_evidence(repo, evidence_path) if evidence_path else ""
+        diff = build_diff(spec) if kind == "audit" else b""
         human_only = lint_spec(spec)
         scan_spec_files(spec)
+        if run_verify:
+            parent = f"\n# Parent-supplied evidence (not runner-verified)\n\n{evidence}" if evidence else ""
+            evidence = run_verification(spec, audit_hash(spec, diff), timeout) + parent
         if kind == "audit":
-            prompt, allow_read, digest = prepare_audit(spec, number, evidence, diff)
+            prompt, allow_read, digest = prepare_audit(spec, number, evidence, source, diff)
         else:
             prompt, allow_read, digest = prepare_challenge(spec, number)
         version = prompt_version(kind)
@@ -710,7 +858,7 @@ def cmd_review(
         verdict = data["verdict"]
         failure_marker(spec, kind).unlink(missing_ok=True)
         passed = verdict == PASSING[kind]
-        receipt = Receipt(verdict, digest, number, 0 if passed else failed + 1, reviewer)
+        receipt = Receipt(verdict, digest, number, 0 if passed else failed + 1, reviewer, source)
         write_receipt(spec, kind, receipt, version)
         record_verdict(spec, task, verdict)
         sync_review(spec, kind, receipt, version)
@@ -742,7 +890,8 @@ def main(argv: list[str]) -> int:
     status.add_argument("slug")
     challenge = sub.add_parser("challenge", help="Run the Spec-Challenge of a Draft spec", allow_abbrev=False)
     audit = sub.add_parser("audit", help="Run the adversarial audit of an Approved spec", allow_abbrev=False)
-    audit.add_argument("--evidence", required=True, help="Output of the verification commands")
+    audit.add_argument("--run-verify", action="store_true", help="Run the commands of AGENTS.md at the Baseline Commit")
+    audit.add_argument("--evidence", default="", help="Output of verification commands that you ran")
     for command in (challenge, audit):
         command.add_argument("slug")
         command.add_argument("--reviewer", default="", help="gemini, agy or claude (default: not the Author Agent)")
@@ -754,7 +903,8 @@ def main(argv: list[str]) -> int:
         if args.command == "challenge":
             return cmd_review(args.slug, "challenge", "Draft", args.force_round, args.reviewer)
         if args.command == "audit":
-            return cmd_review(args.slug, "audit", "Approved", args.force_round, args.reviewer, args.evidence)
+            options = (args.force_round, args.reviewer, args.evidence, args.run_verify)
+            return cmd_review(args.slug, "audit", "Approved", *options)
         spec = Spec.load(Repo.find(Path.cwd()), args.slug)
         return cmd_status(spec)
     except ReviewError as exc:

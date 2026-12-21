@@ -243,8 +243,8 @@ def build_gate(spec: rr.Spec) -> Gate | None:
         spec.slug,
         "build-to-verify",
         head,
-        f"Every task of spec {spec.slug} that an agent can do is finished. Commit the final tasks.md, set Current Phase "
-        f"to Verify in specs/{spec.slug}/handoff.md, run the verification commands, and get the cross-vendor audit. "
+        f"Every task of spec {spec.slug} that an agent can do is finished. Commit the final tasks.md, run "
+        f"`ai-workflow spec phase {spec.slug} Verify`, and get the cross-vendor audit. "
         f"{PAUSE}",
     )
 
@@ -319,10 +319,10 @@ def due_gate(spec: rr.Spec, agent: str, session: str) -> Gate | None:
         spec.slug,
         "audit-run",
         current,
-        f"Spec {spec.slug} is in Verify and its current changes have no {reviewer.capitalize()} audit. Run the "
-        "project's verification commands, save their output to a file created with `mktemp` outside the repository, and run "
-        f"`ai-workflow review audit {spec.slug} --evidence <file> --reviewer {reviewer}` (it can take several minutes; "
-        "run it in the background). Then address the findings and re-run it until PASS.",
+        f"Spec {spec.slug} is in Verify and its current changes have no {reviewer.capitalize()} audit. Run "
+        f"`ai-workflow review audit {spec.slug} --run-verify --reviewer {reviewer}` (it can take several minutes; run it "
+        "in the background). If the project's commands cannot run in this checkout, add or use `--evidence <file>` with "
+        "their output in a file created with `mktemp` outside the repository. Then address the findings and re-run it until PASS.",
     )
 
 
