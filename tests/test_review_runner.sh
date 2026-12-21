@@ -771,5 +771,133 @@ approve
 FAKE_OUT="$(audit FAIL "$(met S1.1 unmet),$(met S1.2 met)" '')" run_fake audit demo --evidence "$EV"
 check "S26.3d: FAIL with only an unmet criterion is consistent" test "$RC:$(jq -r .verdict "$STATE/audit.json")" = "1:FAIL"
 
+# --- S26.4: runner-captured evidence ---
+RAN="$TMP/ran"
+mkdir -p "$TMP/tools"
+for tool in just make; do printf '#!/usr/bin/env bash\necho "%s $*" >> "%s"\n' "$tool" "$RAN" > "$TMP/tools/$tool"; done
+chmod +x "$TMP/tools/"*
+printf 'ignored/\n' > .gitignore
+approve
+agents() { # agents ; stdin is AGENTS.md at a new Baseline Commit, while the working tree lists another command
+    cat > AGENTS.md
+    [ -s AGENTS.md ] || rm AGENTS.md
+    git add -A && git commit -qm agents
+    set_field "$SPEC" "Baseline Commit" "$(git rev-parse HEAD)"
+    printf '## Commands\n\n- **Test (All):** `echo worktree >> %s`\n' "$RAN" > AGENTS.md
+    cp "$HANDOFF" "$TMP/h26"
+    rm -rf "$STATE" "$RAN" "$MOCK_CALLS" "$MOCK_CLAUDE_CALLS"
+}
+bullets() { printf '# Rules\n\n## Commands\n\n'; while [ $# -gt 0 ]; do printf -- '- **%s:** `%s`\n' "$1" "$2"; shift 2; done; printf '\n## Next\n\n- **Test (All):** `echo next >> %s`\n' "$RAN"; }
+audit_it() { MOCK_CRITERIA="$BOTH" MOCK_VERDICT=PASS PATH="$TMP/tools:$PATH" run audit demo "$@"; }
+evidence_file() { echo "$STATE/audit-r$(jq -r .round "$STATE/audit.json").evidence"; } # of the last attempt with a verdict
+ran() { paste -sd, "$RAN" 2>/dev/null || true; }
+
+# S26.4a: commands come from AGENTS.md at the Baseline Commit
+bullets "Install / Setup" "echo setup >> $RAN" "Test (All)" "echo all >> $RAN; echo ALL_OUT; echo ERR_OUT >&2" \
+    "Test (Single / Focused)" "bash <path>" "Lint / Format Check" "pwd >> $RAN; cat" | agents
+base_sha="$(git rev-parse HEAD)"
+audit_it --run-verify
+check "S26.4a: bullet commands run in file order, from the baseline, at the repository top" test "$RC:$(ran)" = "0:all,$R"
+EVID="$(evidence_file)"
+evidence_ok() {
+    [ "$(sed -n 1p "$EVID")" = "# Runner-captured verification evidence" ] && grep -Fq "AGENTS.md@$base_sha" "$EVID" \
+        && grep -Fq "$(jq -r .content_sha256 "$STATE/audit.json")" "$EVID" && grep -Fxq "## Test (All)" "$EVID" \
+        && grep -Fxq "## Lint / Format Check" "$EVID" && [ "$(grep -Ec '^exit=0 duration=[0-9.]+s$' "$EVID")" -eq 2 ] \
+        && grep -Fxq ALL_OUT "$EVID" && grep -Fxq ERR_OUT "$EVID" && ! grep -Fq "Parent-supplied" "$EVID" \
+        && jq -e '.evidence == "runner"' "$STATE/audit.json" >/dev/null && [ "$(mode_of "$STATE/verify-latest.log")" = 0o600 ]
+}
+check "S26.4d: the evidence names its source, the content and every command" evidence_ok
+printf 'x\n' >> app.txt
+audit_it --run-verify --evidence "$EV"
+both_ok() {
+    [ "$RC" -eq 0 ] && jq -e '.evidence == "runner+parent"' "$STATE/audit.json" >/dev/null \
+        && [ "$(sed -n '/^# Parent-supplied evidence (not runner-verified)$/,$p' "$(evidence_file)" | tail -n 1)" = "$(cat "$EV")" ]
+}
+check "S26.4d: parent evidence follows under its own heading" both_ok
+audit_it --evidence "$EV"
+parent_ok() { [ "$RC" -eq 0 ] && jq -e '.evidence == "parent"' "$STATE/audit.json" >/dev/null && cmp -s "$EV" "$(evidence_file)"; }
+check "S26.4d: --evidence alone still works" parent_ok
+receipt_states=""
+for edit in 'del(.evidence)' '.evidence = "self"' '.evidence = null'; do
+    cp "$STATE/audit.json" "$TMP/receipt"
+    jq "$edit" "$TMP/receipt" > "$STATE/audit.json"
+    run status demo
+    receipt_states="$receipt_states $(sed -n 's/^audit: \([a-z]*\).*/\1/p' <<< "$OUT")"
+    cp "$TMP/receipt" "$STATE/audit.json"
+done
+check "S26.4d: receipts may omit evidence, and unknown values are invalid" test "$receipt_states" = " current invalid invalid"
+
+touch justfile Makefile
+agents < "$REPO_ROOT/templates/AGENTS.md"
+audit_it --run-verify
+check "S26.4a: the command table uses just when there is a justfile" test "$RC:$(ran)" = "0:just lint,just fmt,just test,just build"
+git rm -qf justfile
+agents < "$REPO_ROOT/templates/AGENTS.md"
+audit_it --run-verify
+check "S26.4a: and make when there is only a Makefile" test "$RC:$(ran)" = "0:make lint,make fmt,make test,make build"
+
+# S26.4b: refusals before anything runs
+refused() { # refused <label> <stderr line>
+    check "S26.4b: $1" test "$RC:$OUT:$ERR:$(ran):$(no_attempt && echo clean)" = "2::$2::clean"
+}
+git rm -qf Makefile
+agents < "$REPO_ROOT/templates/AGENTS.md"
+audit_it --run-verify
+refused "a table without justfile or Makefile has no commands" "REVIEW_ERROR: no verification commands in AGENTS.md ## Commands"
+agents < /dev/null
+audit_it --run-verify
+refused "AGENTS.md must exist at the baseline" "REVIEW_ERROR: AGENTS.md not found at Baseline Commit"
+bullets "Test (All)" "echo all >> $RAN" "Lint" "echo hi --yolo" | agents
+audit_it
+refused "an audit needs evidence" "REVIEW_ERROR: audit needs --run-verify, --evidence, or both"
+for value in 0 86401 1.5 -1 ten; do
+    AI_WORKFLOW_VERIFY_TIMEOUT="$value" audit_it --run-verify
+    refused "timeout '$value' is invalid" "REVIEW_ERROR: invalid AI_WORKFLOW_VERIFY_TIMEOUT"
+done
+AI_WORKFLOW_ENFORCE=off audit_it --run-verify
+guard_refused() { [ "$RC" -eq 2 ] && [[ "$ERR" == "REVIEW_VERIFY_REFUSED: Lint: FORBIDDEN_FLAG"* ]] && [ "$(wc -l < "$TMP/err")" -eq 1 ] && [ -z "$(ran)" ] && no_attempt; }
+check "S26.4b: a command the guard denies stops the run before the first command" guard_refused
+
+# S26.4c: failures cost no tokens
+failed() { [ "$RC" -eq 8 ] && [ -z "$OUT" ] && [ "$ERR" = "REVIEW_VERIFY_FAILED: $1; see $STATE/verify-latest.log" ] && no_attempt && [ ! -e "$STATE/audit.json" ]; }
+bullets "Test (All)" "echo BROKEN; exit 3" "Lint" "echo lint >> $RAN" | agents
+AI_WORKFLOW_VERIFY_TIMEOUT="" audit_it --run-verify
+check "S26.4c: a failing command exits 8 without a call" failed "Test (All) exited 3"
+log_ok() {
+    local log="$STATE/verify-latest.log"
+    [ "$(ran)" = lint ] && [ "$(mode_of "$log")" = 0o600 ] && grep -Fxq '$ echo BROKEN; exit 3' "$log" && grep -Fxq BROKEN "$log" \
+        && grep -Eq '^exit=3 duration=' "$log" && grep -Eq '^exit=0 duration=' "$log"
+}
+check "S26.4c: every command still runs and the log has the details" log_ok
+bullets "Test (All)" "sleep 30 & wait" | agents
+start=$SECONDS
+AI_WORKFLOW_VERIFY_TIMEOUT=1 audit_it --run-verify
+check "S26.4c: a timeout kills the process group" failed "Test (All) timed out after 1s"
+check "S26.4c: and returns within 10 seconds" test $((SECONDS - start)) -lt 10
+check "S26.4c: the log records the timeout" grep -Eq '^exit=timeout duration=' "$STATE/verify-latest.log"
+
+# S26.4d: truncation and the secret scan
+printf '%s\n' "$secret" > "$TMP/leak"
+bullets "Test (All)" "head -c 70000 /dev/zero | tr '\\0' x" "Build" "cat $TMP/leak" | agents
+audit_it --run-verify
+check "S26.4d: captured output is scanned for secrets" \
+    test "$RC:$(grep -c '^REVIEW_SECRET_DETECTED' "$TMP/err"):$(grep -c "$secret" "$TMP/err"):$(no_attempt && echo clean)" = "2:1:0:clean"
+bullets "Test (All)" "head -c 70000 /dev/zero | tr '\\0' x" | agents
+audit_it --run-verify
+truncated() { [ "$RC" -eq 0 ] && grep -Fxq "[truncated 4464 bytes]" "$(evidence_file)" && [ "$(tr -cd x < "$(evidence_file)" | wc -c)" -ge 65536 ] && [ "$(wc -c < "$(evidence_file)")" -lt 66500 ]; }
+check "S26.4d: long output keeps the last 65536 bytes" truncated
+
+# S26.4e: the commands must leave the reviewed tree alone
+for case in "tracked:echo y >> app.txt" "untracked:echo y > made.txt" "spec:echo y >> specs/demo/spec.md"; do
+    bullets "Test (All)" "${case#*:}" | agents
+    audit_it --run-verify
+    check "S26.4e: a command that changes a file is refused (${case%%:*})" \
+        test "$RC:$ERR:$(no_attempt && echo clean)" = "2:REVIEW_ERROR: verification commands changed the tree:clean"
+    rm -f made.txt; git checkout -q -- app.txt specs/demo/spec.md
+done
+bullets "Test (All)" "mkdir -p ignored && echo y > ignored/x" | agents
+audit_it --run-verify
+check "S26.4e: ignored files do not matter" test "$RC" -eq 0
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

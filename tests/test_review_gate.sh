@@ -138,7 +138,8 @@ for phase in Build Verify Complete; do
     gate
     case "$phase" in
         Build) check "S22.3b: Build does not block a session that does not own the spec" silent ;;
-        Verify) check "S21.7: Verify blocks with the audit command and mktemp evidence" blocks "ai-workflow review audit demo --evidence"
+        Verify) check "S21.7/S26.6a: Verify blocks with the audit command" blocks "ai-workflow review audit demo --run-verify --reviewer gemini"
+                check "S26.6a: the Verify reason names the fallback" blocks "add or use \`--evidence <file>\`"
                 check "S21.7: the Verify reason keeps evidence outside the repository" blocks "mktemp" ;;
         Complete) check "S21.7: Complete without any audit blocks" blocks "Verify" ;;
     esac
@@ -377,7 +378,7 @@ set_field specs/two/spec.md Status Approved
 set_field specs/two/handoff.md "Current Phase" Verify
 author two antigravity
 gate; check "S22.1c: the Verify reason names the expected reviewer" blocks "no Claude audit"
-gate; check "S22.2b: the Verify reason includes --reviewer" blocks "ai-workflow review audit two --evidence <file> --reviewer claude"
+gate; check "S22.2b: the Verify reason includes --reviewer" blocks "ai-workflow review audit two --run-verify --reviewer claude"
 complete_bad=""
 for pair in claude:gemini antigravity:claude; do
     author two "${pair%%:*}"
@@ -486,7 +487,7 @@ turn own1; check "S22.3b: a new commit is progress" blocks "pending tasks: T1, T
 sed -i '0,/\[ \] pending/s//[x] done/' "$BT"
 turn own1; check "S22.3b: a finished task is progress" blocks "pending tasks: T2. "
 sed -i 's/\[ \] pending/[x] done/' "$BT"
-turn own1; check "S22.3: finishing the tasks leads to Verify" blocks "set Current Phase to Verify"
+turn own1; check "S22.3/S26.6a: finishing the tasks leads to Verify" blocks "ai-workflow spec phase bld Verify"
 turn own1; check "S22.3b: the move to Verify is requested once" silent
 touch -d '40 days ago' "$GS/old.json" 2>/dev/null || touch -t 202001010000 "$GS/old.json"
 git commit -q --allow-empty -m more
@@ -554,7 +555,7 @@ set_field specs/loop/handoff.md "Current Phase" Build
 sed -i 's/^- \*\*Route:.*/&\n- **Covers Spec IDs:** `S1.1`\n- **Verification Command:** `true`/' "$LT"
 turn own1; go_on own1; check "S22.3b: an idle Build continuation may stop" silent
 sed -i 's/\[ \] pending/[x] done/' "$LT"
-go_on own1; check "S22.3: a finished Build continues to Verify in the same turn" blocks "set Current Phase to Verify"
+go_on own1; check "S22.3: a finished Build continues to Verify in the same turn" blocks "ai-workflow spec phase loop Verify"
 set_field specs/loop/handoff.md "Current Phase" Verify
 go_on own1; check "S22.3: and then to the audit" blocks "review audit loop"
 

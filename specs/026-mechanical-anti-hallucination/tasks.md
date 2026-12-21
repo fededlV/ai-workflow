@@ -77,11 +77,11 @@
   - `tests/test_review_runner.sh`, `tests/test_review_gate.sh` (new RED cases)
   - Patch B `$(mktemp --suffix=.patch)` on top of patch A (path recorded in `handoff.md` §1)
 - **Acceptance Criteria:**
-  - [ ] RED cases for `S26.4a` (bullet form with baseline-vs-working-tree `AGENTS.md`; table form with `justfile`, with only `Makefile`, and with neither), `S26.4b` (each refusal, a marker file proving no command ran, a `--yolo` fixture command denied by the guard), `S26.4c` (failing command, `sleep 30 & wait` with `AI_WORKFLOW_VERIFY_TIMEOUT=1` returning within `10` s, zero mock calls, `verify-latest.log` contents), `S26.4d` (evidence layout, truncation, receipt `evidence` values, corrupt `evidence` value), `S26.4e` (tree change); `S26.6a` reminder texts.
-  - [ ] Patch B: `--run-verify` (`--evidence` becomes optional); `git show <baseline>:AGENTS.md` parsing of both formats; guard check of every command before the first runs; sequential `bash -c` with `start_new_session=True`, `os.killpg(..., SIGKILL)` on timeout, output caps; `verify-latest.log`; evidence composition; before/after audit hash; receipt `evidence` key and `read_receipt` validation; the two reminder sentences in `review_gate.py`. `<= 400` changed lines; `git apply --check` succeeds after patch A.
-  - [ ] Parent applies patches A then B in a fresh disposable copy (same steps as `T4`) and runs the verification command there: GREEN.
+  - [x] RED cases for `S26.4a` (bullet form with baseline-vs-working-tree `AGENTS.md`; table form with `justfile`, with only `Makefile`, and with neither), `S26.4b` (each refusal, a marker file proving no command ran, a `--yolo` fixture command denied by the guard), `S26.4c` (failing command, `sleep 30 & wait` with `AI_WORKFLOW_VERIFY_TIMEOUT=1` returning within `10` s, zero mock calls, `verify-latest.log` contents), `S26.4d` (evidence layout, truncation, receipt `evidence` values, corrupt `evidence` value), `S26.4e` (tree change); `S26.6a` reminder texts.
+  - [x] Patch B: `--run-verify` (`--evidence` becomes optional); `git show <baseline>:AGENTS.md` parsing of both formats; guard check of every command before the first runs; sequential `bash -c` with `start_new_session=True`, `os.killpg(..., SIGKILL)` on timeout, output caps; `verify-latest.log`; evidence composition; before/after audit hash; receipt `evidence` key and `read_receipt` validation; the two reminder sentences in `review_gate.py`. `<= 400` changed lines; `git apply --check` succeeds after patch A.
+  - [x] Parent applies patches A then B in a fresh disposable copy (same steps as `T4`) and runs the verification command there: GREEN.
 - **Verification Command (in the disposable copy):** `git apply "$PATCH_A" && git apply "$PATCH_B" && python3 -B -m py_compile bin/lib/review_runner.py bin/lib/review_gate.py && bash tests/test_review_runner.sh && bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T6`: Apply the reviewed patches A and B
 - **Covers Spec IDs:** `S26.2`, `S26.3c`, `S26.3d`, `S26.4`, `S26.6a`
