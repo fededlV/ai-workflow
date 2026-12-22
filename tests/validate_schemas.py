@@ -14,6 +14,8 @@ from typing import Any
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "bin" / "lib"))
+import tool_compat  # noqa: E402
 
 ALLOWED_PLUGIN_KEYS = {
     "name",
@@ -1056,6 +1058,10 @@ def validate_policies(policies_dir: Path) -> int:
                                             f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].effort invalid: {effort!r}"
                                         )
 
+    for fname, check in ((tool_compat.CONTRACTS_FILE, tool_compat.contract_errors),):
+        _, found = tool_compat.load_policy(policies_dir / fname, REPO_ROOT, check)
+        errors.extend(f"{fname}: {err}" for err in found)
+
     errors.extend(validate_verdict_schemas(policies_dir))
     errors.extend(validate_no_retired_codegraph(sorted(policies_dir.glob("*.json"))))
 
@@ -1064,7 +1070,7 @@ def validate_policies(policies_dir: Path) -> int:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
-    extras = ["model-routing.json"]
+    extras = ["model-routing.json", tool_compat.CONTRACTS_FILE]
     if mcp_file.is_file():
         extras.append("mcp-allowlist.json")
     if cb_file.is_file():
