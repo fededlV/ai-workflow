@@ -37,6 +37,7 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
   - `ai-delegate --allow-read` lets `gemini` in `plan` mode read exact files in `<git-common-dir>/ai-workflow/`.
 
 ### Fixed
+- **Failed Engram saves counted as saved (`specs/028`):** the `Stop` gate treated any save attempt as a save, so a refused `mem_save` or a failed `ai-workflow memory save` silenced the reminder. A save now counts only when its result reports success, and the gate reminds when the last successful commit was issued after the last successful save.
 - **False `CBM-HEALTH` warning (`specs/027`):** doctor reported a healthy `codebase-memory-mcp` as unhealthy while an agent session kept its daemon open. It now reads `config --help` instead of `config list`.
 - **Engram saves with dash-leading text (`specs/025`):** `engram save` parsed a title or content starting with `-` as a flag; `engram_sync.py` now prefixes one space, which Engram trims on storage. Subprocess `OSError`s are also caught.
 ### Changed
