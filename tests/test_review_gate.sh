@@ -264,7 +264,7 @@ sess a1; check "S25.3a: the memory adapter after a commit counts as a save" sile
 
 quiet_ok=1
 quiet() { if ! silent; then quiet_ok=0; echo "not silent: $1 ($OUT)" >&2; fi; }
-call mcp__engram__mem_save ""; sess q1; quiet "mem_save after the commit"
+: > "$T"; call Bash "$commit_cmd"; call mcp__engram__mem_save ""; sess q1; quiet "mem_save after the commit"
 : > "$T"; call Bash "$commit_cmd"; call mcp__plugin_engram_engram__mem_session_summary ""; sess q2; quiet "session summary"
 : > "$T"; call Bash "$commit_cmd"; call Bash "engram save t c"; sess q3; quiet "engram CLI"
 : > "$T"; call Bash "$commit_cmd" true; sess q4; quiet "failed commit"
