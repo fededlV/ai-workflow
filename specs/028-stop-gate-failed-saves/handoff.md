@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/028-stop-gate-failed-saves/spec.md`
 - **Tasks:** `specs/028-stop-gate-failed-saves/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-20`
 
