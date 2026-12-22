@@ -369,12 +369,14 @@ def save_closures(specs: list[rr.Spec]) -> bool:
 
 
 def unsaved_commit(transcript: Path) -> bool:
-    """Return whether the last successful `git commit` has no later attempt to save to Engram.
+    """Return whether the last successful `git commit` was issued after the last successful save to Engram.
 
-    The transcript format is internal to Claude Code: unknown lines are ignored.
+    Calls are numbered by their first `tool_use`, and only their first `tool_result` counts: later records with the
+    same id are replays. The transcript format is internal to Claude Code: unknown lines and invalid ids are ignored.
     """
-    pending: dict[str, bool] = {}
-    unsaved = False
+    seen: set[str] = set()
+    waiting: dict[str, tuple[str, int]] = {}
+    last = {"commit": 0, "save": 0}
     with transcript.open(encoding="utf-8", errors="replace") as fh:
         for line in fh:
             if "tool_use" not in line and "tool_result" not in line:
@@ -387,16 +389,27 @@ def unsaved_commit(transcript: Path) -> bool:
                 if not isinstance(block, dict):
                     continue
                 if block.get("type") == "tool_use":
+                    call_id = block.get("id")
+                    if not isinstance(call_id, str) or not call_id or call_id in seen:
+                        continue
                     name, tool_input = str(block.get("name")), block.get("input")
                     command = str(tool_input.get("command", "")) if isinstance(tool_input, dict) else ""
                     if name.endswith(("mem_save", "mem_session_summary")) or ENGRAM_SAVE_RE.search(command):
-                        unsaved = False
-                        pending.clear()
+                        kind = "save"
                     elif name == "Bash" and GIT_COMMIT_RE.search(command):
-                        pending[str(block.get("id"))] = True
-                elif block.get("type") == "tool_result" and pending.pop(str(block.get("tool_use_id")), False):
-                    unsaved = unsaved or not block.get("is_error")
-    return unsaved
+                        kind = "commit"
+                    else:
+                        continue
+                    seen.add(call_id)
+                    waiting[call_id] = (kind, len(seen))
+                elif block.get("type") == "tool_result":
+                    call_id = block.get("tool_use_id")
+                    if not isinstance(call_id, str) or call_id not in waiting:
+                        continue
+                    kind, number = waiting.pop(call_id)
+                    if not block.get("is_error"):
+                        last[kind] = max(last[kind], number)
+    return last["commit"] > last["save"]
 
 
 def is_workflow_repo(top: Path) -> bool:
