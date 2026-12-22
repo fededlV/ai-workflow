@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `None`
-- **Pending Tasks:** `T1`–`T6`, `T7` (`Route: human-only`)
+- **Completed Tasks:** `T1`–`T6`
+- **Pending Tasks:** `T7` (`Route: human-only`, after the merge)
 
 ---
 
@@ -70,6 +70,38 @@ Reviewers must not read `.git/`; use this evidence instead.
 - **Ledgers (`A3`):** 8 Claude files (`jd-fix-agent.md`, `jd-judge-a.md`, `jd-judge-b.md`, `review-readability.md`, `review-refuter.md`, `review-reliability.md`, `review-resilience.md`, `review-risk.md`) and 3 Antigravity files (`jd-fix-agent.md`, `jd-judge-a.md`, `jd-judge-b.md`); the `sha256sum` of every current file differs from its ledger entry, and the hash of each copy in the Spec 024 backup equals it.
 - **Not run:** `--live` probes and any upgrade. Flags were checked in help output only; the structured-output behaviour comes from the Spec 026 probes (`claude 2.1.353`, `agy 1.6.1`).
 
+### Build Evidence (`2026-12-21`)
+
+- **`./bin/ai-workflow compat` with the installed tools** (exit `0`, about `1.5` s):
+
+```text
+[PASS] claude version: 2.1.354
+[PASS] claude help: --help
+[PASS] agy version: 1.6.1
+[PASS] agy help: --help
+[PASS] engram version: 3.7.2
+[PASS] engram help: --help
+[PASS] engram round-trip: save, replace by topic, search
+[PASS] gentle-ai version: 4.5.0
+[PASS] gentle-ai review-capabilities: review capabilities
+[PASS] gentle-ai review-status-help: review status --help
+[PASS] gentle-ai review-stop-hook-help: review stop-hook --help
+[PASS] codebase-memory-mcp version: 0.13.0
+[PASS] codebase-memory-mcp config-help: config --help
+[PASS] codebase-memory-mcp detect-changes-help: cli detect_changes --help
+```
+
+- **`doctor --global` from the worktree, with the real `HOME` and running agent sessions:**
+
+```text
+[PASS] CBM-HEALTH: codebase-memory healthy (~/.local/bin/codebase-memory-mcp, v0.13.0, ignore_worktrees=true)
+[PASS] TOOL-COMPAT: Tool versions: claude 2.1.354, agy 1.6.1, engram 3.7.2, gentle-ai 4.5.0, codebase-memory-mcp 0.13.0
+[PASS] OWNERSHIP: Managed paths and vendor ledgers match ownership.json; 11 locally patched vendor file(s)
+```
+
+- **Upgrade commands in the playbook** were read from the help of each tool in an empty `HOME`. `gentle-ai upgrade`, `agy update`, `claude update` and `codebase-memory-mcp update` were not run.
+- **Not run:** `compat --live` with real tools (`T7`). Live tests use mock agents behind the real `bin/ai-delegate`.
+
 ---
 
 ## 3. Delegation Sessions
@@ -97,3 +129,6 @@ Reviewers must not read `.git/`; use this evidence instead.
 | `2026-12-21` | `claude` | Doctor warns on major/minor changes only | `claude` ships patches often; a permanent warning would be ignored | `R1`, `S27.5a` |
 | `2026-12-21` | `claude` | Real model calls only behind `--live` | Keeps the default check free, isolated, and safe for tests | `S27.4` |
 | `2026-12-21` | `claude` | Record local edits to vendor files instead of restoring them | The Spec 024 edits are intended; restoring would bring back `codegraph` | `A3`, `R4` |
+| `2026-12-21` | `claude` | The policy validators are in `bin/lib/tool_compat.py`, and `tests/validate_schemas.py` calls them | `compat` and doctor must reject an invalid policy at runtime (`S27.3e`, `S27.5c`); two copies would drift | `T1` |
+| `2026-12-21` | `claude` | `SIGTERM` and Ctrl-C kill the running probes | Each probe is in its own session, so an interrupted `--live` would otherwise keep spending tokens | `S27.4a` |
+| `2026-12-21` | `claude` | `compat` looks for tools on `PATH` first, `ai-delegate` looks in `~/.local/bin` first | Both rules already existed (`S27.3`, `ai-delegate`); with two installations, the offline probes and `--live` can test different binaries | `S27.3`, `S27.4a` |
