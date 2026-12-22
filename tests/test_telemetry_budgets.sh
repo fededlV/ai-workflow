@@ -24,7 +24,7 @@ mkdir -p "$BAD_POL"
 cp "$REPO_ROOT/policies/role-permissions.json" "$BAD_POL/"
 cp "$REPO_ROOT/policies/mcp-allowlist.json" "$BAD_POL/"
 cp "$REPO_ROOT/policies/model-routing.json" "$BAD_POL/"
-cp "$REPO_ROOT/policies/tool-contracts.json" "$BAD_POL/"
+cp "$REPO_ROOT/policies/tool-contracts.json" "$REPO_ROOT/policies/ownership.json" "$BAD_POL/"
 printf '{"schema_version":1,"max_global_rule_bytes":"ten-k","max_global_skills_warn":25,"max_global_mcps_warn":5,"max_skill_lines":60,"max_skill_bytes":4000,"max_sdlc_skills_total_bytes":24000,"max_global_mcps_fail":8}\n' > "$BAD_POL/context-budgets.json"
 set +e
 bad_pol_out="$(AI_WORKFLOW_POLICIES_DIR="$BAD_POL" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies 2>&1)"

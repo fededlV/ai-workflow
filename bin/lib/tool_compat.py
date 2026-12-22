@@ -10,6 +10,9 @@ from typing import Any, Callable
 
 TOOLS = ("claude", "agy", "engram", "gentle-ai", "codebase-memory-mcp")
 CONTRACTS_FILE = "tool-contracts.json"
+OWNERSHIP_FILE = "ownership.json"
+OWNERS = ("ai-workflow", "user", *TOOLS)
+KIND_KEY = {"symlink": "source", "ledger": "locally_patched", "json-state": "expect", "shared": "writers", "vendor": None}
 READ_ONLY_COMMANDS = (["review", "capabilities"],)  # besides any command that ends in --help
 STRICT_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
@@ -101,6 +104,64 @@ def contract_errors(data: Any, root: Path) -> list[str]:
             if probe_id is not None and probe_id in seen:
                 errors.append(f"{name}: duplicate probe id {probe_id!r}")
             seen.append(probe_id)
+    return errors
+
+
+def _kind_errors(label: str, surface: dict, root: Path) -> list[str]:
+    kind, errors = surface["kind"], []
+    if kind == "symlink":
+        source = surface["source"]
+        if surface["owner"] != "ai-workflow":
+            errors.append(f"{label}: owner of a symlink must be ai-workflow")
+        if not _is_text(source) or surface["path"].endswith("/*") != source.endswith("/*"):
+            errors.append(f"{label}: path and source must both end in /*, or neither")
+        elif not _is_repo_path(source.removesuffix("/*"), root):
+            errors.append(f"{label}: source does not exist in the repository: {source!r}")
+    elif kind == "ledger":
+        patched = surface["locally_patched"]
+        if not isinstance(patched, dict):
+            errors.append(f"{label}: locally_patched must be an object of file name to reason")
+        else:
+            errors += [f"{label}: locally_patched[{n!r}] needs a reason" for n, why in patched.items() if not _is_text(why)]
+    elif kind == "json-state" and not (isinstance(surface["expect"], dict) and surface["expect"]):
+        errors.append(f"{label}: expect must be a non-empty object")
+    elif kind == "shared":
+        writers = surface["writers"]
+        if not _is_text_list(writers) or any(w not in OWNERS for w in writers):
+            errors.append(f"{label}: writers must be a non-empty list of known owners (got {writers!r})")
+    return errors
+
+
+def ownership_errors(data: Any, root: Path) -> list[str]:
+    """Return every defect of a parsed ownership.json."""
+    errors = _root_errors(data, "surfaces")
+    if errors:
+        return errors
+    if not isinstance(data["surfaces"], list) or not data["surfaces"]:
+        return ["surfaces must be a non-empty list"]
+    seen: set[str] = set()
+    for i, surface in enumerate(data["surfaces"]):
+        if not isinstance(surface, dict):
+            errors.append(f"surfaces[{i}] must be a JSON object")
+            continue
+        path = surface.get("path")
+        if not _is_text(path) or not path.startswith("~/") or ".." in Path(path).parts:
+            errors.append(f"surfaces[{i}]: path must start with ~/ and must not contain '..' (got {path!r})")
+            continue
+        if path in seen:
+            errors.append(f"duplicate path {path}")
+        seen.add(path)
+        kind, owner = surface.get("kind"), surface.get("owner")
+        if not isinstance(kind, str) or kind not in KIND_KEY:
+            errors.append(f"{path}: unknown kind {kind!r}")
+            continue
+        kind_key = KIND_KEY[kind]
+        found = _key_errors(path, surface, {"path", "owner", "kind", "updated_by"} | ({kind_key} if kind_key else set()))
+        if "owner" in surface and owner not in OWNERS:
+            found.append(f"{path}: unknown owner {owner!r}")
+        if "updated_by" in surface and not _is_text(surface["updated_by"]):
+            found.append(f"{path}: updated_by must be a non-empty string")
+        errors += found or _kind_errors(path, surface, root)
     return errors
 
 

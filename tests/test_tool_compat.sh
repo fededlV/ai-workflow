@@ -12,28 +12,43 @@ fail() { printf 'FAIL: %s\n' "$1" >&2; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 TMP="$(cd "$(mktemp -d)" && pwd -P)"
 trap 'rm -rf "$TMP"' EXIT
 
-# rejects <file> <label> <jq filter> <expected substring>...: a defect copy exits 1 with a FAIL line that names the defect
+# rejects <file> <label> <jq filter> <expected substring>...: a defect copy exits 1 with a FAIL line that names the defect.
+# The cases are independent, so they run in the background; collect_rejects prints their results in order.
+REJECT_COUNT=0
 rejects() {
-    local file="$1" label="$2" filter="$3" rc=0 line want
-    shift 3
-    rm -rf "$TMP/pol" && mkdir -p "$TMP/pol" && cp "$REPO_ROOT"/policies/*.json "$TMP/pol/"
+    REJECT_COUNT=$((REJECT_COUNT + 1))
+    while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || true; done
+    run_reject "$TMP/reject-$REJECT_COUNT" "$@" &
+}
+run_reject() {
+    local dir="$1" file="$2" label="$3" filter="$4" rc=0 line want
+    shift 4
+    mkdir -p "$dir/pol" && cp "$REPO_ROOT"/policies/*.json "$dir/pol/"
     if [ "$filter" = "MISSING" ]; then
-        rm "$TMP/pol/$file"
+        rm "$dir/pol/$file"
     elif [ "$filter" = "BADJSON" ]; then
-        printf '{bad' > "$TMP/pol/$file"
+        printf '{bad' > "$dir/pol/$file"
     else
-        jq "$filter" "$REPO_ROOT/policies/$file" > "$TMP/pol/$file"
+        jq "$filter" "$REPO_ROOT/policies/$file" > "$dir/pol/$file"
     fi
-    AI_WORKFLOW_POLICIES_DIR="$TMP/pol" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies >"$TMP/out" 2>&1 || rc=$?
-    line="$(grep -F "FAIL: $file: " "$TMP/out" || true)"
+    AI_WORKFLOW_POLICIES_DIR="$dir/pol" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies >"$dir/out" 2>&1 || rc=$?
+    line="$(grep -F "FAIL: $file: " "$dir/out" || true)"
     for want in "$@"; do
         [[ "$line" == *"$want"* ]] || rc="$rc, no '$want'"
     done
     if [ "$rc" = "1" ] && [ -n "$line" ]; then
-        pass "$file rejects $label"
+        printf 'ok %s rejects %s\n' "$file" "$label" > "$dir/result"
     else
-        fail "$file rejects $label (rc=$rc, out='$(head -c 600 "$TMP/out")')"
+        printf 'no %s rejects %s (rc=%s, out=%s)\n' "$file" "$label" "$rc" "$(head -c 600 "$dir/out")" > "$dir/result"
     fi
+}
+collect_rejects() {
+    local i result
+    wait
+    for i in $(seq 1 "$REJECT_COUNT"); do
+        result="$(cat "$TMP/reject-$i/result" 2>&1 || true)"
+        if [ "${result%% *}" = "ok" ]; then pass "${result#ok }"; else fail "$result"; fi
+    done
 }
 
 # --- S27.1a: validation of policies/tool-contracts.json ---
@@ -104,6 +119,82 @@ then
     pass "S27.1b: recorded minimum versions and probes"
 else
     fail "S27.1b: recorded contracts ($(cat "$TMP/out"))"
+fi
+
+# --- S27.2a: validation of policies/ownership.json ---
+OW=ownership.json
+link='(.surfaces[] | select(.path == "~/.gemini/GEMINI.md"))'
+first_of() { printf '(first(.surfaces[] | select(.kind == "%s")))' "$1"; }
+rejects $OW "a missing file" MISSING "missing"
+rejects $OW "invalid JSON" BADJSON "invalid JSON"
+rejects $OW "schema_version 2" '.schema_version = 2' "schema_version"
+rejects $OW "an unknown root key" '.extra = 1' "unknown key" "extra"
+rejects $OW "empty surfaces" '.surfaces = []' "surfaces"
+rejects $OW "a surface that is not an object" '.surfaces += [1]' "object"
+rejects $OW "a duplicate path" '.surfaces += [.surfaces[0]]' "duplicate path" "~/.local/bin/ai-workflow"
+rejects $OW "an unknown owner" "$link.owner = \"bogus\"" "~/.gemini/GEMINI.md" "owner" "bogus"
+rejects $OW "a symlink owned by a vendor" "$link.owner = \"claude\"" "~/.gemini/GEMINI.md" "owner"
+rejects $OW "an unknown kind" "$link.kind = \"bogus\"" "~/.gemini/GEMINI.md" "kind" "bogus"
+rejects $OW "an unknown key" "$link.extra = 1" "~/.gemini/GEMINI.md" "unknown key" "extra"
+rejects $OW "a key of another kind" "$link.expect = {\"a\": 1}" "~/.gemini/GEMINI.md" "unknown key" "expect"
+rejects $OW "an empty updated_by" "$link.updated_by = \"\"" "~/.gemini/GEMINI.md" "updated_by"
+rejects $OW "a source that does not exist" "$link.source = \"rules/nope.md\"" "~/.gemini/GEMINI.md" "source" "rules/nope.md"
+rejects $OW "a source outside the repository" "$link.source = \"../ai-workflow\"" "~/.gemini/GEMINI.md" "source"
+rejects $OW "a glob source with a plain path" "$link.source = \"plugins/sdlc-studio/skills/*\"" "~/.gemini/GEMINI.md" "/*"
+rejects $OW "a path without ~/" "$link.path = \"/etc/passwd\"" "/etc/passwd" "~/"
+rejects $OW "a path with .." "$link.path = \"~/../x\"" "~/../x" "'..'"
+for pair in symlink:source ledger:locally_patched json-state:expect shared:writers; do
+    kind="${pair%%:*}" key="${pair#*:}"
+    rejects $OW "a $kind entry without $key" "$(first_of "$kind") |= del(.$key)" "missing key '$key'"
+done
+rejects $OW "an empty locally_patched reason" "$(first_of ledger).locally_patched[\"jd-judge-a.md\"] = \" \"" "locally_patched" "jd-judge-a.md"
+rejects $OW "an empty expect" "$(first_of json-state).expect = {}" "~/.gentle-ai/state.json" "expect"
+rejects $OW "an unknown writer" "$(first_of shared).writers = [\"bogus\"]" "writers"
+collect_rejects
+
+# --- S27.2b: the map matches what sync-links creates, and records the known shared and vendor paths ---
+mkdir -p "$TMP/sync"
+HOME="$TMP/sync" "$REPO_ROOT/bin/ai-workflow" sync-links >"$TMP/out" 2>&1 || cat "$TMP/out" >&2
+if python3 -I -B - "$REPO_ROOT" "$TMP/sync" >"$TMP/out" 2>&1 << 'PYEOF'
+import json, os, sys
+from pathlib import Path
+
+root, home = Path(sys.argv[1]), Path(sys.argv[2])
+surfaces = {s["path"]: s for s in json.loads((root / "policies/ownership.json").read_text(encoding="utf-8"))["surfaces"]}
+
+created = {
+    (str(p.relative_to(home)), os.path.realpath(p))
+    for d, dirs, files in os.walk(home) for p in (Path(d) / n for n in dirs + files) if p.is_symlink()
+}
+mapped = set()
+for s in (s for s in surfaces.values() if s["kind"] == "symlink"):
+    if s["path"].endswith("/*"):
+        children = [c for c in (root / s["source"][:-2]).iterdir() if c.is_dir()]
+        mapped |= {(f"{s['path'][2:-2]}/{c.name}", str(c.resolve())) for c in children}
+    else:
+        mapped.add((s["path"][2:], str((root / s["source"]).resolve())))
+assert created and created == mapped, sorted(created ^ mapped)
+
+jd = ["jd-fix-agent.md", "jd-judge-a.md", "jd-judge-b.md"]
+review = [f"review-{n}.md" for n in ("readability", "refuter", "reliability", "resilience", "risk")]
+for path, names in (("~/.claude/agents", jd + review), ("~/.gemini/config/agents", jd)):
+    ledger = surfaces[f"{path}/.gentle-ai-native-agent-ownership.json"]
+    assert ledger["kind"] == "ledger" and ledger["owner"] == "gentle-ai", ledger
+    assert ledger["locally_patched"] == dict.fromkeys(names, "Spec 024 migration"), ledger
+state = surfaces["~/.gentle-ai/state.json"]
+assert state["kind"] == "json-state" and state["expect"] == {"installed_agents": []}, state
+kinds = {
+    "shared": ["~/.claude/settings.json", "~/.claude.json", "~/.gemini/config/mcp_config.json",
+               "~/.gemini/config/hooks.json", "~/.claude/CLAUDE.md"],
+    "vendor": ["~/.engram", "~/.cache/codebase-memory-mcp", "~/.claude/plugins"],
+}
+for kind, paths in kinds.items():
+    assert all(surfaces[p]["kind"] == kind for p in paths), kind
+PYEOF
+then
+    pass "S27.2b: the ownership map equals the sync-links result and records ledgers, shared and vendor paths"
+else
+    fail "S27.2b: ownership map ($(cat "$TMP/out"))"
 fi
 
 printf '\n=== test_tool_compat.sh: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"

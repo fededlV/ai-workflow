@@ -1058,7 +1058,10 @@ def validate_policies(policies_dir: Path) -> int:
                                             f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].effort invalid: {effort!r}"
                                         )
 
-    for fname, check in ((tool_compat.CONTRACTS_FILE, tool_compat.contract_errors),):
+    for fname, check in (
+        (tool_compat.CONTRACTS_FILE, tool_compat.contract_errors),
+        (tool_compat.OWNERSHIP_FILE, tool_compat.ownership_errors),
+    ):
         _, found = tool_compat.load_policy(policies_dir / fname, REPO_ROOT, check)
         errors.extend(f"{fname}: {err}" for err in found)
 
@@ -1070,7 +1073,7 @@ def validate_policies(policies_dir: Path) -> int:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
-    extras = ["model-routing.json", tool_compat.CONTRACTS_FILE]
+    extras = ["model-routing.json", tool_compat.CONTRACTS_FILE, tool_compat.OWNERSHIP_FILE]
     if mcp_file.is_file():
         extras.append("mcp-allowlist.json")
     if cb_file.is_file():

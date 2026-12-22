@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "surfaces": [
+    {
+      "path": "~/.local/bin/ai-workflow",
+      "owner": "ai-workflow",
+      "kind": "symlink",
+      "updated_by": "ai-workflow sync-links",
+      "source": "bin/ai-workflow"
+    },
+    {
+      "path": "~/.local/bin/ai-delegate",
+      "owner": "ai-workflow",
+      "kind": "symlink",
+      "updated_by": "ai-workflow sync-links",
+      "source": "bin/ai-delegate"
+    },
+    {
+      "path": "~/.local/bin/project-bootstrap",
+      "owner": "ai-workflow",
+      "kind": "symlink",
+      "updated_by": "ai-workflow sync-links",
+      "source": "bin/project-bootstrap"
+    },
+    {
+      "path": "~/.gemini/config/plugins/sdlc-studio",
+      "owner": "ai-workflow",
+      "kind": "symlink",
+      "updated_by": "ai-workflow sync-links",
+      "source": "plugins/sdlc-studio"
+    },
+    {
+      "path": "~/.claude/agents/adversarial-verifier.md",
+      "owner": "ai-workflow",
+      "kind": "symlink",
+      "updated_by": "ai-workflow sync-links",
+      "source": "plugins/sdlc-studio/agents/adversarial-verifier.md"
+    },
+    {
+      "path": "~/.gemini/GEMINI.md",
+      "owner": "ai-workflow",
+      "kind": "symlink",
+      "updated_by": "ai-workflow sync-links",
+      "source": "rules/GEMINI.md"
+    },
+    {
+      "path": "~/.gemini/config/rules/ai-workflow-01-persona.md",
+      "owner": "ai-workflow",
+      "kind": "symlink",
+      "updated_by": "ai-workflow sync-links",
+      "source": "rules/persona-compact.md"
+    },
+    {
+      "path": "~/.gemini/config/rules/ai-workflow-02-engram.md",
+      "owner": "ai-workflow",
+      "kind": "symlink",
+      "updated_by": "ai-workflow sync-links",
+      "source": "rules/engram-compact.md"
+    },
+    {
+      "path": "~/.gemini/config/rules/ai-workflow-03-codebase-memory.md",
+      "owner": "ai-workflow",
+      "kind": "symlink",
+      "updated_by": "ai-workflow sync-links",
+      "source": "rules/codebase-memory-compact.md"
+    },
+    {
+      "path": "~/.claude/skills/*",
+      "owner": "ai-workflow",
+      "kind": "symlink",
+      "updated_by": "ai-workflow sync-links",
+      "source": "plugins/sdlc-studio/skills/*"
+    },
+    {
+      "path": "~/.claude/agents/.gentle-ai-native-agent-ownership.json",
+      "owner": "gentle-ai",
+      "kind": "ledger",
+      "updated_by": "gentle-ai install/sync (human-run)",
+      "locally_patched": {
+        "jd-fix-agent.md": "Spec 024 migration",
+        "jd-judge-a.md": "Spec 024 migration",
+        "jd-judge-b.md": "Spec 024 migration",
+        "review-readability.md": "Spec 024 migration",
+        "review-refuter.md": "Spec 024 migration",
+        "review-reliability.md": "Spec 024 migration",
+        "review-resilience.md": "Spec 024 migration",
+        "review-risk.md": "Spec 024 migration"
+      }
+    },
+    {
+      "path": "~/.gemini/config/agents/.gentle-ai-native-agent-ownership.json",
+      "owner": "gentle-ai",
+      "kind": "ledger",
+      "updated_by": "gentle-ai install/sync (human-run)",
+      "locally_patched": {
+        "jd-fix-agent.md": "Spec 024 migration",
+        "jd-judge-a.md": "Spec 024 migration",
+        "jd-judge-b.md": "Spec 024 migration"
+      }
+    },
+    {
+      "path": "~/.gentle-ai/state.json",
+      "owner": "gentle-ai",
+      "kind": "json-state",
+      "updated_by": "gentle-ai install/sync (human-run)",
+      "expect": {"installed_agents": []}
+    },
+    {
+      "path": "~/.claude/settings.json",
+      "owner": "user",
+      "kind": "shared",
+      "updated_by": "user, or ai-workflow sync-links --with-hooks",
+      "writers": ["user", "claude", "ai-workflow", "gentle-ai", "engram"]
+    },
+    {
+      "path": "~/.claude.json",
+      "owner": "claude",
+      "kind": "shared",
+      "updated_by": "claude, or ai-workflow migrate-codebase-memory (human-run)",
+      "writers": ["claude", "user", "ai-workflow", "engram", "codebase-memory-mcp"]
+    },
+    {
+      "path": "~/.gemini/config/mcp_config.json",
+      "owner": "user",
+      "kind": "shared",
+      "updated_by": "user, or ai-workflow migrate-codebase-memory (human-run)",
+      "writers": ["user", "agy", "ai-workflow", "gentle-ai", "engram", "codebase-memory-mcp"]
+    },
+    {
+      "path": "~/.gemini/config/hooks.json",
+      "owner": "ai-workflow",
+      "kind": "shared",
+      "updated_by": "ai-workflow sync-links --with-hooks",
+      "writers": ["ai-workflow", "user"]
+    },
+    {
+      "path": "~/.claude/CLAUDE.md",
+      "owner": "ai-workflow",
+      "kind": "shared",
+      "updated_by": "ai-workflow sync-links",
+      "writers": ["ai-workflow", "user", "gentle-ai"]
+    },
+    {
+      "path": "~/.engram",
+      "owner": "engram",
+      "kind": "vendor",
+      "updated_by": "engram"
+    },
+    {
+      "path": "~/.cache/codebase-memory-mcp",
+      "owner": "codebase-memory-mcp",
+      "kind": "vendor",
+      "updated_by": "codebase-memory-mcp"
+    },
+    {
+      "path": "~/.claude/plugins",
+      "owner": "claude",
+      "kind": "vendor",
+      "updated_by": "claude plugin"
+    }
+  ]
+}
