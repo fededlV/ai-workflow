@@ -1469,15 +1469,19 @@ os.chmod(cbm_bin, 0o755)
 cg_blk = "\n<!-- gentle-ai:codegraph-guidance -->\nUse codegraph_explore.\n<!-- /gentle-ai:codegraph-guidance -->\n"
 cl_own = tmp_h / ".claude/agents/.gentle-ai-native-agent-ownership.json"
 ag_own = ag_real / ".gentle-ai-native-agent-ownership.json"
-cl_own.write_text('{"owner":"gentle-ai","scope":"claude"}\n', encoding="utf-8")
-ag_own.write_text('{"owner":"gentle-ai","scope":"antigravity"}\n', encoding="utf-8")
-own_before = (cl_own.read_bytes(), ag_own.read_bytes())
 
 for n in ("jd-fix-agent.md", "jd-judge-a.md", "jd-judge-b.md"):
     (tmp_h / ".claude/agents" / n).write_text(f"---\nname: {n[:-3]}\ntools: Read, Grep, mcp__codegraph__codegraph_explore\n---\nBody.{cg_blk}", encoding="utf-8")
     (ag_real / n).write_text(f"---\nname: {n[:-3]}\n---\nAG body.{cg_blk}", encoding="utf-8")
 for n in ("review-readability.md", "review-refuter.md", "review-reliability.md", "review-security.md", "review-tests.md"):
     (tmp_h / ".claude/agents" / n).write_text(f"---\nname: {n[:-3]}\ntools: []\n---\nDetached.{cg_blk}", encoding="utf-8")
+# Real ledgers hold the hashes from before the migration; the migration edits these files, as locally_patched records
+patched = {s["path"]: s["locally_patched"] for s in json.loads((repo_root / "policies/ownership.json").read_text(encoding="utf-8"))["surfaces"] if s["kind"] == "ledger"}
+for own, shown in ((cl_own, "~/.claude/agents"), (ag_own, "~/.gemini/config/agents")):
+    files = {n: hashlib.sha256((own.parent / n).read_bytes()).hexdigest() for n in patched[f"{shown}/{own.name}"] if (own.parent / n).is_file()}
+    assert len(files) >= 3, files
+    own.write_text(json.dumps({"version": 1, "files": files}) + "\n", encoding="utf-8")
+own_before = (cl_own.read_bytes(), ag_own.read_bytes())
 (tmp_h / ".gemini/config/gentle-ai/guidance.md").write_text(f"# Guidance\nKeep.{cg_blk}", encoding="utf-8")
 
 (tmp_h / ".gemini/config/mcp_config.json").write_text(
@@ -1500,7 +1504,7 @@ for n in ("review-readability.md", "review-refuter.md", "review-reliability.md",
     }) + "\n",
     encoding="utf-8",
 )
-(tmp_h / ".gentle-ai/state.json").write_text(json.dumps({"community_tools": ["codegraph"], "version": 1}) + "\n", encoding="utf-8")
+(tmp_h / ".gentle-ai/state.json").write_text(json.dumps({"installed_agents": [], "community_tools": ["codegraph"], "version": 1}) + "\n", encoding="utf-8")
 
 # 3. Pre-migration doctor --global --json exits 3 with CODEGRAPH-RETIRED: WARN, CBM-HEALTH: WARN, 0 FAIL
 r_doc_pre = run_cmd([str(repo_root / "bin/ai-workflow"), "doctor", "--global", "--json"])

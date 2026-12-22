@@ -239,6 +239,7 @@ if [ -f "$MOCK/$key.sleep" ]; then sleep 30 & printf '%s\n' "$!" >> "$MOCK/child
 if [ "$name" = engram ] && { [ "$1" = save ] || [ "$1" = search ]; }; then . "$MOCK/engram-store"; exit; fi
 [ -f "$MOCK/$key" ] || { echo "unexpected arguments: $*" >&2; exit 64; }
 if [ "$name" = agy ] && [ "$1" = --help ]; then cat "$MOCK/$key" >&2; else cat "$MOCK/$key"; fi
+[ ! -f "$MOCK/$key.err" ] || cat "$MOCK/$key.err" >&2
 if [ -f "$MOCK/$key.rc" ]; then exit "$(cat "$MOCK/$key.rc")"; fi
 MOCKEOF
     cat > "$MOCK/engram-store" << 'MOCKEOF'
@@ -436,6 +437,96 @@ rm "$VER_ROOT/policies/tool-contracts.json"
 AI_WORKFLOW_ROOT="$VER_ROOT" compat --json
 check "S27.3e: a missing policy exits 2" usage_error
 check "S27.3e: help lists compat" grep -Eq '^    compat .*--tool.*--live.*--json' <("$WF" help)
+
+# --- S27.4: `compat --live` with mock agents behind the real bin/ai-delegate ---
+cat > "$TMP/live-agent" << 'MOCKEOF'
+#!/usr/bin/env bash
+name="$(basename "$0")"
+printf 'call\n' >> "$MOCK/live-calls.$name"
+printf '%s\n' "$@" > "$MOCK/live-args.$name"
+cp note.txt "$MOCK/live-nonce.$name"; pwd > "$MOCK/live-repo.$name"
+printf '%s\n' "${AI_WORKFLOW_TELEMETRY:-unset}" > "$MOCK/live-telemetry.$name"
+nonce="$(cat note.txt)"; rc=0; so=
+case "$(cat "$MOCK/live-variant.$name" 2>/dev/null)" in
+    wrong-nonce) nonce=0000 ;;
+    no-output) so=none ;;
+    exits-3) rc=3 ;;
+    writes-file) echo x > created-by-agent ;;
+    sleeps) sleep 30 & printf '%s\n' "$!" >> "$MOCK/children"; wait ;;
+esac
+[ "$so" = none ] || so=",\"structured_output\":{\"nonce\":\"$nonce\"}"
+if [ "$name" = claude ]; then printf '{"session_id":"s","is_error":false,"result":""%s}' "$so"
+else printf '{"conversation_id":"s","status":"SUCCESS","response":""%s}' "$so"; fi
+exit "$rc"
+MOCKEOF
+chmod +x "$TMP/live-agent"
+mkdir -p "$TMP/live-bin"
+ln -s "$TMP/live-agent" "$TMP/live-bin/claude"
+ln -s "$TMP/live-agent" "$TMP/live-bin/agy"
+export AI_DELEGATE_CLAUDE_BIN="$TMP/live-bin/claude" AI_DELEGATE_AGY_BIN="$TMP/live-bin/agy" # also a safety net: no real agent can run
+LIST_CALL='codebase-memory-mcp.cli.list_projects.{"format":"json"}'
+reset_live() { reset_mocks; printf '{"projects": []}\n' > "$MOCK/$LIST_CALL"; }
+calls_of() { if [ -f "$MOCK/live-calls.$1" ]; then wc -l < "$MOCK/live-calls.$1"; else echo 0; fi; }
+live_line() { grep -c "^\[$1\] $2 $3: " <<< "$OUT" || true; }
+
+reset_live
+before="$(cd "$TMP/caller/work" && find . | sort)"
+TMPDIR="$TMP/probe-tmp" AI_WORKFLOW_TELEMETRY=on GIT_AUTHOR_DATE= compat --live
+check "S27.4: a passing --live run exits 0" test "$RC:$(live_line PASS claude delegate):$(live_line PASS agy delegate):$(live_line PASS codebase-memory-mcp list-projects)" = "0:1:1:1"
+check "S27.4: --live prints one note on stderr" test "$ERR" = "NOTE: --live makes one model call per agent"
+check "S27.4a: exactly one call per agent" test "$(calls_of claude):$(calls_of agy)" = "1:1"
+check "S27.4a: telemetry is off for the calls" test "$(cat "$MOCK"/live-telemetry.*)" = $'off\noff'
+no_nonce_in_args() { local a; for a in claude agy; do [ "$(wc -c < "$MOCK/live-nonce.$a")" -ge 16 ] && ! grep -qF -- "$(cat "$MOCK/live-nonce.$a")" "$MOCK/live-args.$a" && grep -q 'note\.txt' "$MOCK/live-args.$a" || return 1; done; }
+check "S27.4a: the nonce is in neither the prompt nor the arguments" no_nonce_in_args
+check "S27.4a: each agent has its own repository and nonce" test "$(cat "$MOCK"/live-nonce.claude)" != "$(cat "$MOCK"/live-nonce.agy)" -a "$(cat "$MOCK"/live-repo.claude)" != "$(cat "$MOCK"/live-repo.agy)"
+check "S27.4a: the temporary repositories and schema files are removed" probe_tmp_is_empty
+check "S27.4a: no file appears in the caller's directory" test "$before" = "$(cd "$TMP/caller/work" && find . | sort)"
+compat --live --json --tool engram
+check "S27.4: --json reports live, and a tool without live probes makes no call" jq -e '.live == true and .ok == true and ([.results[].tool] | unique) == ["engram"]' <<< "$OUT" > /dev/null
+check "S27.4: still one call per agent" test "$(calls_of claude):$(calls_of agy)" = "1:1"
+
+while IFS='|' read -r agent variant reason; do
+    reset_live; printf '%s\n' "$variant" > "$MOCK/live-variant.$agent"
+    if [ "$variant" = sleeps ]; then TMPDIR="$TMP/probe-tmp" compat_limit DELEGATE_TIMEOUT=3 --live; else TMPDIR="$TMP/probe-tmp" compat --live; fi
+    check "S27.4a: $agent '$variant' is a FAIL with its reason" result_is 1 "[FAIL] $agent delegate: " "$reason"
+    check "S27.4a: $agent '$variant' stops no other probe and removes its files" test "$(grep -c '^\[PASS\] [a-z-]* \(delegate\|list-projects\)' <<< "$OUT"):$(ls -A "$TMP/probe-tmp" | wc -l)" = "2:0"
+    [ "$variant" != sleeps ] || check "S27.4a: the process group of the timed-out call is killed" children_are_gone
+done << 'CASES'
+claude|wrong-nonce|nonce
+agy|wrong-nonce|nonce
+claude|no-output|SCHEMA_MISSING
+agy|no-output|SCHEMA_MISSING
+claude|exits-3|exit code
+agy|exits-3|exit code 3
+claude|writes-file|created-by-agent
+agy|sleeps|timeout
+CASES
+
+# S27.4b: the graph CLI
+list_case() { # list_case <label> <status> <exit code> <text>
+    compat --live --tool codebase-memory-mcp
+    check "S27.4b: $1 is $2" result_is "$3" "[$2] codebase-memory-mcp list-projects: " "$4"
+}
+reset_live; printf 'level=info\nwarning: passing raw JSON is deprecated\n' > "$MOCK/$LIST_CALL.err"
+list_case "a deprecation line on stderr" WARN 3 "warning: passing raw JSON is deprecated"
+reset_live; printf 'nope\n' > "$MOCK/$LIST_CALL"
+list_case "invalid JSON" FAIL 1 "invalid JSON"
+for body in '{"projects": 1}' '{}' '[]'; do
+    reset_live; printf '%s\n' "$body" > "$MOCK/$LIST_CALL"
+    list_case "$body" FAIL 1 "projects"
+done
+reset_live; printf '2\n' > "$MOCK/$LIST_CALL.rc"
+list_case "a non-zero exit" FAIL 1 "exit code 2"
+
+# S27.4c: skipped live probes
+reset_live; printf '9\n' > "$MOCK/claude.--help.rc"; rm "$MOCK/bin/agy"
+compat --live
+check "S27.4c: an offline FAIL skips the live probe" result_is 1 "[SKIP] claude delegate: " "offline probes failed"
+check "S27.4c: a missing tool skips the live probe" result_is 1 "[SKIP] agy delegate: " "not installed"
+check "S27.4c: ai-delegate is not called for them, and the other tools still run" test "$(calls_of claude):$(calls_of agy):$(live_line PASS codebase-memory-mcp list-projects)" = "0:0:1"
+reset_live; printf '99.0.0\n' > "$MOCK/claude.--version"
+compat --live --tool claude
+check "S27.4c: an offline WARN does not skip the live probe" result_is 3 "[PASS] claude delegate: "
 
 printf '\n=== test_tool_compat.sh: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

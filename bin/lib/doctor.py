@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -98,6 +99,106 @@ def check_tool_versions(repo_root: Path) -> dict[str, str]:
     found = ", ".join(f"{r.tool} {r.detail}" for r in results if r.status == "PASS") or "none"
     missing = ", ".join(r.tool for r in results if r.status == "SKIP")
     return make_check("TOOL-COMPAT", "PASS", f"Tool versions: {found}" + (f"; not installed: {missing}" if missing else ""))
+
+
+def main_checkout(repo_root: Path) -> Path | None:
+    """The main checkout of a linked git worktree, or None when repo_root is not one."""
+    try:
+        git_dir = Path((repo_root / ".git").read_text(encoding="utf-8").removeprefix("gitdir:").strip())
+        common = (git_dir / (git_dir / "commondir").read_text(encoding="utf-8").strip()).resolve()
+    except (OSError, ValueError):  # a directory in the main checkout, or no repository at all
+        return None
+    return common.parent if common.name == ".git" else None
+
+
+def symlink_drift(path: Path, source: str, roots: list[Path]) -> str:
+    if not os.path.lexists(path):
+        return ""
+    if path.exists() and any(path.resolve() == (root / source).resolve() for root in roots):
+        return ""
+    if path.is_symlink():
+        return f"points to {os.readlink(path)}"
+    if path.is_dir():
+        return "replaced by a directory"
+    original = roots[0] / source
+    return "" if original.is_file() and path.read_bytes() == original.read_bytes() else "replaced by another file"
+
+
+def ledger_drift(ledger: Path, patched: dict[str, str]) -> tuple[dict[str, str], int]:
+    """Return file name -> problem ("" is the ledger itself), and how many files have intended local edits."""
+    try:
+        data = json.loads(ledger.read_text(encoding="utf-8"))
+        files = data["files"]
+        valid = data["version"] == 1 and isinstance(files, dict) and all(
+            isinstance(digest, str) and name and "/" not in name and ".." not in name for name, digest in files.items()
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        return {"": "malformed ledger"}, 0
+    drift: dict[str, str] = {}
+    edited = 0
+    for name, digest in sorted(files.items()):
+        file = ledger.parent / name
+        if not file.is_file():
+            drift[name] = "missing"
+        elif hashlib.sha256(file.read_bytes()).hexdigest() != digest:
+            if name in patched:
+                edited += 1
+            else:
+                drift[name] = "differs from its ledger"
+    return drift, edited
+
+
+def json_state_drift(path: Path, expect: dict[str, object]) -> str:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "malformed JSON"
+    if not isinstance(data, dict):
+        return "malformed JSON"
+    wrong = [k for k, want in expect.items() if k not in data or json.dumps(data[k]) != json.dumps(want)]
+    return f"unexpected {', '.join(wrong)}" if wrong else ""
+
+
+def check_ownership(home: Path, repo_root: Path) -> dict[str, str]:
+    """OWNERSHIP (S27.5b): compare HOME with policies/ownership.json. It never repairs anything."""
+    policy = repo_root / "policies" / tool_compat.OWNERSHIP_FILE
+    fix = f"For managed links run 'ai-workflow sync-links --dry-run'; for vendor files follow {UPGRADE_PLAYBOOK}."
+    drift: list[str] = []
+    edited = 0
+    try:
+        data, errors = tool_compat.load_policy(policy, repo_root, tool_compat.ownership_errors)
+        if errors:
+            return make_check("OWNERSHIP", "WARN", f"policy unavailable: {policy.name}: {errors[0]}", fix)
+        roots = [repo_root, *filter(None, [main_checkout(repo_root)])]
+        for surface in data["surfaces"]:
+            shown, kind = surface["path"], surface["kind"]
+            path = home / shown[2:]
+            if kind == "symlink":
+                links = [(shown, surface["source"])]
+                if shown.endswith("/*"):
+                    parent = surface["source"][:-2]
+                    names = sorted(d.name for d in (repo_root / parent).iterdir() if d.is_dir())
+                    links = [(f"{shown[:-2]}/{name}", f"{parent}/{name}") for name in names]
+                found = {link: symlink_drift(home / link[2:], source, roots) for link, source in links}
+            elif not os.path.lexists(path):
+                continue
+            elif kind == "ledger":
+                problems, count = ledger_drift(path, surface["locally_patched"])
+                edited += count
+                found = {f"{os.path.dirname(shown)}/{name}" if name else shown: why for name, why in problems.items()}
+            elif kind == "json-state":
+                found = {shown: json_state_drift(path, surface["expect"])}
+            else:  # shared and vendor entries are documentation
+                continue
+            drift += [f"{where} ({why})" for where, why in found.items() if why]
+    except Exception as exc:
+        return make_check("OWNERSHIP", "WARN", f"Unable to check path ownership: {exc}", fix)
+    note = f"{edited} locally patched vendor file(s)"
+    if drift:
+        return make_check("OWNERSHIP", "WARN", f"Ownership drift: {'; '.join(drift)}; {note}", fix)
+    return make_check("OWNERSHIP", "PASS", f"Managed paths and vendor ledgers match {policy.name}; {note}")
 
 
 def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
@@ -542,8 +643,9 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
     else:
         checks.append(make_check("CBM-HEALTH", cbm_status, cbm_msg, cbm_fix))
 
-    # 9. Third-party tool versions (S27.5)
+    # 9. Third-party tool versions and path ownership (S27.5)
     checks.append(check_tool_versions(repo_root))
+    checks.append(check_ownership(home, repo_root))
 
     return checks
 

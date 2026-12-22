@@ -660,5 +660,95 @@ S27_ID=S27.5c tool_compat_case "an invalid policy" '' WARN '(.message | contains
 rm "$tc_policy"
 S27_ID=S27.5c tool_compat_case "a missing policy" '' WARN '(.message | contains("policy unavailable"))'
 
+# S27.5b: OWNERSHIP. Each case changes its own copy of a HOME that sync-links created, so the cases run in the background.
+OWN_BASE="$TMP_BASE/own_base"
+LEDGER=.gentle-ai-native-agent-ownership.json
+make_clean_home "$OWN_BASE"
+rm "$OWN_BASE/.gemini/GEMINI.md" "$OWN_BASE/.claude/CLAUDE.md"
+HOME="$OWN_BASE" "$REPO_ROOT/bin/ai-workflow" sync-links >/dev/null
+mkdir -p "$OWN_BASE/.gemini/config/agents"
+write_ledger() { # write_ledger <directory> <file>...: the hashes of the current files
+    local dir="$1" name; shift
+    for name in "$@"; do printf '%s %s\n' "$name" "$(sha256sum < "$dir/$name" | cut -d' ' -f1)"; done \
+        | jq -Rn '{version: 1, files: ([inputs | split(" ") | {(.[0]): .[1]}] | add)}' > "$dir/$LEDGER"
+}
+for d in .claude/agents .gemini/config/agents; do
+    for n in jd-judge-a.md unlisted.md; do printf 'vendor %s\n' "$n" > "$OWN_BASE/$d/$n"; done
+    write_ledger "$OWN_BASE/$d" jd-judge-a.md unlisted.md
+done
+OWN_COUNT=0
+own_case() { # own_case <label> <shell change, run in the HOME> <PASS|WARN> <expected text in the message>
+    OWN_COUNT=$((OWN_COUNT + 1))
+    while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || true; done
+    run_own_case "$TMP_BASE/own_$OWN_COUNT" "$@" &
+}
+run_own_case() {
+    local h="$1" label="$2" change="$3" want="$4" text="$5" root="${OWN_ROOT:-$REPO_ROOT}" pre out rc=0
+    cp -a "${OWN_FROM:-$OWN_BASE}" "$h"
+    (cd "$h" && eval "$change")
+    pre="$(snapshot_tree "$h")"
+    out="$(HOME="$h" AI_WORKFLOW_ROOT="$root" PATH="$h/bin:$PATH" "$root/bin/ai-workflow" doctor --global --json 2>"$h.err")" || rc=$?
+    if [ "$pre" = "$(snapshot_tree "$h")" ] && [ ! -s "$h.err" ] && [[ "$rc" =~ ^[013]$ ]] \
+        && jq -e --arg s "$want" --arg t "$text" '[.checks[] | select(.id=="OWNERSHIP")] | length == 1 and (.[0] | .status == $s and (.message | contains($t)))' <<< "$out" >/dev/null \
+        && jq -e '[.checks[].id] | contains(["D-03", "BUDGETS", "CBM-HEALTH", "TOOL-COMPAT"])' <<< "$out" >/dev/null; then
+        printf 'ok %s is %s\n' "$label" "$want" > "$h.result"
+    else
+        printf 'no %s (rc=%s, %s, err=%s)\n' "$label" "$rc" "$(jq -c '.checks[] | select(.id=="OWNERSHIP")' <<< "$out" 2>&1 | head -c 500)" "$(head -c 300 "$h.err")" > "$h.result"
+    fi
+}
+CA=.claude/agents AA=.gemini/config/agents
+own_case "a synced HOME" : PASS "0 locally patched"
+own_case "a managed symlink replaced by another file" 'rm .gemini/GEMINI.md; echo other > .gemini/GEMINI.md' WARN "~/.gemini/GEMINI.md"
+own_case "a managed symlink replaced by a directory" 'rm .claude/skills/sdlc-orchestrator; mkdir .claude/skills/sdlc-orchestrator' WARN "~/.claude/skills/sdlc-orchestrator"
+own_case "a managed directory link replaced by a file" 'rm .claude/skills/sdlc-orchestrator; echo x > .claude/skills/sdlc-orchestrator' WARN "~/.claude/skills/sdlc-orchestrator (replaced"
+own_case "a ledger whose files are a list" "echo '{\"version\":1,\"files\":[]}' > \$CA/\$LEDGER" WARN "~/.claude/agents/$LEDGER"
+own_case "a managed symlink to another target" 'ln -sfn /etc/hostname .local/bin/ai-delegate' WARN "~/.local/bin/ai-delegate"
+own_case "a dangling managed symlink" 'ln -sfn /nonexistent .claude/agents/adversarial-verifier.md' WARN "~/.claude/agents/adversarial-verifier.md"
+own_case "an unlisted ledger file with another hash" 'echo changed >> $CA/unlisted.md' WARN "~/.claude/agents/unlisted.md"
+own_case "a missing ledger file" 'rm $AA/unlisted.md' WARN "~/.gemini/config/agents/unlisted.md"
+own_case "a missing file, even when it is locally patched" 'rm $CA/jd-judge-a.md' WARN "~/.claude/agents/jd-judge-a.md"
+own_case "a ledger that is not JSON" 'echo "{bad" > $CA/$LEDGER' WARN "~/.claude/agents/$LEDGER"
+own_case "a ledger without files" "echo '{\"version\":1}' > \$AA/\$LEDGER" WARN "~/.gemini/config/agents/$LEDGER"
+own_case "a ledger with a hash that is not text" "echo '{\"version\":1,\"files\":{\"unlisted.md\":1}}' > \$CA/\$LEDGER" WARN "~/.claude/agents/$LEDGER"
+own_case "a ledger that names a file with /" "echo '{\"version\":1,\"files\":{\"a/b.md\":\"00\"}}' > \$CA/\$LEDGER" WARN "~/.claude/agents/$LEDGER"
+own_case "a ledger that names .." "echo '{\"version\":1,\"files\":{\"..\":\"00\"}}' > \$CA/\$LEDGER" WARN "~/.claude/agents/$LEDGER"
+own_case "state.json with an installed agent" "echo '{\"installed_agents\":[\"claude-code\"]}' > .gentle-ai/state.json" WARN "~/.gentle-ai/state.json"
+own_case "state.json without the key" "echo '{}' > .gentle-ai/state.json" WARN "~/.gentle-ai/state.json"
+own_case "a malformed state.json" "echo '[' > .gentle-ai/state.json" WARN "~/.gentle-ai/state.json"
+own_case "two changes at once" 'rm .gemini/GEMINI.md; echo x > .gemini/GEMINI.md; rm $AA/unlisted.md' WARN "~/.gemini/config/agents/unlisted.md"
+own_case "a HOME where nothing is installed" 'rm -rf .local .claude/agents .claude/skills .gemini/GEMINI.md .gemini/config/rules .gemini/config/plugins .gemini/config/agents .gentle-ai' PASS "0 locally patched"
+own_case "a regular file identical to its source" 'rm .gemini/GEMINI.md; cp "$REPO_ROOT/rules/GEMINI.md" .gemini/GEMINI.md' PASS "0 locally patched"
+own_case "a changed file listed in locally_patched" 'echo changed >> $CA/jd-judge-a.md; echo changed >> $AA/jd-judge-a.md' PASS "2 locally patched"
+
+# Doctor from a worktree accepts links to the main checkout; doctor from the main checkout rejects links to a worktree
+OWN_MAIN="$TMP_BASE/own_main"
+mkdir "$OWN_MAIN"
+for entry in bin hooks rules plugins policies tests GLOBAL_RULES.md VERSION; do cp -a "$REPO_ROOT/$entry" "$OWN_MAIN/"; done
+git -C "$OWN_MAIN" init -q -b main
+git -C "$OWN_MAIN" add -A
+git -C "$OWN_MAIN" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm base
+git -C "$OWN_MAIN" worktree add -q "$TMP_BASE/own_wt" -b wt
+mkdir "$TMP_BASE/own_from_main" "$TMP_BASE/own_from_wt"
+HOME="$TMP_BASE/own_from_main" "$OWN_MAIN/bin/ai-workflow" sync-links >/dev/null
+HOME="$TMP_BASE/own_from_wt" "$TMP_BASE/own_wt/bin/ai-workflow" sync-links >/dev/null
+for h in own_from_main own_from_wt; do cp -a "$OWN_BASE/bin" "$TMP_BASE/$h/"; done
+OWN_ROOT="$TMP_BASE/own_wt" OWN_FROM="$TMP_BASE/own_from_main" own_case "a link to the main checkout, seen from its worktree" : PASS "0 locally patched"
+OWN_ROOT="$OWN_MAIN" OWN_FROM="$TMP_BASE/own_from_wt" own_case "a link to a worktree, seen from the main checkout" : WARN "~/.local/bin/ai-workflow"
+
+# S27.5c: an unavailable ownership policy
+for kind in missing invalid; do
+    root="$TMP_BASE/own_root_$kind"
+    mkdir "$root"
+    for entry in "$REPO_ROOT"/*; do [ "$(basename "$entry")" = policies ] || ln -s "$entry" "$root/"; done
+    cp -r "$REPO_ROOT/policies" "$root/policies"
+    if [ "$kind" = missing ]; then rm "$root/policies/ownership.json"; else echo '{"schema_version": 2}' > "$root/policies/ownership.json"; fi
+    OWN_ROOT="$root" own_case "S27.5c: the $kind policy" : WARN "policy unavailable"
+done
+wait
+for i in $(seq 1 "$OWN_COUNT"); do
+    result="$(cat "$TMP_BASE/own_$i.result" 2>&1 || true)"
+    if [ "${result%% *}" = ok ]; then pass "S27.5b OWNERSHIP: ${result#ok }"; else fail "S27.5b OWNERSHIP: $result"; fi
+done
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
