@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `None`
-- **Pending Tasks:** `T1`, `T2` (`Route: human-only`), `T3`
+- **Completed Tasks:** `T1`
+- **Pending Tasks:** `T2` (`Route: human-only`), `T3` (blocked on `T2`)
 
 ---
 
@@ -36,6 +36,11 @@
 - **`challenge-r6` (`gemini`, `2026-12-22`): `READY`** (0 Blocking, 0 Important, 2 Minor). Carried as binding notes for `T1`; spec/tasks left unchanged so the READY receipt stays current:
   1. Record positions with `max()`, so results that arrive out of order cannot lower the last commit or save number.
   2. Add tests for a failed save whose `tool_result` is repeated without an error (still reminds) and for an unhashable id such as `[]` or `{}` (no exception).
+
+- **`T1` (`2026-12-22`, commit `a97be6f`):**
+  - Worktree: `/home/fede/.config/ai-workflow-worktrees/spec-028`.
+  - Scratch script for `T2`: `/tmp/claude-1000/s/504312043254/scratchpad/apply_gate_failed_saves.py <repository root>`.
+  - `bash tests/test_review_gate.sh` before `T2`: `115 passed, 13 failed` (only `S28.1a`, `c`, `g`, `h` cases). In a disposable copy without `.git` with the script applied: `py_compile` passes, `128 passed, 0 failed`, and a second run of the script is refused.
 
 ### Parent Evidence (`2026-12-22`, current)
 
