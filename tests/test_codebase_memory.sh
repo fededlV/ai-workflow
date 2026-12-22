@@ -995,7 +995,7 @@ def make_mock_cbm(path: Path, *, ver: str = "0.12.1", has_iw: bool = True, lp_ou
     path.write_text(
         f"#!/usr/bin/env python3\nimport os, sqlite3, sys\nfrom pathlib import Path\na = sys.argv[1:]\n"
         f"if a == ['--version']: print('codebase-memory-mcp {ver}')\n"
-        f"elif a[:2] == ['config', 'list']: print('{cfg_line}')\n"
+        f"elif a == ['config', '--help']: print('{cfg_line}')\n"
         f"elif a[:2] == ['cli', 'list_projects']: print({lp_out!r}); sys.exit({lp_rc})\n"
         f"elif a[:4] == ['config', 'set', 'ignore_worktrees', 'true']:\n"
         f"    db = Path(os.environ['HOME']) / '.cache/codebase-memory-mcp/_config.db'\n"
@@ -1123,7 +1123,12 @@ assert "codegraph" not in (h2 / ".gemini/config/gentle-ai/guidance.md").read_tex
 assert not os.path.lexists(h2 / ".codegraph") and (bak2 / "files/.codegraph/index.db").read_text(encoding="utf-8") == "legacy-cg"
 assert not os.path.lexists(h2 / ".local/bin/codegraph") and mig.read_ignore_worktrees(h2) == "true"
 
-doc_res = subprocess.run([str(repo_root / "bin/ai-workflow"), "doctor", "--global", "--json"], capture_output=True, text=True, env={"PATH": os.environ.get("PATH", ""), "HOME": str(h2), "PYTHONDONTWRITEBYTECODE": "1"})
+stubs = work_dir / "tool-stubs"  # no doctor test runs a host tool
+stubs.mkdir()
+for tool, contract in json.loads((repo_root / "policies/tool-contracts.json").read_text(encoding="utf-8"))["tools"].items():
+    (stubs / tool).write_text(f"#!/bin/sh\necho {tool} {contract['tested']}\n", encoding="utf-8")
+    (stubs / tool).chmod(0o755)
+doc_res = subprocess.run([str(repo_root / "bin/ai-workflow"), "doctor", "--global", "--json"], capture_output=True, text=True, env={"PATH": f"{stubs}:{os.environ.get('PATH', '')}", "HOME": str(h2), "PYTHONDONTWRITEBYTECODE": "1"})
 doc_checks = {c["id"]: c["status"] for c in json.loads(doc_res.stdout)["checks"]}
 assert doc_checks.get("CODEGRAPH-RETIRED") == "PASS" and doc_checks.get("CBM-HEALTH") == "PASS", f"doctor={doc_checks}"
 
@@ -1189,7 +1194,7 @@ def make_mock_cbm(path: Path, *, cfg_set_body: str) -> Path:
     path.write_text(
         "#!/usr/bin/env python3\nimport os, sqlite3, sys\nfrom pathlib import Path\na = sys.argv[1:]\n"
         "if a == ['--version']: print('codebase-memory-mcp 0.12.1')\n"
-        "elif a[:2] == ['config', 'list']: print('ignore_worktrees = false')\n"
+        "elif a == ['config', '--help']: print('ignore_worktrees = false')\n"
         "elif a[:2] == ['cli', 'list_projects']: print('{\"projects\": []}')\n"
         "elif a[:4] == ['config', 'set', 'ignore_worktrees', 'true']:\n"
         + cfg_set_body
@@ -1396,8 +1401,16 @@ base_env = {
     "AI_WORKFLOW_ENGRAM": "off",
 }
 
+stubs = work_dir / "tool-stubs"  # no doctor test runs a host tool
+stubs.mkdir()
+for tool, contract in json.loads((repo_root / "policies/tool-contracts.json").read_text(encoding="utf-8"))["tools"].items():
+    (stubs / tool).write_text(f"#!/bin/sh\necho {tool} {contract['tested']}\n", encoding="utf-8")
+    (stubs / tool).chmod(0o755)
+doctor_env = base_env | {"PATH": f"{stubs}:{base_env['PATH']}"}
+
 def run_cmd(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, cwd=str(repo_root), capture_output=True, text=True, env=base_env)
+    env = doctor_env if "doctor" in argv else base_env
+    return subprocess.run(argv, cwd=str(repo_root), capture_output=True, text=True, env=env)
 
 def snapshot_tree(root: Path) -> dict[str, tuple]:
     snap: dict[str, tuple] = {}
@@ -1440,7 +1453,7 @@ cbm_bin = tmp_h / ".local/bin/codebase-memory-mcp"
 cbm_bin.write_text(
     "#!/usr/bin/env python3\nimport os, sqlite3, sys\nfrom pathlib import Path\na = sys.argv[1:]\n"
     "if a == ['--version']: print('codebase-memory-mcp 0.12.1')\n"
-    "elif a[:2] == ['config', 'list']: print('ignore_worktrees = false')\n"
+    "elif a == ['config', '--help']: print('ignore_worktrees = false')\n"
     "elif a[:2] == ['cli', 'list_projects']: print('{\"projects\": []}')\n"
     "elif a[:4] == ['config', 'set', 'ignore_worktrees', 'true']:\n"
     "    db = Path(os.environ['HOME']) / '.cache/codebase-memory-mcp/_config.db'\n"
@@ -1456,15 +1469,19 @@ os.chmod(cbm_bin, 0o755)
 cg_blk = "\n<!-- gentle-ai:codegraph-guidance -->\nUse codegraph_explore.\n<!-- /gentle-ai:codegraph-guidance -->\n"
 cl_own = tmp_h / ".claude/agents/.gentle-ai-native-agent-ownership.json"
 ag_own = ag_real / ".gentle-ai-native-agent-ownership.json"
-cl_own.write_text('{"owner":"gentle-ai","scope":"claude"}\n', encoding="utf-8")
-ag_own.write_text('{"owner":"gentle-ai","scope":"antigravity"}\n', encoding="utf-8")
-own_before = (cl_own.read_bytes(), ag_own.read_bytes())
 
 for n in ("jd-fix-agent.md", "jd-judge-a.md", "jd-judge-b.md"):
     (tmp_h / ".claude/agents" / n).write_text(f"---\nname: {n[:-3]}\ntools: Read, Grep, mcp__codegraph__codegraph_explore\n---\nBody.{cg_blk}", encoding="utf-8")
     (ag_real / n).write_text(f"---\nname: {n[:-3]}\n---\nAG body.{cg_blk}", encoding="utf-8")
 for n in ("review-readability.md", "review-refuter.md", "review-reliability.md", "review-security.md", "review-tests.md"):
     (tmp_h / ".claude/agents" / n).write_text(f"---\nname: {n[:-3]}\ntools: []\n---\nDetached.{cg_blk}", encoding="utf-8")
+# Real ledgers hold the hashes from before the migration; the migration edits these files, as locally_patched records
+patched = {s["path"]: s["locally_patched"] for s in json.loads((repo_root / "policies/ownership.json").read_text(encoding="utf-8"))["surfaces"] if s["kind"] == "ledger"}
+for own, shown in ((cl_own, "~/.claude/agents"), (ag_own, "~/.gemini/config/agents")):
+    files = {n: hashlib.sha256((own.parent / n).read_bytes()).hexdigest() for n in patched[f"{shown}/{own.name}"] if (own.parent / n).is_file()}
+    assert len(files) >= 3, files
+    own.write_text(json.dumps({"version": 1, "files": files}) + "\n", encoding="utf-8")
+own_before = (cl_own.read_bytes(), ag_own.read_bytes())
 (tmp_h / ".gemini/config/gentle-ai/guidance.md").write_text(f"# Guidance\nKeep.{cg_blk}", encoding="utf-8")
 
 (tmp_h / ".gemini/config/mcp_config.json").write_text(
@@ -1487,7 +1504,7 @@ for n in ("review-readability.md", "review-refuter.md", "review-reliability.md",
     }) + "\n",
     encoding="utf-8",
 )
-(tmp_h / ".gentle-ai/state.json").write_text(json.dumps({"community_tools": ["codegraph"], "version": 1}) + "\n", encoding="utf-8")
+(tmp_h / ".gentle-ai/state.json").write_text(json.dumps({"installed_agents": [], "community_tools": ["codegraph"], "version": 1}) + "\n", encoding="utf-8")
 
 # 3. Pre-migration doctor --global --json exits 3 with CODEGRAPH-RETIRED: WARN, CBM-HEALTH: WARN, 0 FAIL
 r_doc_pre = run_cmd([str(repo_root / "bin/ai-workflow"), "doctor", "--global", "--json"])

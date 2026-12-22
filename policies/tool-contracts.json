@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "tools": {
+    "claude": {
+      "min": "2.1.353",
+      "tested": "2.1.354",
+      "used_by": ["bin/ai-delegate"],
+      "probes": [
+        {
+          "id": "help",
+          "args": ["--help"],
+          "contains": [
+            "--output-format",
+            "--model",
+            "--effort",
+            "--permission-mode",
+            "--resume",
+            "--append-system-prompt[-file]",
+            "--tools",
+            "--strict-mcp-config",
+            "--json-schema"
+          ]
+        }
+      ]
+    },
+    "agy": {
+      "min": "1.6.1",
+      "tested": "1.6.1",
+      "used_by": ["bin/ai-delegate"],
+      "probes": [
+        {
+          "id": "help",
+          "args": ["--help"],
+          "contains": [
+            "--output-format",
+            "--model",
+            "--effort",
+            "--mode",
+            "--settings",
+            "--json-schema",
+            "--conversation"
+          ]
+        }
+      ]
+    },
+    "engram": {
+      "min": "3.7.2",
+      "tested": "3.7.2",
+      "used_by": ["bin/lib/engram_sync.py", "rules/engram-compact.md"],
+      "probes": [
+        {
+          "id": "help",
+          "args": ["--help"],
+          "contains": ["save <title> <msg>", "search <query>", "mcp [--tools=PROFILE]"]
+        }
+      ]
+    },
+    "gentle-ai": {
+      "min": "4.5.0",
+      "tested": "4.5.0",
+      "used_by": ["rules/claude-workflow-block.md", "hooks/pre-tool-guard.py", "tests/test_t0_rdd_env.sh"],
+      "probes": [
+        {
+          "id": "review-capabilities",
+          "args": ["review", "capabilities"],
+          "json": {"contract": "gentle-ai.review-integration/v1", "protocol.major": 1}
+        },
+        {
+          "id": "review-status-help",
+          "args": ["review", "status", "--help"],
+          "contains": ["--contract", "--agent", "--next-transition"]
+        },
+        {
+          "id": "review-stop-hook-help",
+          "args": ["review", "stop-hook", "--help"],
+          "contains": ["--agent"]
+        }
+      ]
+    },
+    "codebase-memory-mcp": {
+      "min": "0.12.1",
+      "tested": "0.13.0",
+      "used_by": ["bin/lib/review_runner.py", "bin/lib/codebase_memory_migrate.py"],
+      "probes": [
+        {
+          "id": "config-help",
+          "args": ["config", "--help"],
+          "contains": ["ignore_worktrees"]
+        },
+        {
+          "id": "detect-changes-help",
+          "args": ["cli", "detect_changes", "--help"],
+          "contains": ["--project", "--since", "--depth", "--format"]
+        }
+      ]
+    }
+  }
+}

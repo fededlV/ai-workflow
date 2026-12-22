@@ -24,6 +24,7 @@ mkdir -p "$BAD_POL"
 cp "$REPO_ROOT/policies/role-permissions.json" "$BAD_POL/"
 cp "$REPO_ROOT/policies/mcp-allowlist.json" "$BAD_POL/"
 cp "$REPO_ROOT/policies/model-routing.json" "$BAD_POL/"
+cp "$REPO_ROOT/policies/tool-contracts.json" "$REPO_ROOT/policies/ownership.json" "$BAD_POL/"
 printf '{"schema_version":1,"max_global_rule_bytes":"ten-k","max_global_skills_warn":25,"max_global_mcps_warn":5,"max_skill_lines":60,"max_skill_bytes":4000,"max_sdlc_skills_total_bytes":24000,"max_global_mcps_fail":8}\n' > "$BAD_POL/context-budgets.json"
 set +e
 bad_pol_out="$(AI_WORKFLOW_POLICIES_DIR="$BAD_POL" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies 2>&1)"
@@ -41,7 +42,11 @@ FIX_HOME="$TMP_ROOT/home_40"
 mkdir -p "$FIX_HOME/.gemini/config/rules" "$FIX_HOME/.gemini/config/plugins/ag-pack/skills" \
          "$FIX_HOME/.claude/plugins/cache/mkt/cl-pack/skills" \
          "$FIX_HOME/.claude/plugins/marketplaces/uninstalled/skills" \
-         "$FIX_HOME/.local/bin" "$FIX_HOME/.gentle-ai"
+         "$FIX_HOME/.local/bin" "$FIX_HOME/.gentle-ai" "$FIX_HOME/bin"
+while read -r name version; do
+    printf '#!/usr/bin/env bash\necho "%s %s"\n' "$name" "$version" > "$FIX_HOME/bin/$name"
+    chmod +x "$FIX_HOME/bin/$name"
+done < <(jq -r '.tools | to_entries[] | "\(.key) \(.value.tested)"' "$REPO_ROOT/policies/tool-contracts.json")
 ln -s "$REPO_ROOT/rules/GEMINI.md" "$FIX_HOME/.gemini/GEMINI.md"
 ln -s "$REPO_ROOT/rules/persona-compact.md" "$FIX_HOME/.gemini/config/rules/persona-compact.md"
 ln -s "$REPO_ROOT/rules/engram-compact.md" "$FIX_HOME/.gemini/config/rules/engram-compact.md"
@@ -82,7 +87,7 @@ for i in $(seq 1 30); do
 done
 
 set +e
-doc_json="$(HOME="$FIX_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" doctor --global --json)"
+doc_json="$(HOME="$FIX_HOME" PATH="$FIX_HOME/bin:$PATH" AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" doctor --global --json)"
 doc_rc=$?
 HOME="$FIX_HOME" python3 -B "$REPO_ROOT/tests/verify_budgets.py" >/dev/null
 vb_rc=$?

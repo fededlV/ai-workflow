@@ -66,6 +66,8 @@ COMMANDS:
     status [path]                         Inspect workflow status, agents configuration, and active specs
     doctor (--global|--project [path]) [--json]
                                           Read-only health, secret-hygiene, and context-footprint check
+    compat [--tool <name>]... [--live] [--json]
+                                          Check the installed third-party tools against policies/tool-contracts.json (--live: one model call per agent)
     metrics [--project <path>] [--since <N>d] [--json]
                                           Summarize local workflow routing telemetry and project DORA metrics
     memory save --topic <key> --title <title> [--type <type>] [--project <name>] [--cwd <dir>] < content
@@ -833,6 +835,12 @@ cmd_doctor() {
     python3 -B "$script_dir/lib/doctor.py" "$@"
 }
 
+cmd_compat() {
+    local script_dir
+    script_dir="$(resolve_script_dir)"
+    python3 -B "$script_dir/lib/tool_compat.py" "$@"
+}
+
 cmd_memory() {
     local sub="${1:-}" script_dir
     if [ "$sub" != "save" ]; then
@@ -911,6 +919,9 @@ main() {
             ;;
         doctor)
             cmd_doctor "$@"
+            ;;
+        compat)
+            cmd_compat "$@"
             ;;
         review)
             cmd_review "$@"

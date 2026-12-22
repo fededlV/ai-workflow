@@ -4,6 +4,11 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **Third-party framework resilience (`specs/027`):**
+  - `policies/tool-contracts.json` records the minimum and last tested version of `claude`, `agy`, `engram`, `gentle-ai` and `codebase-memory-mcp`, and the flags and output we rely on. `policies/ownership.json` records who owns each shared path in `$HOME` and which vendor files we edited on purpose.
+  - `ai-workflow compat [--tool <name>] [--live] [--json]` checks the installed tools in a throwaway `HOME`, without tokens. `--live` adds one model call per agent. Exit codes: `0` pass, `1` fail, `2` usage or policy error, `3` warnings only.
+  - `doctor --global` reports `TOOL-COMPAT` (version drift) and `OWNERSHIP` (replaced links, changed vendor files), only as `PASS` or `WARN`.
+  - `docs/playbooks/third-party-upgrades.md`: how to back up, upgrade, check and roll back each tool.
 - **Mechanical anti-hallucination (`specs/026`):**
   - `ai-workflow spec lint <slug> [--json]` checks headers, sections, `Given/When/Then`, IDs, task coverage and handoff fields (`SL01`–`SL14`). `review challenge` and `review audit` exit `8` without calling a reviewer while it fails.
   - `ai-workflow review audit --run-verify` runs the verification commands of `AGENTS.md` at the Baseline Commit, after the tool guard allows them, and sends their output to the reviewer. A failing command exits `8`, a changed tree exits `2`, and receipts record the evidence source. `AI_WORKFLOW_VERIFY_TIMEOUT` limits each command.
@@ -32,6 +37,7 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
   - `ai-delegate --allow-read` lets `gemini` in `plan` mode read exact files in `<git-common-dir>/ai-workflow/`.
 
 ### Fixed
+- **False `CBM-HEALTH` warning (`specs/027`):** doctor reported a healthy `codebase-memory-mcp` as unhealthy while an agent session kept its daemon open. It now reads `config --help` instead of `config list`.
 - **Engram saves with dash-leading text (`specs/025`):** `engram save` parsed a title or content starting with `-` as a flag; `engram_sync.py` now prefixes one space, which Engram trims on storage. Subprocess `OSError`s are also caught.
 ### Changed
 - **Structured review verdicts (`specs/026`):** Reviews follow `policies/review-verdict-*.schema.json` instead of a final `REVIEW_VERDICT` line. Verdicts that contradict their findings or skip a criterion exit `7` (`REVIEW_VERDICT_INVALID`). `architect/spec-challenge` is now `v4` and `reviewer/adversarial-diff-review` is `v5`. `--evidence` is optional with `--run-verify`.

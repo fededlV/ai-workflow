@@ -132,7 +132,7 @@ ai-delegate claude --prompt-id architect/spec-challenge \
 
 ---
 
-## 9. Post-v3.3 Roadmap (Specs 023–027 — Updated 2026-12-20)
+## 9. Post-v3.3 Roadmap (Specs 023–027 — Updated 2026-12-21)
 
 Following completion of Specs `014`–`022` (smart bootstrap, cloud/K8s/mobile/ai-app packs, portability, serverless doctor, headless `agy` plan mode, automated review gates, and symmetric orchestrator), the agreed next sequence is:
 
@@ -142,6 +142,6 @@ Following completion of Specs `014`–`022` (smart bootstrap, cloud/K8s/mobile/a
 | **Spec 024** | **Codebase Memory Migration & Code Intelligence** | Upgrade `codebase-memory-mcp` (`>= 0.10.0` in `~/.local/bin/`, fixing CVEs + worktree isolation), symmetric Claude/Antigravity MCP setup, full `codegraph` removal, `rules/codebase-memory-compact.md`, `sdlc-code-intelligence` skill, prompt/verifier read-only graph integration, and headless `detect_changes` blast-radius context in `review_runner.py`. |
 | **Spec 025** | **Engram Auto Mode Memory Adapter** | `ai-workflow memory save` CLI adapter (Claude auto mode refuses `mem_save` because the `engram@engram` hook rewrites its input) + `review_gate.py` recognition + rule-block fallback line. Split from the original Spec 025 on `2026-12-20`. |
 | **Spec 026** ✅ | **Mechanical Anti-Hallucination** *(formerly Phase 3 / Spec 024)* — done, see [`specs/026`](../../specs/026-mechanical-anti-hallucination/spec.md) | `ai-workflow spec lint` (`0` LLM tokens before Spec-Challenge), `--run-verify` in `review_runner.py` (runner-captured verification evidence), strict `--json-schema` for review verdicts and per-`S#` coverage, and CLI-validated phase transitions. |
-| **Spec 027** | **Third-Party Framework Resilience** *(split from Spec 025)* | `policies/ownership.json`, `policies/tool-contracts.json`, drift/compat checks in `doctor.py`, live compat smoke suite, and third-party upgrade playbook (`gentle-ai`, `engram`, `codebase-memory-mcp`, `claude`, `agy`). |
+| **Spec 027** ✅ | **Third-Party Framework Resilience** *(split from Spec 025)* — done, see [`specs/027`](../../specs/027-third-party-framework-resilience/spec.md) | `policies/ownership.json`, `policies/tool-contracts.json`, `ai-workflow compat [--live]`, `TOOL-COMPAT` / `OWNERSHIP` checks in `doctor.py`, and the [upgrade playbook](../playbooks/third-party-upgrades.md) (`gentle-ai`, `engram`, `codebase-memory-mcp`, `claude`, `agy`). |
 
 > **Renumbering note:** In [ADR 0008](../adr/0008-symmetric-orchestrator-and-autonomous-gates.md) and `specs/022-symmetric-orchestrator-and-gates/spec.md`, **Phase 3 — Mechanical Anti-Hallucination** was originally numbered **Spec 024**. It is shifted to **Spec 026** so **Codebase Memory Migration** (`024`) and **Engram Auto Mode & Third-Party Framework Resilience** (`025`) land immediately after **Spec 023**. On `2026-12-20` that Spec 025 was split: **Engram Auto Mode Memory Adapter** stays `025`, and **Third-Party Framework Resilience** becomes `027`.

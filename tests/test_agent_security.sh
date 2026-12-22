@@ -63,11 +63,11 @@ done
 # S9.2(b): Negative policy schema checks (--policies rejects reviewer:edit and mode:yolo)
 BAD_POL1="$TMP_BASE/bad_pol_rev"
 mkdir -p "$BAD_POL1"
-cp "$REPO_ROOT/policies/model-routing.json" "$REPO_ROOT/policies/context-budgets.json" "$REPO_ROOT/policies/mcp-allowlist.json" "$BAD_POL1/"
+cp "$REPO_ROOT/policies/model-routing.json" "$REPO_ROOT/policies/context-budgets.json" "$REPO_ROOT/policies/mcp-allowlist.json" "$REPO_ROOT/policies/tool-contracts.json" "$REPO_ROOT/policies/ownership.json" "$BAD_POL1/"
 sed 's/"mode": "plan"/"mode": "edit"/g' "$REPO_ROOT/policies/role-permissions.json" > "$BAD_POL1/role-permissions.json"
 BAD_POL2="$TMP_BASE/bad_pol_yolo"
 mkdir -p "$BAD_POL2"
-cp "$REPO_ROOT/policies/model-routing.json" "$REPO_ROOT/policies/context-budgets.json" "$REPO_ROOT/policies/mcp-allowlist.json" "$BAD_POL2/"
+cp "$REPO_ROOT/policies/model-routing.json" "$REPO_ROOT/policies/context-budgets.json" "$REPO_ROOT/policies/mcp-allowlist.json" "$REPO_ROOT/policies/tool-contracts.json" "$REPO_ROOT/policies/ownership.json" "$BAD_POL2/"
 sed 's/"mode": "plan"/"mode": "yolo"/' "$REPO_ROOT/policies/role-permissions.json" > "$BAD_POL2/role-permissions.json"
 set +e
 bp1_out="$(AI_WORKFLOW_POLICIES_DIR="$BAD_POL1" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies 2>&1)"; rc_bp1=$?
@@ -169,10 +169,10 @@ printf '{"installed_agents": []}\n' > "$DOC_HOME/.gentle-ai/state.json"
 printf '*.tmp\n' > "$DOC_HOME/.config/git/ignore"
 HOME="$DOC_HOME" git config --global init.defaultBranch main
 HOME="$DOC_HOME" git config --global core.excludesfile "$DOC_HOME/.config/git/ignore"
-for b in gentle-ai claude agy; do
-    printf '#!/usr/bin/env bash\nexit 0\n' > "$DOC_HOME/bin/$b"
-    chmod +x "$DOC_HOME/bin/$b"
-done
+while read -r name version; do
+    printf '#!/usr/bin/env bash\necho "%s %s"\n' "$name" "$version" > "$DOC_HOME/bin/$name"
+    chmod +x "$DOC_HOME/bin/$name"
+done < <(jq -r '.tools | to_entries[] | "\(.key) \(.value.tested)"' "$REPO_ROOT/policies/tool-contracts.json")
 
 sha_mcp_before="$(sha256sum "$DOC_HOME/.gemini/config/mcp_config.json" | awk '{print $1}')"
 set +e
