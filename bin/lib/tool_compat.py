@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -19,6 +20,8 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import engram_sync  # noqa: E402
 
 TOOLS = ("claude", "agy", "engram", "gentle-ai", "codebase-memory-mcp")
 CONTRACTS_FILE = "tool-contracts.json"
@@ -305,11 +308,67 @@ def check_version(name: str, contract: dict, binary: str, timeout: float) -> Res
     return Result(name, "version", "PASS", version if version == tested else f"{version} (last tested: {tested})")
 
 
+def json_problem(text: str, expected: dict[str, Any]) -> str:
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return "invalid JSON"
+    for path, want in expected.items():
+        value = data
+        for key in path.split("."):
+            if not isinstance(value, dict) or key not in value:
+                return f"{path} is missing"
+            value = value[key]
+        if json.dumps(value, sort_keys=True) != json.dumps(want, sort_keys=True):  # unlike ==, tells true from 1
+            return f"{path} is {json.dumps(value)}, expected {json.dumps(want)}"
+    return ""
+
+
+def check_probe(name: str, probe: dict, binary: str) -> Result:
+    run = run_isolated(binary, probe["args"], PROBE_TIMEOUT)
+    problem = run.problem()
+    if not problem and "json" in probe:
+        problem = json_problem(run.out, probe["json"])
+    elif not problem:
+        absent = [text for text in probe["contains"] if text not in run.out + run.err]
+        problem = f"missing from the output: {', '.join(absent)}" if absent else ""
+    return Result(name, probe["id"], "FAIL" if problem else "PASS", problem or " ".join(probe["args"]))
+
+
+def check_round_trip(binary: str) -> Result:
+    """Save two versions of one topic, as engram_sync does, and check that only the second one is found."""
+    first, second = secrets.token_hex(8), secrets.token_hex(8)
+    body = "compat probe body {}".format  # the token alone is not enough: "No memories found" repeats the query
+
+    def save(token: str) -> list[str]:
+        return engram_sync._save_cmd(binary, "compat probe", body(token), "decision", "compat/probe", None)
+
+    steps = [
+        ("first save", save(first), None),
+        ("second save", save(second), None),
+        ("search for the second body", [binary, "search", second], (body(second), True)),
+        ("search for the first body", [binary, "search", first], (body(first), False)),
+    ]
+    with throwaway_home() as (env, cwd):
+        for step, argv, expected in steps:
+            run = run_command(argv, env, cwd, PROBE_TIMEOUT)
+            problem = run.problem()
+            if not problem and expected and (expected[0] in run.out) != expected[1]:
+                problem = "not found" if expected[1] else "still found after the topic was replaced"
+            if problem:
+                return Result("engram", "round-trip", "FAIL", f"{step}: {problem}")
+    return Result("engram", "round-trip", "PASS", "save, replace by topic, search")
+
+
 def check_tool(name: str, contract: dict) -> list[Result]:
     binary = find_tool(name)
     if binary is None:
         return [Result(name, "version", "SKIP", "not installed")]
-    return [check_version(name, contract, binary, PROBE_TIMEOUT)]
+    results = [check_version(name, contract, binary, PROBE_TIMEOUT)]
+    results += [check_probe(name, probe, binary) for probe in contract["probes"]]
+    if name == "engram":
+        results.append(check_round_trip(binary))
+    return results
 
 
 def run_parallel(function: Callable[..., Any], items: list[tuple]) -> list[Any]:

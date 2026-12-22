@@ -241,6 +241,23 @@ if [ "$name" = engram ] && { [ "$1" = save ] || [ "$1" = search ]; }; then . "$M
 if [ "$name" = agy ] && [ "$1" = --help ]; then cat "$MOCK/$key" >&2; else cat "$MOCK/$key"; fi
 if [ -f "$MOCK/$key.rc" ]; then exit "$(cat "$MOCK/$key.rc")"; fi
 MOCKEOF
+    cat > "$MOCK/engram-store" << 'MOCKEOF'
+variant="$(cat "$MOCK/engram-variant" 2>/dev/null || true)"
+store="$HOME/.engram"; mkdir -p "$store"
+if [ "$1" = save ]; then
+    [ "$#" -eq 7 ] && [ "$4 $5 $6" = "--type decision --topic" ] || exit 64
+    calls="$(ls "$store" | wc -l)"
+    printf '%s\n' "$3" >> "$MOCK/engram-bodies"
+    [ "$variant" != save-fails ] || exit 5
+    file="$store/$(tr '/' '_' <<< "$7")"
+    [ "$variant" != keeps-both ] || file="$file-$calls"
+    printf '%s\n' "$3" > "$file"
+else
+    [ "$variant" != search-fails ] || exit 6
+    if [ "$variant" != loses-body ] && grep -hF -- "$2" "$store"/*; then exit 0; fi
+    printf 'No memories found for: "%s"\n' "$2"
+fi
+MOCKEOF
     chmod +x "$MOCK/cli"
     local tool
     for tool in "${ALL_TOOLS[@]}"; do ln -s ../cli "$MOCK/bin/$tool"; done
@@ -316,6 +333,61 @@ ln -s "$MOCK/cli" "$TMP/caller/home/.local/bin/gentle-ai"
 compat --tool gentle-ai
 check "S27.3a: ~/.local/bin is used when the tool is not on PATH" result_is 0 "[PASS] gentle-ai version: "
 
+# S27.3b: contract probes
+reset_mocks
+compat
+check "S27.3b: mocks that meet every contract pass" test "$RC:$(grep -vc '^\[PASS\]' <<< "$OUT")" = "0:0"
+check "S27.3b: every policy probe ran" test "$(jq '[.tools[].probes[]] | length + 6' "$CONTRACTS")" = "$(wc -l <<< "$OUT")"
+only_failure() { # only_failure <tool> <probe> <text>...: this is the only FAIL, and all the other probes still ran
+    local tool="$1" probe="$2"; shift 2
+    [ "$(grep -c '^\[FAIL\]' <<< "$OUT")" -eq 1 ] && [ "$(wc -l <<< "$OUT")" = "$(jq '[.tools[].probes[]] | length + 6' "$CONTRACTS")" ] \
+        && result_is 1 "[FAIL] $tool $probe: " "$@"
+}
+sed -i '/^--effort$/d' "$MOCK/agy.--help"
+compat
+check "S27.3b: a missing string is named" only_failure agy help "--effort"
+json_case() { # json_case <label> <file content> <text>...
+    local label="$1"; reset_mocks; printf '%s\n' "$2" > "$MOCK/gentle-ai.review.capabilities"; shift 2
+    compat; check "S27.3b: $label" only_failure gentle-ai review-capabilities "$@"
+}
+json_case "a wrong JSON value is named" '{"contract":"gentle-ai.review-integration/v1","protocol":{"major":2}}' "protocol.major" "2"
+json_case "true is not 1" '{"contract":"gentle-ai.review-integration/v1","protocol":{"major":true}}' "protocol.major"
+json_case "a missing JSON path is named" '{"contract":"gentle-ai.review-integration/v1","protocol":[]}' "protocol.major" "missing"
+json_case "invalid JSON is reported" 'not json' "invalid JSON"
+reset_mocks; printf '4\n' > "$MOCK/claude.--help.rc"
+compat
+check "S27.3b: a non-zero exit is reported" only_failure claude help "exit code 4"
+reset_mocks; touch "$MOCK/codebase-memory-mcp.config.--help.sleep"
+compat_limit PROBE_TIMEOUT=2
+check "S27.3b: a probe past the limit is a timeout" only_failure codebase-memory-mcp config-help "timeout"
+children_are_gone() { local pid; while read -r pid; do ! kill -0 "$pid" 2>/dev/null || return 1; done < "$MOCK/children"; }
+check "S27.3b: the whole process group of the timed-out probe is killed" children_are_gone
+reset_mocks; { printf 'x%.0s' {1..5000}; printf '\033[31m\n'; } > "$MOCK/gentle-ai.--version"
+compat --tool gentle-ai
+check "S27.3: probe output is limited to 200 printable characters" test "$(grep -F 'unreadable' <<< "$OUT" | grep -vc $'\033')" = 1 -a "${#OUT}" -lt 900
+
+# S27.3c: Engram round trip
+reset_mocks
+compat --tool engram
+check "S27.3c: the round trip passes with a working store" result_is 0 "[PASS] engram round-trip: "
+round_trip_is_isolated() {
+    [ "$(awk -F'\t' '$2 ~ /^(save|search) / {print $3}' "$MOCK/log" | sort -u | wc -l)" -eq 1 ] \
+        && [ "$(cut -f2 "$MOCK/log" | grep -c '^save .* --type decision --topic compat/probe$')" -eq 2 ] \
+        && [ "$(cut -f2 "$MOCK/log" | grep -c '^search ')" -eq 2 ] \
+        && [ "$(sort -u "$MOCK/engram-bodies" | wc -l)" -eq 2 ] && ! grep -q -- --project "$MOCK/log"
+}
+check "S27.3c: two saves on one topic and two searches share one throwaway HOME" round_trip_is_isolated
+while IFS='|' read -r variant step reason; do
+    reset_mocks; printf '%s\n' "$variant" > "$MOCK/engram-variant"
+    compat --tool engram
+    check "S27.3c: '$variant' is a FAIL that names the step" result_is 1 "[FAIL] engram round-trip: " "$step" "$reason"
+done << 'CASES'
+save-fails|first save|exit code 5
+search-fails|search for the second body|exit code 6
+loses-body|search for the second body|not found
+keeps-both|search for the first body|still found
+CASES
+
 # S27.3d: no side effects
 reset_mocks
 snapshot_caller() { (cd "$TMP/caller" && find . -printf '%y %p %l %m\n' | sort && find . -type f -exec sha256sum {} + | sort); }
@@ -340,7 +412,7 @@ check "S27.3d: no mock received a model prompt" test -z "$(unexpected_calls)"
 # --json and policy order
 reset_mocks
 compat --json
-check "S27.3: --json reports ok, live and typed results" jq -e '.ok == true and .live == false and (.results | length >= 5)
+check "S27.3: --json reports ok, live and typed results" jq -e '.ok == true and .live == false and (.results | length > 10)
     and all(.results[]; keys == ["detail", "probe", "status", "tool"])' <<< "$OUT" > /dev/null
 check "S27.3: results follow the policy order" test "$(jq -c '[.results[].tool] | reduce .[] as $t ([]; if .[-1] == $t then . else . + [$t] end)' <<< "$OUT")" \
     = "$(jq -c '.tools | to_entries | map(.key)' "$CONTRACTS")"
