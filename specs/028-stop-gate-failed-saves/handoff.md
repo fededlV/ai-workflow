@@ -47,6 +47,8 @@
 
 - **Verify deviation (`2026-12-22`):** `tasks.md` asks for `--run-verify`, which exits `8` here before any reviewer runs. `tests/run_all.sh` stops at `test_t0_rdd_env.sh` `S0.2.1a`/`S0.2.1b`, because the live `~/.local/bin` links point at the `main` checkout and not at this worktree (known limit, Spec 026 `B5`). The audit uses `--evidence` with the output of the `T3` regression. After the merge, run `bash tests/run_all.sh` in the `main` checkout.
 
+- **Attempt `audit-r1` (`gemini`, `2026-12-22`): no verdict** (`REVIEW_DELEGATE_FAILED`, exit `7`, not counted as a round). The reviewer called an MCP tool, which headless plan mode denies. Reviewers must not call MCP tools (including `codebase-memory`) or read `.git/`; the diff, the repository files and the supplied evidence are enough.
+
 ### Parent Evidence (`2026-12-22`, current)
 
 Reviewers must not read `.git/`; use this evidence instead.
@@ -79,6 +81,7 @@ Reviewers must not read `.git/`; use this evidence instead.
 | challenge-r4 | gemini | gemini-4-neon-high | 5b205be3-4041-4608-b021-0c70278dc363 | - | 2026-12-20 |
 | challenge-r5 | gemini | gemini-4-neon-high | ea56cc64-fc0b-4b5a-9790-303e6a13a1e7 | - | 2026-12-20 |
 | challenge-r6 | gemini | gemini-4-neon-high | bf469958-40f0-4327-beb8-e196672fae28 | - | 2026-12-22 |
+| audit-r1 | gemini | gemini-4-neon-high | c40eab3f-95ff-409a-a389-af87a5c09c41 | - | 2026-12-22 |
 
 ---
 
@@ -92,6 +95,7 @@ Reviewers must not read `.git/`; use this evidence instead.
 | challenge-r4 | architect/spec-challenge@v3 | - | gemini-4-neon-high | - | - |
 | challenge-r5 | architect/spec-challenge@v3 | - | gemini-4-neon-high | - | READY |
 | challenge-r6 | architect/spec-challenge@v4 | - | gemini-4-neon-high | - | READY |
+| audit-r1 | reviewer/adversarial-diff-review@v5 | - | gemini-4-neon-high | - | - |
 
 ---
 
