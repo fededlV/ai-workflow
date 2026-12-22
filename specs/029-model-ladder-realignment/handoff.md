@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/029-model-ladder-realignment/spec.md`
 - **Tasks:** `specs/029-model-ladder-realignment/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Complete`
 - **Author Agent:** `antigravity`
 - **Created:** `2026-12-22`
 
@@ -37,6 +37,7 @@
 | Task | Agent | Model | Session ID | Worktree | Updated |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | claude | opus | 4deac3aa-243a-4158-a0d7-5bba94f54c7f | - | 2026-12-22 |
+| audit-r1 | claude | opus | 33e25ad5-1e94-4eab-9e90-21086b769d19 | - | 2026-12-22 |
 
 ---
 
@@ -45,6 +46,7 @@
 | Task | Prompt ID@Version | Builder Model | Verifier Model | RDD Receipt | Findings |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | architect/spec-challenge@v4 | - | opus | - | READY |
+| audit-r1 | reviewer/adversarial-diff-review@v5 | - | opus | - | PASS |
 
 ---
 
