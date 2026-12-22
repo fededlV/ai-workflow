@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/027-third-party-framework-resilience/spec.md`
 - **Tasks:** `specs/027-third-party-framework-resilience/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-21`
 
