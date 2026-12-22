@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/027-third-party-framework-resilience/spec.md`
 - **Tasks:** `specs/027-third-party-framework-resilience/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-21`
 
@@ -30,6 +30,10 @@
   2. **`T4` (Important):** land as two commits: `T4a` (`TOOL-COMPAT` plus stubs for all five tools in the four doctor suites) and `T4b` (`OWNERSHIP` plus ledger and `state.json` fixtures).
   3. **`T1` (Minor):** the fixtures that copy single policy files are in `tests/test_telemetry_budgets.sh` and `tests/test_agent_security.sh`; `tests/test_model_routing.sh` already copies `policies/*.json`.
   4. **Minor:** in spec §2, `A6` is joined to the end of the `A5` line; formatting only.
+
+- **Audit round 1 (`gemini`, `2026-12-22`): `PASS`** (0 Blocking, 2 NonBlocking; `S27.4d` is human-only). Both notes are follow-ups, left out so that the audited content does not change:
+  1. `main_checkout()` in `bin/lib/doctor.py` does not anchor a relative `gitdir:` path to the repository root. With `worktree.useRelativePaths`, doctor run from a worktree could report `OWNERSHIP` drift for links to the main checkout.
+  2. `json_state_drift()` compares objects without `sort_keys=True`, and `ledger_drift()` accepts `true` as version `1`.
 
 ### Parent Evidence (`2026-12-21`)
 
@@ -110,6 +114,7 @@ Reviewers must not read `.git/`; use this evidence instead.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | gemini | gemini-4-neon-high | 0c1bdae0-5a51-4b0b-b1ad-df0b3376466d | - | 2026-12-21 |
 | challenge-r2 | gemini | gemini-4-neon-high | dd2896c6-b27a-413b-9957-c4b7a7edc5ea | - | 2026-12-21 |
+| audit-r1 | gemini | gemini-4-neon-high | 8a00e47e-3999-4b97-a0d4-3da1bbac7c71 | - | 2026-12-22 |
 
 ---
 
@@ -119,6 +124,7 @@ Reviewers must not read `.git/`; use this evidence instead.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | architect/spec-challenge@v4 | - | gemini-4-neon-high | - | NOT_READY |
 | challenge-r2 | architect/spec-challenge@v4 | - | gemini-4-neon-high | - | READY |
+| audit-r1 | reviewer/adversarial-diff-review@v5 | - | gemini-4-neon-high | - | PASS |
 
 ---
 
