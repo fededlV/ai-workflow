@@ -1,12 +1,24 @@
 #!/usr/bin/env python3
-"""Third-party tool contracts and ownership map (Spec 027, ADR 0012)."""
+"""Third-party tool contracts, ownership map and `ai-workflow compat` (Spec 027, ADR 0012)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 
 TOOLS = ("claude", "agy", "engram", "gentle-ai", "codebase-memory-mcp")
 CONTRACTS_FILE = "tool-contracts.json"
@@ -15,6 +27,10 @@ OWNERS = ("ai-workflow", "user", *TOOLS)
 KIND_KEY = {"symlink": "source", "ledger": "locally_patched", "json-state": "expect", "shared": "writers", "vendor": None}
 READ_ONLY_COMMANDS = (["review", "capabilities"],)  # besides any command that ends in --help
 STRICT_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+VERSION_RE = re.compile(r"(?<![0-9.])[0-9]+\.[0-9]+\.[0-9]+(?![0-9])")
+PRIVATE_ENV_PREFIXES = ("XDG_", "ENGRAM_", "CBM_")  # they could point a probe at the real stores
+PROBE_TIMEOUT = 20.0
+DETAIL_LIMIT = 200
 
 
 def parse_version(text: str) -> tuple[int, int, int]:
@@ -174,3 +190,180 @@ def load_policy(path: Path, root: Path, check: Callable[[Any, Path], list[str]])
     except (OSError, ValueError) as exc:
         return None, [f"invalid JSON ({exc})"]
     return data, check(data, root)
+
+
+class UsageError(Exception):
+    pass
+
+
+class Result(NamedTuple):
+    tool: str
+    probe: str
+    status: str
+    detail: str
+
+
+class Run(NamedTuple):
+    code: int | None  # None: the time limit was reached
+    out: str
+    err: str
+
+    def problem(self) -> str:
+        if self.code == 0:
+            return ""
+        return "timeout" if self.code is None else f"exit code {self.code}"
+
+
+class Processes:
+    """The running probes, so that Ctrl-C also stops them: each one is in a session of its own."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running: set[subprocess.Popen[bytes]] = set()
+        self._stopped = False
+
+    def start(self, argv: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
+        with self._lock:
+            if self._stopped:
+                raise OSError("interrupted")
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, start_new_session=True, **kwargs)
+            self._running.add(proc)
+            return proc
+
+    def finish(self, proc: subprocess.Popen[bytes]) -> None:
+        with self._lock:
+            self._kill(proc)
+            self._running.discard(proc)
+        proc.wait()
+
+    def stop_all(self) -> None:
+        with self._lock:
+            self._stopped = True
+            for proc in self._running:
+                self._kill(proc)
+
+    @staticmethod
+    def _kill(proc: subprocess.Popen[bytes]) -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+
+
+PROCESSES = Processes()
+
+
+def run_command(argv: list[str], env: dict[str, str], cwd: str | Path, timeout: float) -> Run:
+    # Files instead of pipes: a background process that keeps the output open cannot block the probe.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            proc = PROCESSES.start(argv, env=env, cwd=cwd, stdout=out, stderr=err)
+        except OSError as exc:
+            return Run(127, "", str(exc))
+        code: int | None = None
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            pass
+        finally:  # also stops the leftovers of a finished command
+            PROCESSES.finish(proc)
+        out.seek(0)
+        err.seek(0)
+        return Run(code, out.read().decode(errors="replace"), err.read().decode(errors="replace"))
+
+
+@contextlib.contextmanager
+def throwaway_home() -> Iterator[tuple[dict[str, str], str]]:
+    """Yield an environment with an empty HOME, and an empty working directory."""
+    with tempfile.TemporaryDirectory(prefix="ai-workflow-compat-", ignore_cleanup_errors=True) as tmp:
+        home, work = Path(tmp, "home"), Path(tmp, "work")
+        home.mkdir()
+        work.mkdir()
+        env = {k: v for k, v in os.environ.items() if not k.startswith(PRIVATE_ENV_PREFIXES)}
+        yield env | {"HOME": str(home)}, str(work)
+
+
+def find_tool(name: str) -> str | None:
+    found = shutil.which(name) or shutil.which(str(Path.home() / ".local/bin" / name))
+    return os.path.abspath(found) if found else None
+
+
+def run_isolated(binary: str, args: list[str], timeout: float) -> Run:
+    with throwaway_home() as (env, cwd):
+        return run_command([binary, *args], env, cwd, timeout)
+
+
+def check_version(name: str, contract: dict, binary: str, timeout: float) -> Result:
+    run = run_isolated(binary, ["--version"], timeout)
+    match = VERSION_RE.search(run.out)
+    if run.code != 0 or not match:
+        return Result(name, "version", "FAIL", f"unreadable version: {run.problem() or run.out.strip() or 'no output'}")
+    version, minimum, tested = match.group(), contract["min"], contract["tested"]
+    found = parse_version(version)
+    if found < parse_version(minimum):
+        return Result(name, "version", "FAIL", f"{version} is below minimum {minimum}")
+    if found[:2] != parse_version(tested)[:2]:
+        return Result(name, "version", "WARN", f"untested version {version} (last tested: {tested})")
+    return Result(name, "version", "PASS", version if version == tested else f"{version} (last tested: {tested})")
+
+
+def check_tool(name: str, contract: dict) -> list[Result]:
+    binary = find_tool(name)
+    if binary is None:
+        return [Result(name, "version", "SKIP", "not installed")]
+    return [check_version(name, contract, binary, PROBE_TIMEOUT)]
+
+
+def run_parallel(function: Callable[..., Any], items: list[tuple]) -> list[Any]:
+    """Call the function once per item, all at the same time, and return the results in order."""
+    with ThreadPoolExecutor(max_workers=max(1, len(items))) as pool:
+        try:
+            return [f.result() for f in [pool.submit(function, *item) for item in items]]
+        except BaseException:
+            PROCESSES.stop_all()
+            raise
+
+
+def one_line(text: str) -> str:
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    return text if len(text) <= DETAIL_LIMIT else text[: DETAIL_LIMIT - 3] + "..."
+
+
+def parse_args(argv: list[str]) -> tuple[list[str], bool]:
+    tools, as_json, args = [], False, iter(argv)
+    for arg in args:
+        if arg == "--json":
+            as_json = True
+        elif arg == "--tool":
+            name = next(args, None)
+            if name not in TOOLS:
+                raise UsageError(f"--tool needs one of: {', '.join(TOOLS)}")
+            tools.append(name)
+        else:
+            raise UsageError(f"unknown argument {one_line(arg)!r}")
+    return tools, as_json
+
+
+def main(argv: list[str]) -> int:
+    root = Path(os.environ.get("AI_WORKFLOW_ROOT") or REPO_ROOT)
+    try:
+        selected, as_json = parse_args(argv)
+        data, errors = load_policy(root / "policies" / CONTRACTS_FILE, root, contract_errors)
+        if errors:
+            more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
+            raise UsageError(f"{CONTRACTS_FILE}: {errors[0]}{more}")
+    except UsageError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+    signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(128 + signum))
+    contracts = [(name, tool) for name, tool in data["tools"].items() if not selected or name in selected]
+    results = [r._replace(detail=one_line(r.detail)) for found in run_parallel(check_tool, contracts) for r in found]
+    statuses = {r.status for r in results}
+    if as_json:
+        print(json.dumps({"ok": "FAIL" not in statuses, "live": False, "results": [r._asdict() for r in results]}, indent=2))
+    else:
+        for r in results:
+            print(f"[{r.status}] {r.tool} {r.probe}: {r.detail}")
+    return 1 if "FAIL" in statuses else 3 if "WARN" in statuses else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

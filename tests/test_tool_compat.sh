@@ -197,5 +197,173 @@ else
     fail "S27.2b: ownership map ($(cat "$TMP/out"))"
 fi
 
+# --- S27.3: `ai-workflow compat` with mock tools generated from the policy ---
+WF="$REPO_ROOT/bin/ai-workflow"
+CONTRACTS="$REPO_ROOT/policies/tool-contracts.json"
+ALL_TOOLS=(claude agy engram gentle-ai codebase-memory-mcp)
+export MOCK="$TMP/mock"
+
+# Each mock logs its arguments, writes into $HOME and the working directory, and prints the file named after its arguments.
+reset_mocks() {
+    rm -rf "$MOCK" "$TMP/caller" && mkdir -p "$MOCK/bin" "$TMP/caller/home/.local/bin" "$TMP/caller/work"
+    printf 'keep\n' | tee "$TMP/caller/home/file" > "$TMP/caller/work/file"
+    python3 -I -B - "$CONTRACTS" "$MOCK" << 'PYEOF'
+import json, sys
+from pathlib import Path
+
+mock = Path(sys.argv[2])
+for name, tool in json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["tools"].items():
+    (mock / f"{name}.--version").write_text(f"{name} {tool['tested']} (mock)\n", encoding="utf-8")
+    for probe in tool["probes"]:
+        if "contains" in probe:
+            text = "\n".join(probe["contains"])
+        else:
+            data = {}
+            for path, value in probe["json"].items():
+                node, *keys = data, *path.split(".")
+                for key in keys[:-1]:
+                    node = node.setdefault(key, {})
+                node[keys[-1]] = value
+            text = json.dumps(data)
+        (mock / ".".join([name, *probe["args"]])).write_text(text + "\n", encoding="utf-8")
+PYEOF
+    cat > "$MOCK/cli" << 'MOCKEOF'
+#!/usr/bin/env bash
+name="$(basename "$0")"
+key="$name.$(IFS=.; printf '%s' "$*")"
+printf '%s\t%s\t%s\n' "$name" "$*" "$HOME" >> "$MOCK/log"
+printf 'x' > "$HOME/written-by-$name"; printf 'x' > "written-by-$name"
+env | grep -E '^(XDG|ENGRAM|CBM)_' >> "$MOCK/leaked-env"
+[ -t 0 ] || cat > "$MOCK/stdin.$name"
+if [ -f "$MOCK/$key.sleep" ]; then sleep 30 & printf '%s\n' "$!" >> "$MOCK/children"; wait; fi
+if [ "$name" = engram ] && { [ "$1" = save ] || [ "$1" = search ]; }; then . "$MOCK/engram-store"; exit; fi
+[ -f "$MOCK/$key" ] || { echo "unexpected arguments: $*" >&2; exit 64; }
+if [ "$name" = agy ] && [ "$1" = --help ]; then cat "$MOCK/$key" >&2; else cat "$MOCK/$key"; fi
+if [ -f "$MOCK/$key.rc" ]; then exit "$(cat "$MOCK/$key.rc")"; fi
+MOCKEOF
+    chmod +x "$MOCK/cli"
+    local tool
+    for tool in "${ALL_TOOLS[@]}"; do ln -s ../cli "$MOCK/bin/$tool"; done
+}
+compat() { # compat <args...>: sets RC, OUT and ERR
+    RC=0
+    OUT="$(cd "$TMP/caller/work" && HOME="$TMP/caller/home" PATH="$MOCK/bin:/usr/bin:/bin" XDG_CACHE_HOME=/x ENGRAM_DATA_DIR=/x CBM_CACHE_DIR=/x \
+        "$WF" compat "$@" 2>"$TMP/err")" || RC=$?
+    ERR="$(cat "$TMP/err")"
+}
+compat_limit() { # compat_limit <constant=seconds> <args...>: the same, with a shorter limit
+    RC=0
+    OUT="$(cd "$TMP/caller/work" && HOME="$TMP/caller/home" PATH="$MOCK/bin:/usr/bin:/bin" python3 -B -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import tool_compat
+name, value = sys.argv[2].split("=")
+assert hasattr(tool_compat, name)
+setattr(tool_compat, name, float(value))
+sys.exit(tool_compat.main(sys.argv[3:]))' "$REPO_ROOT/bin/lib" "$@" 2>"$TMP/err")" || RC=$?
+    ERR="$(cat "$TMP/err")"
+}
+check() { # check <label> <command...>
+    local label="$1"; shift
+    if "$@"; then pass "$label"; else fail "$label (rc=$RC, out='${OUT:0:900}', err='${ERR:0:300}')"; fi
+}
+line_has() { # line_has <line prefix> <substring>...: exactly one output line starts with the prefix, and it has every substring
+    local line want
+    line="$(grep -F -- "$1" <<< "$OUT" || true)"
+    [ -n "$line" ] && [ "$(wc -l <<< "$line")" -eq 1 ] && [[ "$line" == "$1"* ]] || return 1
+    shift
+    for want in "$@"; do [[ "$line" == *"$want"* ]] || return 1; done
+}
+result_is() { local want_rc="$1"; shift; [ "$RC" = "$want_rc" ] && line_has "$@"; }
+tested_of() { jq -r --arg t "$1" '.tools[$t].tested' "$CONTRACTS"; }
+
+# S27.3a: version classes. The policy fields are set here, so the cases do not depend on the current versions.
+VER_ROOT="$TMP/ver-root"
+mkdir -p "$VER_ROOT"
+for d in bin hooks rules tests; do ln -s "$REPO_ROOT/$d" "$VER_ROOT/$d"; done
+mkdir "$VER_ROOT/policies"
+jq '.tools.agy.min = "1.6.1" | .tools.agy.tested = "1.8.4"' "$CONTRACTS" > "$VER_ROOT/policies/tool-contracts.json"
+reset_mocks
+while IFS='|' read -r label version want_rc want_status want_text; do
+    printf '%s\n' "$version" > "$MOCK/agy.--version"
+    AI_WORKFLOW_ROOT="$VER_ROOT" compat --tool agy
+    check "S27.3a: $label is $want_status" result_is "$want_rc" "[$want_status] agy version: " "$want_text"
+done << 'CASES'
+the tested version|1.8.4|0|PASS|1.8.4
+another patch|1.8.9 (build 7)|0|PASS|1.8.9
+an older patch, not below min|1.8.0|0|PASS|1.8.0
+another minor|agy v1.9.0|3|WARN|untested version
+another major|2.8.4|3|WARN|untested version
+an older minor, not below min|1.7.9|3|WARN|untested version
+exactly min with another minor|1.6.1|3|WARN|untested version
+below min|1.6.0|1|FAIL|below minimum
+no version|agy dev build|1|FAIL|unreadable version
+CASES
+printf '1.8.4\n' > "$MOCK/agy.--version"; printf '5\n' > "$MOCK/agy.--version.rc"
+AI_WORKFLOW_ROOT="$VER_ROOT" compat --tool agy
+check "S27.3a: a --version that exits non-zero is unreadable" result_is 1 "[FAIL] agy version: " "unreadable version" "exit code 5"
+jq '.tools.agy.min = "2.1.353" | .tools.agy.tested = "2.1.354"' "$CONTRACTS" > "$VER_ROOT/policies/tool-contracts.json"
+rm "$MOCK/agy.--version.rc"; printf '2.1.352\n' > "$MOCK/agy.--version"
+AI_WORKFLOW_ROOT="$VER_ROOT" compat --tool agy
+check "S27.3a: another patch below min is FAIL" result_is 1 "[FAIL] agy version: " "below minimum"
+
+reset_mocks
+rm "$MOCK/bin/gentle-ai"
+compat --tool gentle-ai
+check "S27.3a: a missing tool is one SKIP" test "$RC:$OUT" = "0:[SKIP] gentle-ai version: not installed"
+check "S27.3a: a missing tool runs no probe" test ! -e "$MOCK/log"
+ln -s "$MOCK/cli" "$TMP/caller/home/.local/bin/gentle-ai"
+compat --tool gentle-ai
+check "S27.3a: ~/.local/bin is used when the tool is not on PATH" result_is 0 "[PASS] gentle-ai version: "
+
+# S27.3d: no side effects
+reset_mocks
+snapshot_caller() { (cd "$TMP/caller" && find . -printf '%y %p %l %m\n' | sort && find . -type f -exec sha256sum {} + | sort); }
+probe_tmp_is_empty() { [ -z "$(ls -A "$TMP/probe-tmp")" ]; }
+mkdir -p "$TMP/probe-tmp"
+before="$(snapshot_caller)"
+TMPDIR="$TMP/probe-tmp" compat
+check "S27.3d: a passing run leaves the caller's HOME and directory unchanged" test "$RC:$(snapshot_caller)" = "0:$before"
+check "S27.3d: a passing run removes its throwaway directories" probe_tmp_is_empty
+printf '9\n' > "$MOCK/claude.--help.rc"; printf '0.0.1\n' > "$MOCK/agy.--version"
+TMPDIR="$TMP/probe-tmp" compat
+check "S27.3d: a failing run leaves the caller's HOME and directory unchanged" test "$RC:$(snapshot_caller)" = "1:$before"
+check "S27.3d: a failing run removes its throwaway directories" probe_tmp_is_empty
+check "S27.3d: no probe sees XDG_*, ENGRAM_* or CBM_*" test ! -s "$MOCK/leaked-env"
+check "S27.3d: stdin of a probe is empty" test -z "$(cat "$MOCK"/stdin.*)"
+unexpected_calls() { # every call must be --version, a policy probe, or the Engram round trip; anything else could be a prompt
+    cut -f1,2 "$MOCK/log" | sort -u | grep -vxF -f <(jq -r '.tools | to_entries[] | .key as $t | "\($t)\t--version", (.value.probes[] | "\($t)\t\(.args | join(" "))")' "$CONTRACTS") \
+        | grep -vE $'^engram\t(save|search) ' || true
+}
+check "S27.3d: no mock received a model prompt" test -z "$(unexpected_calls)"
+
+# --json and policy order
+reset_mocks
+compat --json
+check "S27.3: --json reports ok, live and typed results" jq -e '.ok == true and .live == false and (.results | length >= 5)
+    and all(.results[]; keys == ["detail", "probe", "status", "tool"])' <<< "$OUT" > /dev/null
+check "S27.3: results follow the policy order" test "$(jq -c '[.results[].tool] | reduce .[] as $t ([]; if .[-1] == $t then . else . + [$t] end)' <<< "$OUT")" \
+    = "$(jq -c '.tools | to_entries | map(.key)' "$CONTRACTS")"
+printf '0.0.1\n' > "$MOCK/agy.--version"
+compat --json --tool agy --tool claude --tool agy
+check "S27.3: --json with a FAIL is not ok and exits 1" jq -e --arg rc "$RC" '$rc == "1" and .ok == false and ([.results[].tool] | unique) == ["agy", "claude"]
+    and ([.results[] | select(.probe == "version")] | length) == 2' <<< "$OUT" > /dev/null
+
+# S27.3e: usage errors run no tool
+usage_error() { [ "$RC" = 2 ] && [ -z "$OUT" ] && [ "$(wc -l < "$TMP/err")" -eq 1 ] && [[ "$ERR" == "ERROR: "* ]] && [ ! -e "$MOCK/log" ]; }
+reset_mocks
+for args in "--bogus" "extra" "--tool" "--tool bogus" "--tool --json"; do
+    # shellcheck disable=SC2086
+    compat $args
+    check "S27.3e: 'compat $args' is a usage error" usage_error
+done
+jq '.schema_version = 2 | .extra = 1' "$CONTRACTS" > "$VER_ROOT/policies/tool-contracts.json"
+AI_WORKFLOW_ROOT="$VER_ROOT" compat
+check "S27.3e: an invalid policy exits 2" usage_error
+rm "$VER_ROOT/policies/tool-contracts.json"
+AI_WORKFLOW_ROOT="$VER_ROOT" compat --json
+check "S27.3e: a missing policy exits 2" usage_error
+check "S27.3e: help lists compat" grep -Eq '^    compat .*--tool.*--live.*--json' <("$WF" help)
+
 printf '\n=== test_tool_compat.sh: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
