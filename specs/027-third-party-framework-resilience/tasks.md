@@ -102,6 +102,6 @@
 - **Risk Tier:** `low (read-only)`
 - **Target Modules / Files:** `None`
 - **Acceptance Criteria:**
-  - [ ] After the merge, the human runs the command, and the result is recorded in `handoff.md`.
+  - [x] After the merge, the human runs the command, and the result is recorded in `handoff.md`.
 - **Verification Command:** `ai-workflow compat --live; ai-workflow doctor --global`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`

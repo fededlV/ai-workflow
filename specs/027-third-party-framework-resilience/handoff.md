@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T6`
-- **Pending Tasks:** `T7` (`Route: human-only`, after the merge)
+- **Completed Tasks:** `T1`–`T7`
+- **Pending Tasks:** `None`
 
 ---
 
@@ -104,7 +104,12 @@ Reviewers must not read `.git/`; use this evidence instead.
 ```
 
 - **Upgrade commands in the playbook** were read from the help of each tool in an empty `HOME`. `gentle-ai upgrade`, `agy update`, `claude update` and `codebase-memory-mcp update` were not run.
-- **Not run:** `compat --live` with real tools (`T7`). Live tests use mock agents behind the real `bin/ai-delegate`.
+- **Not run during the build:** `compat --live` with real tools. Live tests use mock agents behind the real `bin/ai-delegate`; the real run is below.
+
+### Live Evidence (`T7`, run by the human on `2026-12-22`, `main` at `589bb42`)
+
+- **`ai-workflow compat --live`:** exit `3`, 16 `PASS`, 1 `WARN`, no `FAIL`. `claude delegate` and `agy delegate` are `PASS` (`read a file and returned structured output`). The `WARN` is the expected `A5` deprecation from `codebase-memory-mcp list-projects`.
+- **`ai-workflow doctor --global`:** 17 pass, 1 warn, 0 fail. `TOOL-COMPAT`, `OWNERSHIP` (11 locally patched vendor files) and `CBM-HEALTH` are `PASS`. The `WARN` is `P-06` (installed skills and MCPs), unrelated to this spec.
 
 ---
 
