@@ -52,8 +52,8 @@
   - `prompts/ux/a11y-audit.md`
   - `tests/test_model_routing.sh`
 - **Acceptance Criteria:**
-  - [ ] RED: Update `tests/test_model_routing.sh` (`spec-challenge.md` replacement target `gemini-4-carbon-high`) and observe failure before prompt update.
-  - [ ] GREEN: Update `GLOBAL_RULES.md`, `GLOSSARY.md`, `plugins/sdlc-studio/skills/sdlc-model-router/SKILL.md` (`<= 35` lines), and `model_targets` across all 18 prompt files.
-  - [ ] Full verification suite (`tests/run_all.sh`, `validate_schemas.py`, `verify_budgets.py`) exits `0`.
+  - [x] RED: Update `tests/test_model_routing.sh` (`spec-challenge.md` replacement target `gemini-4-carbon-high`) and observe failure before prompt update.
+  - [x] GREEN: Update `GLOBAL_RULES.md`, `GLOSSARY.md`, `plugins/sdlc-studio/skills/sdlc-model-router/SKILL.md` (`<= 35` lines), and `model_targets` across all 18 prompt files.
+  - [x] Full verification suite (`tests/run_all.sh`, `validate_schemas.py`, `verify_budgets.py`) exits `0`.
 - **Verification Command:** `python3 tests/validate_schemas.py && python3 tests/verify_budgets.py && bash tests/test_model_routing.sh && bash tests/run_all.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`

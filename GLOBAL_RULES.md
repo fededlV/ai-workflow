@@ -1,6 +1,6 @@
 # AI-Workflow v2.5 — Universal Engineering & Multi-Agent Governance
 
-> Canonical global contract for **Antigravity (`Gemini 4`)** and **Claude Code (`Claude 5.5`)**. Repo source of truth: `~/.config/ai-workflow/`.
+> Canonical global contract for **Antigravity (`Gemini 4`)** and **Claude Code (`Claude 5.6 / Haiku 5.5`)**. Repo source of truth: `~/.config/ai-workflow/`.
 
 ---
 

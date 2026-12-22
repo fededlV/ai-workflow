@@ -11,9 +11,11 @@ Use this skill to select builder, verifier, and orchestrator models by tier and 
 
 | Tier | Builder Model | Verifier Model | Orchestrator (Advisory) | Cross-Vendor Rule |
 | :--- | :--- | :--- | :--- | :--- |
-| **Tier 1** | `Gemini 4 Hydrogen` (`low`) / `Sonnet 5.5` (`low`) | Local checks (`Hydrogen medium` / `Sonnet 5.5 medium` if escalated) | `Gemini 4 Hydrogen` / `Sonnet 5.5` | Escalate to Tier 2 only if local checks fail |
-| **Tier 2** | `Gemini 4 Carbon` (`medium`) / `Sonnet 5.5` (`medium`) | Same-family flagship (`Gemini 4 Neon` `high` / `Opus 5.5` `high`) | `Orchestrator` / `Sonnet 5.5` | Cross vendor only when risk findings emerge |
-| **Tier 3** | `Gemini 4 Carbon` (`high`) / `Sonnet 5.5` (`high`) | Opposite-vendor flagship (`Gemini 4 Neon` `high` / `Opus 5.5` `high`) | `Orchestrator` (`neon`) / `Opus 5.5` | Mandatory for both Spec-Challenge and diff audit |
+| **Tier 1** | `Gemini Helium` (`low`) / `Haiku 5.5` (`low`) | Local checks (`Helium medium` / `Haiku 5.5 medium` if escalated) | `Gemini Helium` / `Haiku 5.5` | Escalate to Tier 2 only if local checks fail |
+| **Tier 2** | `Gemini 4 Neon` (`medium`) / `Sonnet 5.6` (`medium`) | Same-family flagship (`Gemini 4 Carbon` `high` / `Opus 5.6` `high`) | `Orchestrator (Neon)` / `Sonnet 5.6` | Cross vendor only when risk findings emerge |
+| **Tier 3** | `Gemini 4 Neon` (`high`) / `Opus 5.6` (`medium`) | Opposite-vendor flagship (`Gemini 4 Carbon` `high` / `Opus 5.6` `high`) | `Orchestrator (Carbon)` / `Opus 5.6` | Mandatory for both Spec-Challenge and diff audit |
+
+- `Gemini 4 Carbon` supports `low`, `medium`, and `high` (no `xhigh`); passing `--effort xhigh` on a Carbon route exits `2`.
 
 ## 2. Symmetric CLI Delegation (`bin/ai-delegate`)
 

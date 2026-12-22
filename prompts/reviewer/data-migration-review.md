@@ -1,8 +1,6 @@
 ---
 id: reviewer/data-migration-review
-model_targets:
-  - claude-opus-5.5
-  - gemini-4-neon-high
+model_targets: [opus, gemini-4-carbon-high]
 current: v1
 pinned: null
 max_lines: 60

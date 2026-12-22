@@ -1,6 +1,6 @@
 ---
 id: ux/a11y-audit
-model_targets: [opus, gemini-4-neon-high]
+model_targets: [opus, gemini-4-carbon-high]
 current: v1
 pinned: null
 max_lines: 60

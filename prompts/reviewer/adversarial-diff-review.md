@@ -1,6 +1,6 @@
 ---
 id: reviewer/adversarial-diff-review
-model_targets: [opus, gemini-4-neon-high]
+model_targets: [opus, gemini-4-carbon-high]
 current: v5
 pinned: null
 max_lines: 60

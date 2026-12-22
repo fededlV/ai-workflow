@@ -1,6 +1,6 @@
 ---
 id: builder/hotfix-tier1
-model_targets: [sonnet, hydrogen, gemini-4-hydrogen-low]
+model_targets: [haiku, gemini-helium-low]
 current: v1
 pinned: null
 max_lines: 60

@@ -214,7 +214,7 @@ for fname, src, append_line, expected_tok in cases:
         raise AssertionError(f"clean copy of {fname} unexpectedly failed: {clean_errs}")
     text = dst.read_text(encoding="utf-8")
     if fname == "spec-challenge.md":
-        text = text.replace("gemini-4-neon-high", "gemini-4-argon-high", 1)
+        text = text.replace("gemini-4-carbon-high", "gemini-4-argon-high", 1)
     else:
         text = text + append_line
     dst.write_text(text, encoding="utf-8")
@@ -253,7 +253,7 @@ python3 -I -B - "$TMP_PROMPTS_RET/architect/spec-challenge.md" << 'PYEOF'
 import sys
 from pathlib import Path
 p = Path(sys.argv[1])
-p.write_text(p.read_text(encoding="utf-8").replace("gemini-4-neon-high", "gemini-4-argon-high", 1), encoding="utf-8")
+p.write_text(p.read_text(encoding="utf-8").replace("gemini-4-carbon-high", "gemini-4-argon-high", 1), encoding="utf-8")
 PYEOF
 ret_pr_err="$TMP_DIR/ret_pr_err.txt"
 set +e
@@ -516,6 +516,71 @@ if [ "$s29_pol_rc" -eq 0 ]; then
     pass "S29.1a: policies/model-routing.json has exact catalog and all 18 realigned routes"
 else
     fail "S29.1a: policy catalog/route mismatch (rc=$s29_pol_rc, err='$(cat "$s29_pol_err")')"
+fi
+
+# --- Section 5: S29.3a/S29.3b Prompt model_targets & Docs/Skill Sync ---
+
+s29_sync_err="$TMP_DIR/s29_sync_err.txt"
+set +e
+python3 -I -B - "$REPO_ROOT" 2>"$s29_sync_err" << 'PYEOF'
+import sys
+from pathlib import Path
+import yaml
+
+root = Path(sys.argv[1])
+verifier_targets = ["opus", "gemini-4-carbon-high"]
+expected_prompts = {
+    "architect/adr-draft.md": verifier_targets,
+    "architect/reverse-spec.md": verifier_targets,
+    "architect/spec-challenge.md": verifier_targets,
+    "architect/threat-model-stride.md": verifier_targets,
+    "builder/hotfix-tier1.md": ["haiku", "gemini-helium-low"],
+    "builder/tdd-slice.md": ["sonnet", "opus", "gemini-4-neon-medium", "gemini-4-neon-high"],
+    "product/brief.md": verifier_targets,
+    "qa/browser-e2e.md": ["haiku", "sonnet", "gemini-helium-low", "gemini-4-neon-medium"],
+    "reviewer/adversarial-diff-review.md": verifier_targets,
+    "reviewer/cloud-iac-audit.md": verifier_targets,
+    "reviewer/compat-probe.md": verifier_targets,
+    "reviewer/data-migration-review.md": verifier_targets,
+    "reviewer/devops-container-review.md": verifier_targets,
+    "reviewer/devsecops-audit.md": verifier_targets,
+    "reviewer/health-audit.md": verifier_targets,
+    "reviewer/perf-sre-review.md": verifier_targets,
+    "reviewer/security-audit.md": verifier_targets,
+    "ux/a11y-audit.md": verifier_targets,
+}
+prompts_dir = root / "prompts"
+actual_files = sorted(p.relative_to(prompts_dir).as_posix() for p in prompts_dir.rglob("*.md") if p.name != "README.md")
+if actual_files != sorted(expected_prompts.keys()):
+    raise AssertionError(f"prompt file list mismatch: got={actual_files} want={sorted(expected_prompts.keys())}")
+for rel, want in expected_prompts.items():
+    lines = (prompts_dir / rel).read_text(encoding="utf-8").splitlines()
+    end = lines.index("---", 1)
+    fm = yaml.safe_load("\n".join(lines[1:end]))
+    got = fm.get("model_targets")
+    if got != want:
+        raise AssertionError(f"prompts/{rel}: model_targets got={got!r} want={want!r}")
+
+gr = (root / "GLOBAL_RULES.md").read_text(encoding="utf-8")
+if "Claude 5.6 / Haiku 5.5" not in gr:
+    raise AssertionError("GLOBAL_RULES.md missing 'Claude 5.6 / Haiku 5.5'")
+
+gl = (root / "GLOSSARY.md").read_text(encoding="utf-8")
+for tok in ("Gemini 4 Carbon", "Claude Opus 5.6", "Claude Sonnet 5.6", "Helium"):
+    if tok not in gl:
+        raise AssertionError(f"GLOSSARY.md missing {tok!r}")
+
+sk = (root / "plugins/sdlc-studio/skills/sdlc-model-router/SKILL.md").read_text(encoding="utf-8")
+for tok in ("Gemini Helium", "Haiku 5.5", "Gemini 4 Neon", "Gemini 4 Carbon", "Sonnet 5.6", "Opus 5.6", "no `xhigh`"):
+    if tok not in sk:
+        raise AssertionError(f"sdlc-model-router/SKILL.md missing {tok!r}")
+PYEOF
+s29_sync_rc=$?
+set -e
+if [ "$s29_sync_rc" -eq 0 ]; then
+    pass "S29.3a/S29.3b: all 18 prompts, GLOBAL_RULES.md, GLOSSARY.md, and sdlc-model-router/SKILL.md match realigned ladder"
+else
+    fail "S29.3a/S29.3b: prompt/docs/skill sync mismatch (rc=$s29_sync_rc, err='$(cat "$s29_sync_err")')"
 fi
 
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"

@@ -1,6 +1,6 @@
 ---
 id: builder/tdd-slice
-model_targets: [sonnet, hydrogen]
+model_targets: [sonnet, opus, gemini-4-neon-medium, gemini-4-neon-high]
 current: v1
 pinned: null
 max_lines: 60
