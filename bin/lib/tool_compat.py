@@ -33,6 +33,14 @@ STRICT_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 VERSION_RE = re.compile(r"(?<![0-9.])[0-9]+\.[0-9]+\.[0-9]+(?![0-9])")
 PRIVATE_ENV_PREFIXES = ("XDG_", "ENGRAM_", "CBM_")  # they could point a probe at the real stores
 PROBE_TIMEOUT = 20.0
+DELEGATE_TIMEOUT = 180.0
+DELEGATE_AGENTS = {"claude": "claude", "agy": "gemini"}  # tool -> the agent name of ai-delegate
+NONCE_SCHEMA = {
+    "type": "object",
+    "properties": {"nonce": {"type": "string"}},
+    "required": ["nonce"],
+    "additionalProperties": False,
+}
 DETAIL_LIMIT = 200
 
 
@@ -384,6 +392,80 @@ def check_tool(name: str, contract: dict) -> list[Result]:
     return results
 
 
+def delegate_problem(agent: str, root: Path, tmp: Path) -> str:
+    """Ask one agent for the content of a file that only its own temporary repository has."""
+    repo, scratch, schema = tmp / "repo", tmp / "tmp", tmp / "schema.json"
+    repo.mkdir()
+    scratch.mkdir()
+    schema.write_text(json.dumps(NONCE_SCHEMA), encoding="utf-8")
+    nonce = secrets.token_hex(16)
+    (repo / "note.txt").write_text(nonce, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args: str) -> Run:
+        return run_command(["git", *args], env, repo, PROBE_TIMEOUT)
+
+    config = ["user.name=compat", "user.email=compat@localhost", "commit.gpgsign=false", f"core.hooksPath={os.devnull}"]
+    identity = [part for item in config for part in ("-c", item)]
+    for step in (["init", "-q"], ["add", "note.txt"], [*identity, "commit", "-q", "-m", "compat probe"]):
+        run = git(*step)
+        if run.code != 0:
+            return f"could not prepare the temporary repository: {run.problem()} {run.err}"
+    # TMPDIR: a killed ai-delegate cannot remove its own temporary files
+    env |= {"AI_WORKFLOW_ROOT": str(root), "AI_WORKFLOW_TELEMETRY": "off", "TMPDIR": str(scratch)}
+    command = [str(root / "bin/ai-delegate"), agent, "--prompt-id", "reviewer/compat-probe", "--json-schema", str(schema)]
+    run = run_command([*command, "--", "Return the content of note.txt."], env, repo, DELEGATE_TIMEOUT)
+    if run.code != 0:
+        reasons = [line for line in run.err.splitlines() if line.startswith(("DELEGATE_", "ERROR", "USAGE_ERROR"))]
+        return ": ".join([run.problem(), *reasons[:1]])
+    try:
+        answer = json.loads(run.out)["nonce"]
+    except (ValueError, KeyError, TypeError):
+        return "the answer has no nonce"
+    if not isinstance(answer, str) or answer.strip() != nonce:
+        return "the returned nonce does not match note.txt"
+    status = git("status", "--porcelain")
+    if status.code != 0 or status.out:
+        return f"the agent changed the repository: {status.out or status.err}"
+    return ""
+
+
+def check_delegate(name: str, root: Path) -> Result:
+    with tempfile.TemporaryDirectory(prefix="ai-workflow-compat-", ignore_cleanup_errors=True) as tmp:
+        problem = delegate_problem(DELEGATE_AGENTS[name], root, Path(tmp))
+    return Result(name, "delegate", "FAIL" if problem else "PASS", problem or "read a file and returned structured output")
+
+
+def check_list_projects(name: str, binary: str) -> Result:
+    with tempfile.TemporaryDirectory(prefix="ai-workflow-compat-") as cwd:
+        run = run_command([binary, "cli", "list_projects", '{"format":"json"}'], dict(os.environ), cwd, PROBE_TIMEOUT)
+    problem = run.problem()
+    if not problem:
+        try:
+            data = json.loads(run.out)
+            if not isinstance(data, dict) or not isinstance(data.get("projects"), list):
+                problem = "the response has no projects list"
+        except ValueError:
+            problem = "invalid JSON"
+    if problem:
+        return Result(name, "list-projects", "FAIL", problem)
+    notice = next((line for line in run.err.splitlines() if "deprecated" in line.lower()), "")
+    return Result(name, "list-projects", "WARN" if notice else "PASS", notice or "cli list_projects")
+
+
+def check_live(name: str, offline: list[Result], root: Path) -> list[Result]:
+    """The probes with the real HOME: a model call per agent, and the CLI form that review_runner uses."""
+    probe = "delegate" if name in DELEGATE_AGENTS else "list-projects" if name == "codebase-memory-mcp" else None
+    if probe is None:
+        return []
+    binary = find_tool(name)
+    if binary is None or any(r.status == "SKIP" for r in offline):
+        return [Result(name, probe, "SKIP", "not installed")]
+    if any(r.status == "FAIL" for r in offline):
+        return [Result(name, probe, "SKIP", "offline probes failed")]
+    return [check_delegate(name, root) if probe == "delegate" else check_list_projects(name, binary)]
+
+
 def run_parallel(function: Callable[..., Any], items: list[tuple]) -> list[Any]:
     """Call the function once per item, all at the same time, and return the results in order."""
     with ThreadPoolExecutor(max_workers=max(1, len(items))) as pool:
@@ -399,11 +481,11 @@ def one_line(text: str) -> str:
     return text if len(text) <= DETAIL_LIMIT else text[: DETAIL_LIMIT - 3] + "..."
 
 
-def parse_args(argv: list[str]) -> tuple[list[str], bool]:
-    tools, as_json, args = [], False, iter(argv)
+def parse_args(argv: list[str]) -> tuple[list[str], set[str]]:
+    tools, flags, args = [], set(), iter(argv)
     for arg in args:
-        if arg == "--json":
-            as_json = True
+        if arg in ("--json", "--live"):
+            flags.add(arg)
         elif arg == "--tool":
             name = next(args, None)
             if name not in TOOLS:
@@ -411,13 +493,13 @@ def parse_args(argv: list[str]) -> tuple[list[str], bool]:
             tools.append(name)
         else:
             raise UsageError(f"unknown argument {one_line(arg)!r}")
-    return tools, as_json
+    return tools, flags
 
 
 def main(argv: list[str]) -> int:
     root = Path(os.environ.get("AI_WORKFLOW_ROOT") or REPO_ROOT)
     try:
-        selected, as_json = parse_args(argv)
+        selected, flags = parse_args(argv)
         data, errors = load_policy(root / "policies" / CONTRACTS_FILE, root, contract_errors)
         if errors:
             more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
@@ -427,10 +509,17 @@ def main(argv: list[str]) -> int:
         return 2
     signal.signal(signal.SIGTERM, lambda signum, _frame: sys.exit(128 + signum))
     contracts = [(name, tool) for name, tool in data["tools"].items() if not selected or name in selected]
-    results = [r._replace(detail=one_line(r.detail)) for found in run_parallel(check_tool, contracts) for r in found]
+    live = "--live" in flags
+    if live:
+        print("NOTE: --live makes one model call per agent", file=sys.stderr, flush=True)
+    groups = run_parallel(check_tool, contracts)
+    if live:
+        jobs = [(name, offline, root) for (name, _), offline in zip(contracts, groups)]
+        groups = [offline + extra for offline, extra in zip(groups, run_parallel(check_live, jobs))]
+    results = [r._replace(detail=one_line(r.detail)) for found in groups for r in found]
     statuses = {r.status for r in results}
-    if as_json:
-        print(json.dumps({"ok": "FAIL" not in statuses, "live": False, "results": [r._asdict() for r in results]}, indent=2))
+    if "--json" in flags:
+        print(json.dumps({"ok": "FAIL" not in statuses, "live": live, "results": [r._asdict() for r in results]}, indent=2))
     else:
         for r in results:
             print(f"[{r.status}] {r.tool} {r.probe}: {r.detail}")

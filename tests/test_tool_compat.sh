@@ -285,6 +285,7 @@ check() { # check <label> <command...>
     local label="$1"; shift
     if "$@"; then pass "$label"; else fail "$label (rc=$RC, out='${OUT:0:900}', err='${ERR:0:300}')"; fi
 }
+out_json() { jq -e "$@" <<< "$OUT" >/dev/null; }
 line_has() { # line_has <line prefix> <substring>...: exactly one output line starts with the prefix, and it has every substring
     local line want
     line="$(grep -F -- "$1" <<< "$OUT" || true)"
@@ -295,11 +296,51 @@ line_has() { # line_has <line prefix> <substring>...: exactly one output line st
 result_is() { local want_rc="$1"; shift; [ "$RC" = "$want_rc" ] && line_has "$@"; }
 tested_of() { jq -r --arg t "$1" '.tools[$t].tested' "$CONTRACTS"; }
 
+children_are_gone() { local pid; while read -r pid; do ! kill -0 "$pid" 2>/dev/null || return 1; done < "$MOCK/children"; }
+probe_tmp_is_empty() { [ -z "$(ls -A "$TMP/probe-tmp")" ]; }
+make_ver_root() { # a root whose tool-contracts.json a section can change
+    VER_ROOT="$TMP/ver-root"
+    mkdir -p "$VER_ROOT"
+    for d in bin hooks rules tests; do ln -s "$REPO_ROOT/$d" "$VER_ROOT/$d"; done
+    mkdir "$VER_ROOT/policies"
+}
+
+# --- S27.4: `compat --live` with mock agents behind the real bin/ai-delegate ---
+setup_live() {
+cat > "$TMP/live-agent" << 'MOCKEOF'
+#!/usr/bin/env bash
+name="$(basename "$0")"
+printf 'call\n' >> "$MOCK/live-calls.$name"
+printf '%s\n' "$@" > "$MOCK/live-args.$name"
+cp note.txt "$MOCK/live-nonce.$name"; pwd > "$MOCK/live-repo.$name"
+printf '%s\n' "${AI_WORKFLOW_TELEMETRY:-unset}" > "$MOCK/live-telemetry.$name"
+nonce="$(cat note.txt)"; rc=0; so=
+case "$(cat "$MOCK/live-variant.$name" 2>/dev/null)" in
+    wrong-nonce) nonce=0000 ;;
+    no-output) so=none ;;
+    exits-3) rc=3 ;;
+    writes-file) echo x > created-by-agent ;;
+    sleeps) sleep 30 & printf '%s\n' "$!" >> "$MOCK/children"; wait ;;
+esac
+if [ "$so" = none ]; then so=; else so=",\"structured_output\":{\"nonce\":\"$nonce\"}"; fi
+if [ "$name" = claude ]; then printf '{"session_id":"s","is_error":false,"result":""%s}' "$so"
+else printf '{"conversation_id":"s","status":"SUCCESS","response":""%s}' "$so"; fi
+exit "$rc"
+MOCKEOF
+chmod +x "$TMP/live-agent"
+mkdir -p "$TMP/live-bin"
+ln -s "$TMP/live-agent" "$TMP/live-bin/claude"
+ln -s "$TMP/live-agent" "$TMP/live-bin/agy"
+export AI_DELEGATE_CLAUDE_BIN="$TMP/live-bin/claude" AI_DELEGATE_AGY_BIN="$TMP/live-bin/agy" # also a safety net: no real agent can run
+LIST_CALL='codebase-memory-mcp.cli.list_projects.{"format":"json"}'
+reset_live() { reset_mocks; printf '{"projects": []}\n' > "$MOCK/$LIST_CALL"; }
+calls_of() { if [ -f "$MOCK/live-calls.$1" ]; then wc -l < "$MOCK/live-calls.$1"; else echo 0; fi; }
+live_line() { grep -c "^\[$1\] $2 $3: " <<< "$OUT" || true; }
+}
+
+section_versions() {
 # S27.3a: version classes. The policy fields are set here, so the cases do not depend on the current versions.
-VER_ROOT="$TMP/ver-root"
-mkdir -p "$VER_ROOT"
-for d in bin hooks rules tests; do ln -s "$REPO_ROOT/$d" "$VER_ROOT/$d"; done
-mkdir "$VER_ROOT/policies"
+make_ver_root
 jq '.tools.agy.min = "1.6.1" | .tools.agy.tested = "1.8.4"' "$CONTRACTS" > "$VER_ROOT/policies/tool-contracts.json"
 reset_mocks
 while IFS='|' read -r label version want_rc want_status want_text; do
@@ -334,6 +375,9 @@ ln -s "$MOCK/cli" "$TMP/caller/home/.local/bin/gentle-ai"
 compat --tool gentle-ai
 check "S27.3a: ~/.local/bin is used when the tool is not on PATH" result_is 0 "[PASS] gentle-ai version: "
 
+}
+
+section_contracts() {
 # S27.3b: contract probes
 reset_mocks
 compat
@@ -361,7 +405,6 @@ check "S27.3b: a non-zero exit is reported" only_failure claude help "exit code 
 reset_mocks; touch "$MOCK/codebase-memory-mcp.config.--help.sleep"
 compat_limit PROBE_TIMEOUT=2
 check "S27.3b: a probe past the limit is a timeout" only_failure codebase-memory-mcp config-help "timeout"
-children_are_gone() { local pid; while read -r pid; do ! kill -0 "$pid" 2>/dev/null || return 1; done < "$MOCK/children"; }
 check "S27.3b: the whole process group of the timed-out probe is killed" children_are_gone
 reset_mocks; { printf 'x%.0s' {1..5000}; printf '\033[31m\n'; } > "$MOCK/gentle-ai.--version"
 compat --tool gentle-ai
@@ -389,11 +432,12 @@ loses-body|search for the second body|not found
 keeps-both|search for the first body|still found
 CASES
 
+}
+
+section_side_effects() {
 # S27.3d: no side effects
 reset_mocks
 snapshot_caller() { (cd "$TMP/caller" && find . -printf '%y %p %l %m\n' | sort && find . -type f -exec sha256sum {} + | sort); }
-probe_tmp_is_empty() { [ -z "$(ls -A "$TMP/probe-tmp")" ]; }
-mkdir -p "$TMP/probe-tmp"
 before="$(snapshot_caller)"
 TMPDIR="$TMP/probe-tmp" compat
 check "S27.3d: a passing run leaves the caller's HOME and directory unchanged" test "$RC:$(snapshot_caller)" = "0:$before"
@@ -413,17 +457,18 @@ check "S27.3d: no mock received a model prompt" test -z "$(unexpected_calls)"
 # --json and policy order
 reset_mocks
 compat --json
-check "S27.3: --json reports ok, live and typed results" jq -e '.ok == true and .live == false and (.results | length > 10)
-    and all(.results[]; keys == ["detail", "probe", "status", "tool"])' <<< "$OUT" > /dev/null
+check "S27.3: --json reports ok, live and typed results" out_json '.ok == true and .live == false and (.results | length > 10)
+    and all(.results[]; keys == ["detail", "probe", "status", "tool"])'
 check "S27.3: results follow the policy order" test "$(jq -c '[.results[].tool] | reduce .[] as $t ([]; if .[-1] == $t then . else . + [$t] end)' <<< "$OUT")" \
     = "$(jq -c '.tools | to_entries | map(.key)' "$CONTRACTS")"
 printf '0.0.1\n' > "$MOCK/agy.--version"
 compat --json --tool agy --tool claude --tool agy
-check "S27.3: --json with a FAIL is not ok and exits 1" jq -e --arg rc "$RC" '$rc == "1" and .ok == false and ([.results[].tool] | unique) == ["agy", "claude"]
-    and ([.results[] | select(.probe == "version")] | length) == 2' <<< "$OUT" > /dev/null
+check "S27.3: --json with a FAIL is not ok and exits 1" out_json --arg rc "$RC" '$rc == "1" and .ok == false and ([.results[].tool] | unique) == ["agy", "claude"]
+    and ([.results[] | select(.probe == "version")] | length) == 2'
 
 # S27.3e: usage errors run no tool
 usage_error() { [ "$RC" = 2 ] && [ -z "$OUT" ] && [ "$(wc -l < "$TMP/err")" -eq 1 ] && [[ "$ERR" == "ERROR: "* ]] && [ ! -e "$MOCK/log" ]; }
+make_ver_root
 reset_mocks
 for args in "--bogus" "extra" "--tool" "--tool bogus" "--tool --json"; do
     # shellcheck disable=SC2086
@@ -438,37 +483,10 @@ AI_WORKFLOW_ROOT="$VER_ROOT" compat --json
 check "S27.3e: a missing policy exits 2" usage_error
 check "S27.3e: help lists compat" grep -Eq '^    compat .*--tool.*--live.*--json' <("$WF" help)
 
-# --- S27.4: `compat --live` with mock agents behind the real bin/ai-delegate ---
-cat > "$TMP/live-agent" << 'MOCKEOF'
-#!/usr/bin/env bash
-name="$(basename "$0")"
-printf 'call\n' >> "$MOCK/live-calls.$name"
-printf '%s\n' "$@" > "$MOCK/live-args.$name"
-cp note.txt "$MOCK/live-nonce.$name"; pwd > "$MOCK/live-repo.$name"
-printf '%s\n' "${AI_WORKFLOW_TELEMETRY:-unset}" > "$MOCK/live-telemetry.$name"
-nonce="$(cat note.txt)"; rc=0; so=
-case "$(cat "$MOCK/live-variant.$name" 2>/dev/null)" in
-    wrong-nonce) nonce=0000 ;;
-    no-output) so=none ;;
-    exits-3) rc=3 ;;
-    writes-file) echo x > created-by-agent ;;
-    sleeps) sleep 30 & printf '%s\n' "$!" >> "$MOCK/children"; wait ;;
-esac
-[ "$so" = none ] || so=",\"structured_output\":{\"nonce\":\"$nonce\"}"
-if [ "$name" = claude ]; then printf '{"session_id":"s","is_error":false,"result":""%s}' "$so"
-else printf '{"conversation_id":"s","status":"SUCCESS","response":""%s}' "$so"; fi
-exit "$rc"
-MOCKEOF
-chmod +x "$TMP/live-agent"
-mkdir -p "$TMP/live-bin"
-ln -s "$TMP/live-agent" "$TMP/live-bin/claude"
-ln -s "$TMP/live-agent" "$TMP/live-bin/agy"
-export AI_DELEGATE_CLAUDE_BIN="$TMP/live-bin/claude" AI_DELEGATE_AGY_BIN="$TMP/live-bin/agy" # also a safety net: no real agent can run
-LIST_CALL='codebase-memory-mcp.cli.list_projects.{"format":"json"}'
-reset_live() { reset_mocks; printf '{"projects": []}\n' > "$MOCK/$LIST_CALL"; }
-calls_of() { if [ -f "$MOCK/live-calls.$1" ]; then wc -l < "$MOCK/live-calls.$1"; else echo 0; fi; }
-live_line() { grep -c "^\[$1\] $2 $3: " <<< "$OUT" || true; }
+}
 
+section_live() {
+setup_live
 reset_live
 before="$(cd "$TMP/caller/work" && find . | sort)"
 TMPDIR="$TMP/probe-tmp" AI_WORKFLOW_TELEMETRY=on GIT_AUTHOR_DATE= compat --live
@@ -482,12 +500,16 @@ check "S27.4a: each agent has its own repository and nonce" test "$(cat "$MOCK"/
 check "S27.4a: the temporary repositories and schema files are removed" probe_tmp_is_empty
 check "S27.4a: no file appears in the caller's directory" test "$before" = "$(cd "$TMP/caller/work" && find . | sort)"
 compat --live --json --tool engram
-check "S27.4: --json reports live, and a tool without live probes makes no call" jq -e '.live == true and .ok == true and ([.results[].tool] | unique) == ["engram"]' <<< "$OUT" > /dev/null
+check "S27.4: --json reports live, and a tool without live probes makes no call" out_json '.live == true and .ok == true and ([.results[].tool] | unique) == ["engram"]'
 check "S27.4: still one call per agent" test "$(calls_of claude):$(calls_of agy)" = "1:1"
 
+}
+
+section_live_failures() {
+setup_live
 while IFS='|' read -r agent variant reason; do
     reset_live; printf '%s\n' "$variant" > "$MOCK/live-variant.$agent"
-    if [ "$variant" = sleeps ]; then TMPDIR="$TMP/probe-tmp" compat_limit DELEGATE_TIMEOUT=3 --live; else TMPDIR="$TMP/probe-tmp" compat --live; fi
+    if [ "$variant" = sleeps ]; then TMPDIR="$TMP/probe-tmp" compat_limit DELEGATE_TIMEOUT=8 --live; else TMPDIR="$TMP/probe-tmp" compat --live; fi
     check "S27.4a: $agent '$variant' is a FAIL with its reason" result_is 1 "[FAIL] $agent delegate: " "$reason"
     check "S27.4a: $agent '$variant' stops no other probe and removes its files" test "$(grep -c '^\[PASS\] [a-z-]* \(delegate\|list-projects\)' <<< "$OUT"):$(ls -A "$TMP/probe-tmp" | wc -l)" = "2:0"
     [ "$variant" != sleeps ] || check "S27.4a: the process group of the timed-out call is killed" children_are_gone
@@ -501,6 +523,20 @@ agy|exits-3|exit code 3
 claude|writes-file|created-by-agent
 agy|sleeps|timeout
 CASES
+
+}
+
+section_live_other() {
+setup_live
+# An interrupted run stops the model calls, which are in sessions of their own
+reset_live; for a in claude agy; do echo sleeps > "$MOCK/live-variant.$a"; done
+(cd "$TMP/caller/work" && HOME="$TMP/caller/home" PATH="$MOCK/bin:/usr/bin:/bin" TMPDIR="$TMP/probe-tmp" exec python3 -B "$REPO_ROOT/bin/lib/tool_compat.py" --live) >"$TMP/out" 2>&1 &
+live_pid=$!
+for _ in $(seq 1 100); do [ "$(wc -l 2>/dev/null < "$MOCK/children" || echo 0)" -ge 2 ] && break; sleep 0.1; done
+kill -TERM "$live_pid"; RC=0; wait "$live_pid" || RC=$?; OUT="$(cat "$TMP/out")" ERR=
+check "S27.4a: SIGTERM ends the run" test "$RC:$(wc -l < "$MOCK/children")" = "143:2"
+check "S27.4a: SIGTERM stops both model calls" children_are_gone
+check "S27.4a: SIGTERM leaves no temporary files" probe_tmp_is_empty
 
 # S27.4b: the graph CLI
 list_case() { # list_case <label> <status> <exit code> <text>
@@ -527,6 +563,25 @@ check "S27.4c: ai-delegate is not called for them, and the other tools still run
 reset_live; printf '99.0.0\n' > "$MOCK/claude.--version"
 compat --live --tool claude
 check "S27.4c: an offline WARN does not skip the live probe" result_is 3 "[PASS] claude delegate: "
+}
+
+# The sections are independent: each one runs in the background with a sandbox of its own.
+run_section() (
+    TMP="$TMP/$1"; MOCK="$TMP/mock"
+    mkdir -p "$TMP/probe-tmp"
+    "$1"
+)
+SECTIONS=(section_live_failures section_contracts section_live section_live_other section_versions section_side_effects)
+for section in "${SECTIONS[@]}"; do
+    while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || true; done
+    { run_section "$section" || echo "FAIL: $section stopped early"; } > "$TMP/$section.log" 2>&1 &
+done
+wait
+for section in "${SECTIONS[@]}"; do
+    cat "$TMP/$section.log"
+    PASS_COUNT=$((PASS_COUNT + $(grep -c '^PASS: ' "$TMP/$section.log" || true)))
+    FAIL_COUNT=$((FAIL_COUNT + $(grep -c '^FAIL: ' "$TMP/$section.log" || true)))
+done
 
 printf '\n=== test_tool_compat.sh: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
