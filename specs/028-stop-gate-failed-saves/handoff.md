@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/028-stop-gate-failed-saves/spec.md`
 - **Tasks:** `specs/028-stop-gate-failed-saves/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-20`
 
@@ -49,6 +49,8 @@
 
 - **Attempt `audit-r1` (`gemini`, `2026-12-22`): no verdict** (`REVIEW_DELEGATE_FAILED`, exit `7`, not counted as a round). The reviewer called an MCP tool, which headless plan mode denies. Reviewers must not call MCP tools (including `codebase-memory`) or read `.git/`; the diff, the repository files and the supplied evidence are enough.
 
+- **Audit `audit-r2` (`gemini`, `2026-12-22`): `PASS`** (9 of 9 criteria met, 0 Blocking, 1 NonBlocking). Follow-up, left out so that the audited content does not change: in `tests/test_review_gate.sh`, the older `S21.9` case `q1` adds `mem_save` to a transcript that already has a successful save, so it proves nothing. It should start from a new transcript with one commit. The `S28.1` cases cover that behavior.
+
 ### Parent Evidence (`2026-12-22`, current)
 
 Reviewers must not read `.git/`; use this evidence instead.
@@ -82,6 +84,7 @@ Reviewers must not read `.git/`; use this evidence instead.
 | challenge-r5 | gemini | gemini-4-neon-high | ea56cc64-fc0b-4b5a-9790-303e6a13a1e7 | - | 2026-12-20 |
 | challenge-r6 | gemini | gemini-4-neon-high | bf469958-40f0-4327-beb8-e196672fae28 | - | 2026-12-22 |
 | audit-r1 | gemini | gemini-4-neon-high | c40eab3f-95ff-409a-a389-af87a5c09c41 | - | 2026-12-22 |
+| audit-r2 | gemini | gemini-4-neon-high | 5d2e6e53-2dd7-4f71-aeaf-ae42bc5d3275 | - | 2026-12-22 |
 
 ---
 
@@ -96,6 +99,7 @@ Reviewers must not read `.git/`; use this evidence instead.
 | challenge-r5 | architect/spec-challenge@v3 | - | gemini-4-neon-high | - | READY |
 | challenge-r6 | architect/spec-challenge@v4 | - | gemini-4-neon-high | - | READY |
 | audit-r1 | reviewer/adversarial-diff-review@v5 | - | gemini-4-neon-high | - | - |
+| audit-r2 | reviewer/adversarial-diff-review@v5 | - | gemini-4-neon-high | - | PASS |
 
 ---
 
