@@ -30,9 +30,9 @@
 - **Route:** `human-only` (`hooks/pre-tool-guard.py` self-protection)
 - **Risk Tier:** `high (High-Risk Surface: bin/lib/review_gate.py)`
 - **Acceptance Criteria:**
-  - [ ] Human runs the script, then the verification command, and commits `fix(gate): count only successful Engram saves`.
+  - [x] Human runs the script, then the verification command, and commits `fix(gate): count only successful Engram saves`.
 - **Verification Command:** `python3 -B -m py_compile bin/lib/review_gate.py && bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3`: Changelog and regression
 - **Covers Spec IDs:** `S28.2a`
@@ -41,7 +41,7 @@
 - **Risk Tier:** `low (docs) + regression run`
 - **Target Modules / Files:** `CHANGELOG.md`
 - **Acceptance Criteria:**
-  - [ ] `CHANGELOG.md` `Unreleased` → `Fixed` entry.
-  - [ ] Offline regression passes in a throwaway `HOME` (all `tests/test_*.sh` except `test_t0_rdd_env.sh`, which checks live symlinks).
+  - [x] `CHANGELOG.md` `Unreleased` → `Fixed` entry.
+  - [x] Offline regression passes in a throwaway `HOME` (all `tests/test_*.sh` except `test_t0_rdd_env.sh`, which checks live symlinks).
 - **Verification Command:** `bash -n bin/ai-workflow && python3 -B tests/validate_schemas.py && ( TMP_H="$(mktemp -d)" && trap 'rm -rf "$TMP_H"' EXIT && HOME="$TMP_H" ./bin/ai-workflow sync-links >/dev/null && HOME="$TMP_H" python3 -B tests/verify_budgets.py && for t in tests/test_*.sh; do [ "$t" = tests/test_t0_rdd_env.sh ] || HOME="$TMP_H" AI_WORKFLOW_ENGRAM=off PYTHONDONTWRITEBYTECODE=1 AI_WORKFLOW_TELEMETRY=off bash "$t" || exit 1; done )`
-- **Status:** `[!] blocked (waiting on T2)`
+- **Status:** `[x] done`

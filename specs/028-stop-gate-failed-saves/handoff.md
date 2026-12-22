@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`
-- **Pending Tasks:** `T2` (`Route: human-only`), `T3` (blocked on `T2`)
+- **Completed Tasks:** `T1`–`T3`
+- **Pending Tasks:** `None`
 
 ---
 
@@ -41,6 +41,9 @@
   - Worktree: `/home/fede/.config/ai-workflow-worktrees/spec-028`.
   - Scratch script for `T2`: `/tmp/claude-1000/s/504312043254/scratchpad/apply_gate_failed_saves.py <repository root>`.
   - `bash tests/test_review_gate.sh` before `T2`: `115 passed, 13 failed` (only `S28.1a`, `c`, `g`, `h` cases). In a disposable copy without `.git` with the script applied: `py_compile` passes, `128 passed, 0 failed`, and a second run of the script is refused.
+
+- **`T2` (`2026-12-22`, commit `70b483e`, applied by the human):** the diff is the edit of the scratch script. `tests/test_review_gate.sh`: `128 passed, 0 failed`.
+- **`T3` (`2026-12-22`):** offline regression passes: schemas, budgets, and all 31 `tests/test_*.sh` files except `test_t0_rdd_env.sh`. The files ran three at a time, each in its own throwaway `HOME`, instead of one after another in a shared one.
 
 ### Parent Evidence (`2026-12-22`, current)
 
