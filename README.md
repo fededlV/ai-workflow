@@ -90,6 +90,7 @@ Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
 | `ai-workflow memory save --topic <key> --title <title> [--type <type>]` | Save stdin to Engram when Claude Code auto mode refuses `mem_save` |
 | `ai-workflow status [path]` | Inspect manifest, packs, and active specifications |
 | `ai-workflow doctor (--global\|--project [path]) [--json]` | Read-only health, secret-hygiene, and context-budget check |
+| `ai-workflow compat [--tool <name>] [--live] [--json]` | Check the installed third-party tools against `policies/tool-contracts.json` (see the [upgrade playbook](docs/playbooks/third-party-upgrades.md)); `--live` makes one model call per agent |
 | `ai-workflow metrics [--project <path>] [--since <N>d] [--json]` | Local workflow telemetry and DORA summary |
 | `ai-workflow prompts <resolve\|review\|eval\|check-boundary>` | Manage versioned prompts under `prompts/` |
 | `ai-workflow sync-links [--dry-run] [--force-backup] [--backup-dir <dir>] [--with-hooks]` | Sync repo binaries, skills, rule blocks, and hooks into `$HOME` |

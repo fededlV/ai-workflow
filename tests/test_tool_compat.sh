@@ -583,5 +583,25 @@ for section in "${SECTIONS[@]}"; do
     FAIL_COUNT=$((FAIL_COUNT + $(grep -c '^FAIL: ' "$TMP/$section.log" || true)))
 done
 
+# --- S27.6a: the upgrade playbook ---
+PLAYBOOK="$REPO_ROOT/docs/playbooks/third-party-upgrades.md"
+playbook_section() { awk -v h="## $1" '$0 == h {on = 1; next} /^## / {on = 0} on' "$PLAYBOOK"; }
+has_all() { # has_all <text> <substring>...
+    local text="$1" want; shift
+    for want in "$@"; do [[ "$text" == *"$want"* ]] || { printf 'missing: %s\n' "$want" >&2; return 1; }; done
+}
+playbook_check() { # playbook_check <section> <substring>...
+    local section="$1"; shift
+    if has_all "$(playbook_section "$section")" "$@"; then pass "S27.6a: playbook section '$section'"; else fail "S27.6a: playbook section '$section'"; fi
+}
+playbook_check "Common procedure" "ai-workflow compat >" "ai-workflow doctor --global >" "Back up" "ai-workflow compat --live" "tested" "Roll back"
+upgrades=("claude:claude update" "agy:agy update" "engram:gentle-ai upgrade" "gentle-ai:gentle-ai upgrade" "codebase-memory-mcp:codebase-memory-mcp update")
+for entry in "${upgrades[@]}"; do
+    playbook_check "${entry%%:*}" "**Upgrade:** \`${entry#*:}\`" "**Back up:**" "**Known risks:**" "**Rollback:**"
+done
+playbook_check gentle-ai "OWNERSHIP" "CODEGRAPH-RETIRED" "gentle-ai sync"
+human_only="$(grep -F '**Human-only steps:**' "$PLAYBOOK" || true)"
+if has_all "$human_only" "running an upgrade" "gentle-ai install" "gentle-ai sync" "tested"; then pass "S27.6a: human-only steps"; else fail "S27.6a: human-only steps"; fi
+
 printf '\n=== test_tool_compat.sh: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
