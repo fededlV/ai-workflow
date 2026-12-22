@@ -45,6 +45,8 @@
 - **`T2` (`2026-12-22`, commit `70b483e`, applied by the human):** the diff is the edit of the scratch script. `tests/test_review_gate.sh`: `128 passed, 0 failed`.
 - **`T3` (`2026-12-22`):** offline regression passes: schemas, budgets, and all 31 `tests/test_*.sh` files except `test_t0_rdd_env.sh`. The files ran three at a time, each in its own throwaway `HOME`, instead of one after another in a shared one.
 
+- **Verify deviation (`2026-12-22`):** `tasks.md` asks for `--run-verify`, which exits `8` here before any reviewer runs. `tests/run_all.sh` stops at `test_t0_rdd_env.sh` `S0.2.1a`/`S0.2.1b`, because the live `~/.local/bin` links point at the `main` checkout and not at this worktree (known limit, Spec 026 `B5`). The audit uses `--evidence` with the output of the `T3` regression. After the merge, run `bash tests/run_all.sh` in the `main` checkout.
+
 ### Parent Evidence (`2026-12-22`, current)
 
 Reviewers must not read `.git/`; use this evidence instead.
