@@ -1123,7 +1123,12 @@ assert "codegraph" not in (h2 / ".gemini/config/gentle-ai/guidance.md").read_tex
 assert not os.path.lexists(h2 / ".codegraph") and (bak2 / "files/.codegraph/index.db").read_text(encoding="utf-8") == "legacy-cg"
 assert not os.path.lexists(h2 / ".local/bin/codegraph") and mig.read_ignore_worktrees(h2) == "true"
 
-doc_res = subprocess.run([str(repo_root / "bin/ai-workflow"), "doctor", "--global", "--json"], capture_output=True, text=True, env={"PATH": os.environ.get("PATH", ""), "HOME": str(h2), "PYTHONDONTWRITEBYTECODE": "1"})
+stubs = work_dir / "tool-stubs"  # no doctor test runs a host tool
+stubs.mkdir()
+for tool, contract in json.loads((repo_root / "policies/tool-contracts.json").read_text(encoding="utf-8"))["tools"].items():
+    (stubs / tool).write_text(f"#!/bin/sh\necho {tool} {contract['tested']}\n", encoding="utf-8")
+    (stubs / tool).chmod(0o755)
+doc_res = subprocess.run([str(repo_root / "bin/ai-workflow"), "doctor", "--global", "--json"], capture_output=True, text=True, env={"PATH": f"{stubs}:{os.environ.get('PATH', '')}", "HOME": str(h2), "PYTHONDONTWRITEBYTECODE": "1"})
 doc_checks = {c["id"]: c["status"] for c in json.loads(doc_res.stdout)["checks"]}
 assert doc_checks.get("CODEGRAPH-RETIRED") == "PASS" and doc_checks.get("CBM-HEALTH") == "PASS", f"doctor={doc_checks}"
 
@@ -1396,8 +1401,16 @@ base_env = {
     "AI_WORKFLOW_ENGRAM": "off",
 }
 
+stubs = work_dir / "tool-stubs"  # no doctor test runs a host tool
+stubs.mkdir()
+for tool, contract in json.loads((repo_root / "policies/tool-contracts.json").read_text(encoding="utf-8"))["tools"].items():
+    (stubs / tool).write_text(f"#!/bin/sh\necho {tool} {contract['tested']}\n", encoding="utf-8")
+    (stubs / tool).chmod(0o755)
+doctor_env = base_env | {"PATH": f"{stubs}:{base_env['PATH']}"}
+
 def run_cmd(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, cwd=str(repo_root), capture_output=True, text=True, env=base_env)
+    env = doctor_env if "doctor" in argv else base_env
+    return subprocess.run(argv, cwd=str(repo_root), capture_output=True, text=True, env=env)
 
 def snapshot_tree(root: Path) -> dict[str, tuple]:
     snap: dict[str, tuple] = {}

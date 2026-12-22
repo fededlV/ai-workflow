@@ -308,6 +308,19 @@ def check_version(name: str, contract: dict, binary: str, timeout: float) -> Res
     return Result(name, "version", "PASS", version if version == tested else f"{version} (last tested: {tested})")
 
 
+def installed_versions(contracts: dict[str, dict], timeout: float) -> list[Result]:
+    """Only the version checks, for doctor."""
+
+    def check(name: str, contract: dict) -> Result:
+        binary = find_tool(name)
+        if binary is None:
+            return Result(name, "version", "SKIP", "not installed")
+        result = check_version(name, contract, binary, timeout)
+        return result._replace(detail=one_line(result.detail))
+
+    return run_parallel(check, list(contracts.items()))
+
+
 def json_problem(text: str, expected: dict[str, Any]) -> str:
     try:
         data = json.loads(text)

@@ -169,10 +169,10 @@ printf '{"installed_agents": []}\n' > "$DOC_HOME/.gentle-ai/state.json"
 printf '*.tmp\n' > "$DOC_HOME/.config/git/ignore"
 HOME="$DOC_HOME" git config --global init.defaultBranch main
 HOME="$DOC_HOME" git config --global core.excludesfile "$DOC_HOME/.config/git/ignore"
-for b in gentle-ai claude agy; do
-    printf '#!/usr/bin/env bash\nexit 0\n' > "$DOC_HOME/bin/$b"
-    chmod +x "$DOC_HOME/bin/$b"
-done
+while read -r name version; do
+    printf '#!/usr/bin/env bash\necho "%s %s"\n' "$name" "$version" > "$DOC_HOME/bin/$name"
+    chmod +x "$DOC_HOME/bin/$name"
+done < <(jq -r '.tools | to_entries[] | "\(.key) \(.value.tested)"' "$REPO_ROOT/policies/tool-contracts.json")
 
 sha_mcp_before="$(sha256sum "$DOC_HOME/.gemini/config/mcp_config.json" | awk '{print $1}')"
 set +e

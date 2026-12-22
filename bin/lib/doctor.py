@@ -16,6 +16,7 @@ REPO_ROOT = SCRIPT_DIR.parent.parent
 sys.path.insert(0, str(SCRIPT_DIR))
 import codebase_memory_migrate  # noqa: E402
 import secret_scan  # noqa: E402
+import tool_compat  # noqa: E402
 
 CONFLICTING_PLUGINS = (
     "superpowers@anthropic-plugin-directory",
@@ -74,6 +75,29 @@ def _disabled_ag_plugins(home: Path) -> set[str]:
         for name, pcfg in plugins.items()
         if isinstance(pcfg, dict) and pcfg.get("enabled") is False
     }
+
+
+UPGRADE_PLAYBOOK = "docs/playbooks/third-party-upgrades.md"
+VERSION_TIMEOUT = 5.0
+
+
+def check_tool_versions(repo_root: Path) -> dict[str, str]:
+    """TOOL-COMPAT (S27.5a): installed versions only; `ai-workflow compat` runs the contract probes."""
+    fix = f"Run 'ai-workflow compat' and follow {UPGRADE_PLAYBOOK}."
+    policy = repo_root / "policies" / tool_compat.CONTRACTS_FILE
+    try:
+        data, errors = tool_compat.load_policy(policy, repo_root, tool_compat.contract_errors)
+        if errors:
+            return make_check("TOOL-COMPAT", "WARN", f"policy unavailable: {policy.name}: {errors[0]}", fix)
+        results = tool_compat.installed_versions(data["tools"], VERSION_TIMEOUT)
+    except Exception as exc:
+        return make_check("TOOL-COMPAT", "WARN", f"Unable to check tool versions: {exc}", fix)
+    drift = [f"{r.tool}: {r.detail}" for r in results if r.status in ("WARN", "FAIL")]
+    if drift:
+        return make_check("TOOL-COMPAT", "WARN", f"Tool version drift: {'; '.join(drift)}", fix)
+    found = ", ".join(f"{r.tool} {r.detail}" for r in results if r.status == "PASS") or "none"
+    missing = ", ".join(r.tool for r in results if r.status == "SKIP")
+    return make_check("TOOL-COMPAT", "PASS", f"Tool versions: {found}" + (f"; not installed: {missing}" if missing else ""))
 
 
 def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
@@ -517,6 +541,9 @@ def run_global_checks(home: Path, repo_root: Path) -> list[dict[str, str]]:
         )
     else:
         checks.append(make_check("CBM-HEALTH", cbm_status, cbm_msg, cbm_fix))
+
+    # 9. Third-party tool versions (S27.5)
+    checks.append(check_tool_versions(repo_root))
 
     return checks
 

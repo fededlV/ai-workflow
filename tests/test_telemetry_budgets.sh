@@ -42,7 +42,11 @@ FIX_HOME="$TMP_ROOT/home_40"
 mkdir -p "$FIX_HOME/.gemini/config/rules" "$FIX_HOME/.gemini/config/plugins/ag-pack/skills" \
          "$FIX_HOME/.claude/plugins/cache/mkt/cl-pack/skills" \
          "$FIX_HOME/.claude/plugins/marketplaces/uninstalled/skills" \
-         "$FIX_HOME/.local/bin" "$FIX_HOME/.gentle-ai"
+         "$FIX_HOME/.local/bin" "$FIX_HOME/.gentle-ai" "$FIX_HOME/bin"
+while read -r name version; do
+    printf '#!/usr/bin/env bash\necho "%s %s"\n' "$name" "$version" > "$FIX_HOME/bin/$name"
+    chmod +x "$FIX_HOME/bin/$name"
+done < <(jq -r '.tools | to_entries[] | "\(.key) \(.value.tested)"' "$REPO_ROOT/policies/tool-contracts.json")
 ln -s "$REPO_ROOT/rules/GEMINI.md" "$FIX_HOME/.gemini/GEMINI.md"
 ln -s "$REPO_ROOT/rules/persona-compact.md" "$FIX_HOME/.gemini/config/rules/persona-compact.md"
 ln -s "$REPO_ROOT/rules/engram-compact.md" "$FIX_HOME/.gemini/config/rules/engram-compact.md"
@@ -83,7 +87,7 @@ for i in $(seq 1 30); do
 done
 
 set +e
-doc_json="$(HOME="$FIX_HOME" AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" doctor --global --json)"
+doc_json="$(HOME="$FIX_HOME" PATH="$FIX_HOME/bin:$PATH" AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" doctor --global --json)"
 doc_rc=$?
 HOME="$FIX_HOME" python3 -B "$REPO_ROOT/tests/verify_budgets.py" >/dev/null
 vb_rc=$?

@@ -29,10 +29,15 @@ make_clean_home() {
     HOME="$h" git config --global init.defaultBranch main
     HOME="$h" git config --global core.excludesfile "$h/.config/git/ignore"
     # Stubbed external binaries so they never mutate fixture HOME
-    for bin_name in gentle-ai claude agy; do
-        printf '#!/usr/bin/env bash\nexit 0\n' > "$h/bin/$bin_name"
-        chmod +x "$h/bin/$bin_name"
-    done
+    stub_tools "$h/bin"
+}
+# Stubs for the five third-party tools with the versions of the policy, so that no test depends on the host's tools
+stub_tools() {
+    local name version
+    while read -r name version; do
+        printf '#!/usr/bin/env bash\necho "%s %s"\n' "$name" "$version" > "$1/$name"
+        chmod +x "$1/$name"
+    done < <(jq -r '.tools | to_entries[] | "\(.key) \(.value.tested)"' "$REPO_ROOT/policies/tool-contracts.json")
 }
 
 # S2.1 & S2.4: Clean fixture via installed symlink (~/.local/bin/ai-workflow), strictly read-only
@@ -604,6 +609,56 @@ if [ "$wal_rc" -eq 0 ] \
 else
     fail "S24.5a CBM-HEALTH: uncheckpointed WAL/zero-write proof failed (rc=$wal_rc home_eq=$([ "$wal_pre_home" = "$wal_post_home" ] && echo yes || echo no) xdg_eq=$([ "$wal_pre_xdg" = "$wal_post_xdg" ] && echo yes || echo no))"
 fi
+
+# S27.5a: TOOL-COMPAT uses the version classes of `compat`. The policy copy fixes min and tested, whatever their real values are.
+TC_ROOT="$TMP_BASE/tc_root"
+TC_HOME="$TMP_BASE/tc_home"
+mkdir -p "$TC_ROOT/policies"
+for entry in "$REPO_ROOT"/*; do [ "$(basename "$entry")" = policies ] || ln -s "$entry" "$TC_ROOT/"; done
+cp "$REPO_ROOT"/policies/*.json "$TC_ROOT/policies/"
+jq '.tools |= map_values(.min = "1.6.1" | .tested = "1.8.4")' "$REPO_ROOT/policies/tool-contracts.json" > "$TC_ROOT/policies/tool-contracts.json"
+make_clean_home "$TC_HOME"
+for tool in claude agy engram gentle-ai codebase-memory-mcp; do
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "$(basename "$0")" "$*" >> "%s"\nprintf x > "$HOME/leak"; printf x > leak\n. "%s/$(basename "$0")"\n' \
+        "$TMP_BASE/tc_log" "$TMP_BASE/tc_behavior" > "$TC_HOME/bin/$tool"
+done
+tool_compat_case() { # tool_compat_case <label> <behavior of agy> <status> <jq test on the message>
+    local label="$1" want="$3" expr="$4" tool pre
+    rm -rf "$TMP_BASE/tc_behavior" && mkdir "$TMP_BASE/tc_behavior" && : > "$TMP_BASE/tc_log"
+    for tool in claude engram gentle-ai codebase-memory-mcp; do echo 'echo 1.8.4' > "$TMP_BASE/tc_behavior/$tool"; done
+    printf '%s\n' "$2" > "$TMP_BASE/tc_behavior/agy"
+    pre="$(snapshot_tree "$TC_HOME")"
+    set +e
+    tc_out="$(cd "$TC_HOME" && HOME="$TC_HOME" AI_WORKFLOW_ROOT="$TC_ROOT" PATH="$TC_HOME/bin:/usr/bin:/bin" "$AI_WF_LINK" doctor --global --json 2>&1)"
+    set -e
+    if printf '%s\n' "$tc_out" | jq -e --arg s "$want" "[.checks[] | select(.id==\"TOOL-COMPAT\")] | length == 1 and (.[0] | .status == \$s and $expr)" >/dev/null \
+        && printf '%s\n' "$tc_out" | jq -e '.summary.fail == 0 and ([.checks[].id] | index("CBM-HEALTH")) != null' >/dev/null \
+        && ! grep -v ' --version$' "$TMP_BASE/tc_log" && [ "$pre" = "$(snapshot_tree "$TC_HOME")" ]; then
+        pass "${S27_ID:-S27.5a} TOOL-COMPAT: $label is $want, running only --version and leaving HOME unchanged"
+    else
+        fail "${S27_ID:-S27.5a} TOOL-COMPAT: $label ($(printf '%s\n' "$tc_out" | jq -c '.checks[] | select(.id=="TOOL-COMPAT")' 2>&1 | head -c 500), calls: $(sort -u "$TMP_BASE/tc_log" | tr '\n' ';'))"
+    fi
+}
+FIX='(.remediation == "Run '"'ai-workflow compat'"' and follow docs/playbooks/third-party-upgrades.md.")'
+tool_compat_case "tested" 'echo 1.8.4' PASS '(.message | contains("agy 1.8.4") and contains("claude 1.8.4"))'
+tool_compat_case "another patch" 'echo 1.8.9' PASS '(.message | contains("agy 1.8.9"))'
+tool_compat_case "another minor" 'echo 1.9.0' WARN "(.message | contains(\"agy\") and contains(\"untested version 1.9.0\") and (contains(\"claude\") | not)) and $FIX"
+tool_compat_case "another major" 'echo 2.8.4' WARN "(.message | contains(\"untested version 2.8.4\")) and $FIX"
+tool_compat_case "exactly min" 'echo 1.6.1' WARN "(.message | contains(\"untested version 1.6.1\")) and $FIX"
+tool_compat_case "below min" 'echo 1.6.0' WARN "(.message | contains(\"agy\") and contains(\"below minimum\")) and $FIX"
+tool_compat_case "no version" 'echo dev' WARN "(.message | contains(\"agy\") and contains(\"unreadable version\")) and $FIX"
+tc_start=$SECONDS
+tool_compat_case "a version that hangs" 'sleep 30' WARN "(.message | contains(\"unreadable version: timeout\")) and $FIX"
+if [ $((SECONDS - tc_start)) -lt 10 ]; then pass "S27.5a TOOL-COMPAT: --version has a 5 s limit"; else fail "S27.5a TOOL-COMPAT: --version took $((SECONDS - tc_start)) s"; fi
+rm "$TC_HOME/bin/agy"
+tool_compat_case "a tool that is not installed" '' PASS '(.message | contains("not installed: agy"))'
+
+# S27.5c: an unavailable contracts policy
+tc_policy="$TC_ROOT/policies/tool-contracts.json"
+printf '{bad' > "$tc_policy"
+S27_ID=S27.5c tool_compat_case "an invalid policy" '' WARN '(.message | contains("policy unavailable"))'
+rm "$tc_policy"
+S27_ID=S27.5c tool_compat_case "a missing policy" '' WARN '(.message | contains("policy unavailable"))'
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
