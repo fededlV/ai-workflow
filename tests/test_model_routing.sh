@@ -464,5 +464,59 @@ else
     fail "S23.5b(fallback): failed (rc=$rcf_m8/$rcf_m9/$rcf_i8/$rcf_i9/$rcf_il errs='$errf_m9' | '$errf_i9' | '$errf_il')"
 fi
 
+# --- Section 4: S29.1a Exact Catalog & 18-Route Ladder Assertions ---
+
+s29_pol_err="$TMP_DIR/s29_pol_err.txt"
+set +e
+python3 -I -B - "$REPO_ROOT/policies/model-routing.json" 2>"$s29_pol_err" << 'PYEOF'
+import json, sys
+from pathlib import Path
+
+data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+req_gemini = {
+    "gemini-helium-low", "gemini-helium-medium", "gemini-helium-high", "gemini-helium-xhigh",
+    "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh",
+    "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
+    "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
+    "gemini-pro-orchestrator", "gemini-pro-orchestrator-neon",
+}
+req_claude = {
+    "haiku", "sonnet", "opus", "fable",
+    "claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5",
+    "claude-sonnet-5-6", "claude-opus-5-6", "claude-fable-5-2",
+}
+missing_g = sorted(req_gemini - set(data["agents"]["gemini"]["known_models"]))
+missing_c = sorted(req_claude - set(data["agents"]["claude"]["known_models"]))
+if missing_g or missing_c:
+    raise AssertionError(f"missing known_models: gemini={missing_g} claude={missing_c}")
+
+expected_routes = {
+    "1": {
+        "builder":      {"gemini": {"model": "gemini-helium-low",            "effort": None}, "claude": {"model": "haiku",  "effort": "low"}},
+        "verifier":     {"gemini": {"model": "gemini-helium-medium",         "effort": None}, "claude": {"model": "haiku",  "effort": "medium"}},
+        "orchestrator": {"gemini": {"model": "gemini-helium-low",            "effort": None}, "claude": {"model": "haiku",  "effort": "low"}},
+    },
+    "2": {
+        "builder":      {"gemini": {"model": "gemini-4-neon-medium",         "effort": None}, "claude": {"model": "sonnet", "effort": "medium"}},
+        "verifier":     {"gemini": {"model": "gemini-4-carbon-high",         "effort": None}, "claude": {"model": "opus",   "effort": "high"}},
+        "orchestrator": {"gemini": {"model": "gemini-pro-orchestrator-neon", "effort": None}, "claude": {"model": "sonnet", "effort": "medium"}},
+    },
+    "3": {
+        "builder":      {"gemini": {"model": "gemini-4-neon-high",           "effort": None}, "claude": {"model": "opus",   "effort": "medium"}},
+        "verifier":     {"gemini": {"model": "gemini-4-carbon-high",         "effort": None}, "claude": {"model": "opus",   "effort": "high"}},
+        "orchestrator": {"gemini": {"model": "gemini-pro-orchestrator",      "effort": None}, "claude": {"model": "opus",   "effort": "medium"}},
+    },
+}
+if data["routes"] != expected_routes:
+    raise AssertionError(f"routes mismatch:\ngot={json.dumps(data['routes'], sort_keys=True)}\nwant={json.dumps(expected_routes, sort_keys=True)}")
+PYEOF
+s29_pol_rc=$?
+set -e
+if [ "$s29_pol_rc" -eq 0 ]; then
+    pass "S29.1a: policies/model-routing.json has exact catalog and all 18 realigned routes"
+else
+    fail "S29.1a: policy catalog/route mismatch (rc=$s29_pol_rc, err='$(cat "$s29_pol_err")')"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

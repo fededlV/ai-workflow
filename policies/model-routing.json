@@ -3,6 +3,10 @@
   "agents": {
     "gemini": {
       "known_models": [
+        "gemini-helium-low",
+        "gemini-helium-medium",
+        "gemini-helium-high",
+        "gemini-helium-xhigh",
         "gemini-4-hydrogen-low",
         "gemini-4-hydrogen-medium",
         "gemini-4-hydrogen-high",
@@ -29,11 +33,15 @@
     },
     "claude": {
       "known_models": [
+        "haiku",
         "sonnet",
         "opus",
         "fable",
+        "claude-haiku-5-5",
         "claude-sonnet-5-5",
         "claude-opus-5-5",
+        "claude-sonnet-5-6",
+        "claude-opus-5-6",
         "claude-fable-5-2"
       ],
       "retired_models": []
@@ -56,31 +64,31 @@
     "1": {
       "builder": {
         "gemini": {
-          "model": "gemini-4-hydrogen-low",
+          "model": "gemini-helium-low",
           "effort": null
         },
         "claude": {
-          "model": "sonnet",
+          "model": "haiku",
           "effort": "low"
         }
       },
       "verifier": {
         "gemini": {
-          "model": "gemini-4-hydrogen-medium",
+          "model": "gemini-helium-medium",
           "effort": null
         },
         "claude": {
-          "model": "sonnet",
+          "model": "haiku",
           "effort": "medium"
         }
       },
       "orchestrator": {
         "gemini": {
-          "model": "gemini-4-hydrogen-low",
+          "model": "gemini-helium-low",
           "effort": null
         },
         "claude": {
-          "model": "sonnet",
+          "model": "haiku",
           "effort": "low"
         }
       }
@@ -88,7 +96,7 @@
     "2": {
       "builder": {
         "gemini": {
-          "model": "gemini-4-carbon-medium",
+          "model": "gemini-4-neon-medium",
           "effort": null
         },
         "claude": {
@@ -98,7 +106,7 @@
       },
       "verifier": {
         "gemini": {
-          "model": "gemini-4-neon-high",
+          "model": "gemini-4-carbon-high",
           "effort": null
         },
         "claude": {
@@ -108,7 +116,7 @@
       },
       "orchestrator": {
         "gemini": {
-          "model": "gemini-pro-orchestrator",
+          "model": "gemini-pro-orchestrator-neon",
           "effort": null
         },
         "claude": {
@@ -120,17 +128,17 @@
     "3": {
       "builder": {
         "gemini": {
-          "model": "gemini-4-carbon-high",
+          "model": "gemini-4-neon-high",
           "effort": null
         },
         "claude": {
-          "model": "sonnet",
-          "effort": "high"
+          "model": "opus",
+          "effort": "medium"
         }
       },
       "verifier": {
         "gemini": {
-          "model": "gemini-4-neon-high",
+          "model": "gemini-4-carbon-high",
           "effort": null
         },
         "claude": {
@@ -140,7 +148,7 @@
       },
       "orchestrator": {
         "gemini": {
-          "model": "gemini-pro-orchestrator-neon",
+          "model": "gemini-pro-orchestrator",
           "effort": null
         },
         "claude": {

@@ -617,17 +617,17 @@ s23_expect_route() { # agent prompt_id tier want_model want_effort
         [[ "$S23_OUT" != *"--effort "* ]] || s23_bad="$s23_bad [$ag/$pid/T$tr unexpected --effort]"
     fi
 }
-s23_expect_route gemini builder/hotfix-tier1 1 gemini-4-hydrogen-low ""
-s23_expect_route gemini reviewer/adversarial-diff-review 1 gemini-4-hydrogen-medium ""
-s23_expect_route gemini builder/tdd-slice 2 gemini-4-carbon-medium ""
-s23_expect_route gemini architect/spec-challenge 2 gemini-4-neon-high ""
-s23_expect_route gemini builder/tdd-slice 3 gemini-4-carbon-high ""
-s23_expect_route gemini reviewer/adversarial-diff-review 3 gemini-4-neon-high ""
-s23_expect_route claude builder/hotfix-tier1 1 sonnet low
-s23_expect_route claude reviewer/adversarial-diff-review 1 sonnet medium
+s23_expect_route gemini builder/hotfix-tier1 1 gemini-helium-low ""
+s23_expect_route gemini reviewer/adversarial-diff-review 1 gemini-helium-medium ""
+s23_expect_route gemini builder/tdd-slice 2 gemini-4-neon-medium ""
+s23_expect_route gemini architect/spec-challenge 2 gemini-4-carbon-high ""
+s23_expect_route gemini builder/tdd-slice 3 gemini-4-neon-high ""
+s23_expect_route gemini reviewer/adversarial-diff-review 3 gemini-4-carbon-high ""
+s23_expect_route claude builder/hotfix-tier1 1 haiku low
+s23_expect_route claude reviewer/adversarial-diff-review 1 haiku medium
 s23_expect_route claude builder/tdd-slice 2 sonnet medium
 s23_expect_route claude architect/spec-challenge 2 opus high
-s23_expect_route claude builder/tdd-slice 3 sonnet high
+s23_expect_route claude builder/tdd-slice 3 opus medium
 s23_expect_route claude reviewer/adversarial-diff-review 3 opus high
 if [ -z "$s23_bad" ]; then
     pass "S23.2a: --tier 1/2/3 resolves deterministic models & effort for gemini and claude (builder & verifier)"
@@ -638,10 +638,13 @@ fi
 # S23.2a: Explicit --effort mapping on Gemini & override on Claude; explicit --model override; omitted --tier
 s23_eff_bad=""
 s23_run gemini --prompt-id reviewer/adversarial-diff-review --tier 3 --effort low --dry-run "Probe"
-{ [ "$S23_RC" -eq 0 ] && [[ "$S23_OUT" == *"--model gemini-4-neon-low"* ]] && [[ "$S23_OUT" != *"--effort "* ]]; } \
+{ [ "$S23_RC" -eq 0 ] && [[ "$S23_OUT" == *"--model gemini-4-carbon-low"* ]] && [[ "$S23_OUT" != *"--effort "* ]]; } \
     || s23_eff_bad="$s23_eff_bad [gem-low rc=$S23_RC out='$S23_OUT']"
+s23_run gemini --prompt-id reviewer/adversarial-diff-review --tier 3 --effort xhigh --dry-run "Probe"
+{ [ "$S23_RC" -eq 2 ] && [[ "$S23_ERR" == *"DELEGATE_ERROR: unsupported effort 'xhigh' for policy Gemini model 'gemini-4-carbon-high'"* ]]; } \
+    || s23_eff_bad="$s23_eff_bad [gem-xhigh rc=$S23_RC err='$S23_ERR']"
 s23_run gemini --prompt-id reviewer/adversarial-diff-review --tier 3 --effort max --dry-run "Probe"
-{ [ "$S23_RC" -eq 2 ] && [[ "$S23_ERR" == *"DELEGATE_ERROR: unsupported effort 'max' for policy Gemini model 'gemini-4-neon-high'"* ]]; } \
+{ [ "$S23_RC" -eq 2 ] && [[ "$S23_ERR" == *"DELEGATE_ERROR: unsupported effort 'max' for policy Gemini model 'gemini-4-carbon-high'"* ]]; } \
     || s23_eff_bad="$s23_eff_bad [gem-max rc=$S23_RC err='$S23_ERR']"
 s23_run claude --prompt-id reviewer/adversarial-diff-review --tier 3 --effort medium --dry-run "Probe"
 { [ "$S23_RC" -eq 0 ] && [[ "$S23_OUT" == *"--model opus --effort medium"* ]]; } \
@@ -742,7 +745,7 @@ mkdir -p "$TAMPER_POL"
 jq '.routes["3"].verifier.gemini.model = "gemini-4-hydrogen-low"' "$REPO_ROOT/policies/model-routing.json" > "$TAMPER_POL/model-routing.json"
 rc=0
 out="$(AI_WORKFLOW_POLICIES_DIR="$TAMPER_POL" "$DELEGATE" gemini --prompt-id reviewer/adversarial-diff-review --tier 3 --dry-run "Probe" 2>&1)" || rc=$?
-{ [ "$rc" -eq 0 ] && [[ "$out" == *"--model gemini-4-neon-high"* ]]; } \
+{ [ "$rc" -eq 0 ] && [[ "$out" == *"--model gemini-4-carbon-high"* ]]; } \
     || s23_c_bad="$s23_c_bad [policies-dir-override rc=$rc out='$out']"
 
 if [ -z "$s23_c_bad" ]; then

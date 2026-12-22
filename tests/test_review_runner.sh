@@ -116,14 +116,14 @@ MOCK_SUMMARY="Looks fine" MOCK_VERDICT=READY run challenge demo
 ready_ok() {
     [ "$RC" -eq 0 ] && grep -Fq "Looks fine" <<< "$OUT" \
         && jq -e '.verdict == "READY" and .round == 1 and .failed_rounds == 0 and .prompt == "architect/spec-challenge@v4"' "$STATE/challenge.json" >/dev/null \
-        && tr '\0' '\n' < "$MOCK_ARGV" | grep -A1 -Fx -- --model | grep -Fxq gemini-4-neon-high \
+        && tr '\0' '\n' < "$MOCK_ARGV" | grep -A1 -Fx -- --model | grep -Fxq gemini-4-carbon-high \
         && ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fxq -- --effort \
-        && grep -Eq '^\| challenge-r1 \| gemini \| gemini-4-neon-high \|' "$HANDOFF" \
-        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v4 \| - \| gemini-4-neon-high \|.*\| READY \|$' "$HANDOFF" \
+        && grep -Eq '^\| challenge-r1 \| gemini \| gemini-4-carbon-high \|' "$HANDOFF" \
+        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v4 \| - \| gemini-4-carbon-high \|.*\| READY \|$' "$HANDOFF" \
         && [ "$(grep -c 'Status:.*Draft' "$SPEC")" -eq 1 ] \
         && [ "$(stat -c '%a' "$STATE" 2>/dev/null || stat -f '%Lp' "$STATE")" = 700 ]
 }
-check "S21.3/S23.2a: READY exits 0, routes gemini-4-neon-high (no --effort), writes receipt & handoff model, leaves Status alone" ready_ok
+check "S21.3/S23.2a/S29.2c: READY exits 0, routes gemini-4-carbon-high (no --effort), writes receipt & handoff model, leaves Status alone" ready_ok
 run status demo
 check "S21.6: the new receipt is current" grep -Fxq "challenge: current verdict=READY round=1 failed_rounds=0" <<< "$OUT"
 
@@ -212,13 +212,13 @@ audit_ok() {
     ! grep -Fq "ignored/x.txt" "$PATCH" && ! grep -Fq "specs/demo/handoff.md" "$PATCH" \
         && cmp -s "$EV" "$STATE/audit-r1.evidence" \
         && [ "$(python3 -c 'import os,sys; print(*(oct(os.stat(p).st_mode & 0o777) for p in sys.argv[1:]))' "$PATCH" "$STATE/audit-r1.evidence")" = "0o600 0o600" ] \
-        && tr '\0' '\n' < "$MOCK_ARGV" | grep -A1 -Fx -- --model | grep -Fxq gemini-4-neon-high \
+        && tr '\0' '\n' < "$MOCK_ARGV" | grep -A1 -Fx -- --model | grep -Fxq gemini-4-carbon-high \
         && ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fxq -- --effort \
-        && grep -Eq '^\| audit-r1 \| gemini \| gemini-4-neon-high \|' "$TMP/handoff-audit-g" \
+        && grep -Eq '^\| audit-r1 \| gemini \| gemini-4-carbon-high \|' "$TMP/handoff-audit-g" \
         && tr '\0' '\n' < "$MOCK_ARGV" | grep -Fq "\"read_file($PATCH)\",\"read_file($STATE/audit-r1.evidence)\"" \
         && jq -e '.verdict == "PASS" and .prompt == "reviewer/adversarial-diff-review@v5"' "$STATE/audit.json" >/dev/null
 }
-check "S21.4/S23.2a: audit routes gemini-4-neon-high (no --effort), records model in handoff, and sends readable diff files" audit_ok
+check "S21.4/S23.2a/S29.2c: audit routes gemini-4-carbon-high (no --effort), records model in handoff, and sends readable diff files" audit_ok
 check "S21.4d: the user's index, working tree and object store are unchanged" test "$index_before$objects_before" = "$index_after$(git count-objects)"
 
 run status demo
