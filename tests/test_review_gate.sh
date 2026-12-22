@@ -293,6 +293,73 @@ PY
 )" || true
 check "S21.9: the commit pattern is linear and keeps its matches" test "$match" = True
 
+# --- S28.1: only a save whose first result reports success counts ---
+# <id> is a JSON value, so that invalid ids can be written. AS=api-request-blob writes a replayed record.
+use() { # use <id> <tool> <command>
+    jq -cn --argjson id "$1" --arg name "$2" --arg cmd "$3" --arg as "${AS:-assistant}" \
+        '{type:$as,message:{content:[{type:"tool_use",id:$id,name:$name,input:{command:$cmd}}]}}' >> "$T"
+}
+result() { # result <id> <is_error|none>
+    jq -cn --argjson id "$1" --arg e "$2" --arg as "${AS:-user}" \
+        '{type:$as,message:{content:[{type:"tool_result",tool_use_id:$id} + (if $e == "none" then {} else {is_error:($e == "true")} end)]}}' >> "$T"
+}
+committed() { : > "$T"; use '"c1"' Bash "$commit_cmd"; result '"c1"' false; }
+save=mcp__engram__mem_save
+
+i=0
+while IFS='|' read -r tool cmd; do
+    i=$((i + 1))
+    : > "$T"; call Bash "$commit_cmd"; call "$tool" "$cmd" true
+    sess "f$i"; check "S28.1a: a failed save does not count ($tool $cmd)" blocks "mem_save"
+done << 'KINDS'
+mcp__engram__mem_save|
+mcp__plugin_engram_engram__mem_session_summary|
+Bash|engram save t c
+Bash|printf x | ai-workflow memory save --topic t --title t
+KINDS
+check "S28.1a: every save kind was tested" test "$i" -eq 4
+
+committed; use '"s1"' "$save" ""
+sess g1; check "S28.1c: a save without a result does not count" blocks "mem_save"
+committed; use '"s1"' "$save" ""; result '"s1"' true; use '"s2"' "$save" ""; result '"s2"' false
+sess g2; check "S28.1d: a successful save after a failed one counts" silent
+committed; use '"s1"' "$save" ""; result '"s1"' none
+sess g3; check "S28.1e: a result without is_error is a success" silent
+
+for order in "c1 s1" "s1 c1"; do
+    read -r first second <<< "$order"
+    : > "$T"; use '"c1"' Bash "$commit_cmd"; use '"s1"' "$save" ""; result "\"$first\"" false; result "\"$second\"" false
+    sess "h-$first"; check "S28.1f: commit then save is saved (results: $order)" silent
+    : > "$T"; use '"s1"' "$save" ""; use '"c1"' Bash "$commit_cmd"; result "\"$first\"" false; result "\"$second\"" false
+    sess "i-$first"; check "S28.1f: save then commit is unsaved (results: $order)" blocks "mem_save"
+done
+# Late results of older calls must not lower the last commit or save number.
+: > "$T"; use '"c1"' Bash "$commit_cmd"; use '"s1"' "$save" ""; use '"c2"' Bash "$commit_cmd"
+result '"c2"' false; result '"s1"' false; result '"c1"' false
+sess i1; check "S28.1f: a late result of an older commit keeps the newer commit unsaved" blocks "mem_save"
+: > "$T"; use '"s1"' "$save" ""; use '"c1"' Bash "$commit_cmd"; use '"s2"' "$save" ""
+result '"s2"' false; result '"c1"' false; result '"s1"' false
+sess i2; check "S28.1f: a late result of an older save keeps the newer save" silent
+
+replay() { AS=api-request-blob use '"c1"' Bash "$commit_cmd"; AS=api-request-blob result '"c1"' false; AS=api-request-blob use '"s1"' "$save" ""; }
+committed; use '"s1"' "$save" ""; result '"s1"' false; replay
+sess j1; check "S28.1g: replayed records do not undo a save" silent
+committed; use '"s1"' "$save" ""; result '"s1"' true; replay
+sess j2; check "S28.1g: replayed records do not hide a failed save" blocks "mem_save"
+AS=api-request-blob result '"s1"' none
+sess j3; check "S28.1g: a repeated result without an error does not turn a failed save into a success" blocks "mem_save"
+
+i=0
+for id in null '""' 5 '[]' '{}'; do
+    i=$((i + 1))
+    committed; use "$id" "$save" ""; result "$id" false
+    sess "k$i"; check "S28.1h: a save with the invalid id $id does not count" blocks "mem_save"
+done
+committed
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__engram__mem_save","input":{}}]}}' \
+    '{"type":"user","message":{"content":[{"type":"tool_result","is_error":false}]}}' >> "$T"
+sess k0; check "S28.1h: a save without an id does not count" blocks "mem_save"
+
 : > "$T"; call mcp__engram__mem_save ""; call Bash "$commit_cmd"
 sess r1; check "S21.9: a save before the last commit does not count" blocks "mem_save"
 MARKS="$R/.git/ai-workflow/sessions"
