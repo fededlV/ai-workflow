@@ -417,7 +417,7 @@ $extra
 case "\${1:-}" in
   --version) printf '%s\n' "$ver_out"; exit 0 ;;
   config)
-    if [ "\${2:-}" = "list" ]; then
+    if [ "\${2:-}" = "--help" ]; then
       printf '%s\n' "$cfg_out"
       exit 0
     fi
@@ -507,7 +507,7 @@ wire_cbm_configs "$CBM_H5" "$CBM_H5/.nvm/versions/node/v20/bin/codebase-memory-m
 seed_cbm_config_db "$CBM_H5" "true"
 assert_cbm_health_warn "/.nvm/ binary path" "$CBM_H5"
 
-# 6-10: version, config list, and _config.db checks
+# 6-10: version, config --help, and _config.db checks
 for old_ver in 0.8.1 0.10.0; do
     setup_cbm_case "$TMP_BASE/cbm_ver_${old_ver//./_}" "codebase-memory-mcp $old_ver" "ignore_worktrees = true" "true"
     assert_cbm_health_warn "version $old_ver < 0.12.1" "$TMP_BASE/cbm_ver_${old_ver//./_}"
@@ -516,7 +516,7 @@ setup_cbm_case "$TMP_BASE/cbm_badver" "garbage-no-semver" "ignore_worktrees = tr
 assert_cbm_health_warn "garbage unparseable --version" "$TMP_BASE/cbm_badver"
 
 setup_cbm_case "$TMP_BASE/cbm_no_iw_flag" "codebase-memory-mcp 0.12.1" "some_other_key = true" "true"
-assert_cbm_health_warn "ignore_worktrees unadvertised in config list" "$TMP_BASE/cbm_no_iw_flag"
+assert_cbm_health_warn "ignore_worktrees unadvertised in config --help" "$TMP_BASE/cbm_no_iw_flag"
 
 setup_cbm_case "$TMP_BASE/cbm_no_db" "codebase-memory-mcp 0.12.1" "ignore_worktrees = false" ""
 assert_cbm_health_warn "missing _config.db (defaults to false)" "$TMP_BASE/cbm_no_db"
@@ -528,6 +528,24 @@ setup_cbm_case "$TMP_BASE/cbm_corrupt_db" "codebase-memory-mcp 0.12.1" "ignore_w
 mkdir -p "$TMP_BASE/cbm_corrupt_db/.cache/codebase-memory-mcp"
 printf 'NOT A SQLITE DATABASE\x00\xff\xfe' > "$TMP_BASE/cbm_corrupt_db/.cache/codebase-memory-mcp/_config.db"
 assert_cbm_health_warn "corrupt _config.db" "$TMP_BASE/cbm_corrupt_db"
+
+# S27.5d: while a session keeps the account daemon alive, `config list` hangs and fails; `config --help` still works
+for stream in 1 2; do
+    CBM_BUSY="$TMP_BASE/cbm_busy_$stream"
+    setup_cbm_case "$CBM_BUSY" "codebase-memory-mcp 0.13.0" "ignore_worktrees           default=false" "true"
+    make_mock_cbm_bin "$CBM_BUSY/.local/bin/codebase-memory-mcp" "codebase-memory-mcp 0.13.0" "ignore_worktrees           default=false" \
+        "if [ \"\$1 \${2:-}\" = 'config list' ]; then touch '$TMP_BASE/config_list_called'; sleep 12; exit 1; fi
+if [ \"\$1 \${2:-}\" = 'config --help' ]; then exec 1>&$stream; fi"
+    set +e
+    busy_out="$(HOME="$CBM_BUSY" AI_WORKFLOW_ROOT="$REPO_ROOT" PATH="$CBM_BUSY/bin:$PATH" "$AI_WF_LINK" doctor --global --json 2>&1)"
+    set -e
+    if printf '%s\n' "$busy_out" | jq -e '.checks[] | select(.id=="CBM-HEALTH" and .status=="PASS")' >/dev/null \
+        && [ ! -e "$TMP_BASE/config_list_called" ]; then
+        pass "S27.5d CBM-HEALTH: PASS with a busy daemon (config --help on stream $stream), without calling config list"
+    else
+        fail "S27.5d CBM-HEALTH: busy daemon, stream $stream ($(printf '%s\n' "$busy_out" | jq -c '.checks[] | select(.id=="CBM-HEALTH")'))"
+    fi
+done
 
 # 11. Uncheckpointed WAL + zero-write + XDG_CACHE_HOME isolation proof
 CBM_WAL_HOME="$TMP_BASE/cbm_wal_home"

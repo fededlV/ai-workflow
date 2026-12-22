@@ -271,9 +271,10 @@ def probe_cbm_binary(cmd: Path, check_list_projects: bool = False) -> tuple[bool
             min_s = ".".join(str(x) for x in MIN_CBM_VERSION)
             return False, f"version {ver[0]}.{ver[1]}.{ver[2]} < {min_s}"
 
-        cfg_res, err = _run_probe([cmd_str, "config", "list"], 3, env, "config list")
-        if cfg_res is None or "ignore_worktrees" not in (cfg_res.stdout or ""):
-            return False, err or "config list does not advertise ignore_worktrees"
+        # Not `config list`: it hangs and fails while a session keeps the account daemon on another cache directory.
+        cfg_res, err = _run_probe([cmd_str, "config", "--help"], 3, env, "config --help")
+        if cfg_res is None or "ignore_worktrees" not in f"{cfg_res.stdout or ''}\n{cfg_res.stderr or ''}":
+            return False, err or "config --help does not advertise ignore_worktrees"
 
         if check_list_projects:
             lp_res, err = _run_probe(

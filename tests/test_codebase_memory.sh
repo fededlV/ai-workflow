@@ -995,7 +995,7 @@ def make_mock_cbm(path: Path, *, ver: str = "0.12.1", has_iw: bool = True, lp_ou
     path.write_text(
         f"#!/usr/bin/env python3\nimport os, sqlite3, sys\nfrom pathlib import Path\na = sys.argv[1:]\n"
         f"if a == ['--version']: print('codebase-memory-mcp {ver}')\n"
-        f"elif a[:2] == ['config', 'list']: print('{cfg_line}')\n"
+        f"elif a == ['config', '--help']: print('{cfg_line}')\n"
         f"elif a[:2] == ['cli', 'list_projects']: print({lp_out!r}); sys.exit({lp_rc})\n"
         f"elif a[:4] == ['config', 'set', 'ignore_worktrees', 'true']:\n"
         f"    db = Path(os.environ['HOME']) / '.cache/codebase-memory-mcp/_config.db'\n"
@@ -1189,7 +1189,7 @@ def make_mock_cbm(path: Path, *, cfg_set_body: str) -> Path:
     path.write_text(
         "#!/usr/bin/env python3\nimport os, sqlite3, sys\nfrom pathlib import Path\na = sys.argv[1:]\n"
         "if a == ['--version']: print('codebase-memory-mcp 0.12.1')\n"
-        "elif a[:2] == ['config', 'list']: print('ignore_worktrees = false')\n"
+        "elif a == ['config', '--help']: print('ignore_worktrees = false')\n"
         "elif a[:2] == ['cli', 'list_projects']: print('{\"projects\": []}')\n"
         "elif a[:4] == ['config', 'set', 'ignore_worktrees', 'true']:\n"
         + cfg_set_body
@@ -1440,7 +1440,7 @@ cbm_bin = tmp_h / ".local/bin/codebase-memory-mcp"
 cbm_bin.write_text(
     "#!/usr/bin/env python3\nimport os, sqlite3, sys\nfrom pathlib import Path\na = sys.argv[1:]\n"
     "if a == ['--version']: print('codebase-memory-mcp 0.12.1')\n"
-    "elif a[:2] == ['config', 'list']: print('ignore_worktrees = false')\n"
+    "elif a == ['config', '--help']: print('ignore_worktrees = false')\n"
     "elif a[:2] == ['cli', 'list_projects']: print('{\"projects\": []}')\n"
     "elif a[:4] == ['config', 'set', 'ignore_worktrees', 'true']:\n"
     "    db = Path(os.environ['HOME']) / '.cache/codebase-memory-mcp/_config.db'\n"
