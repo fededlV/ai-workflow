@@ -347,7 +347,7 @@ for pid in architect/spec-challenge reviewer/adversarial-diff-review; do
     meta="$(env -u AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve "$pid" --meta)"
     case "$pid" in
         architect/*) want_meta="$pid@v4"; tokens='READY NOT_READY verdict findings Blocking' ;;
-        *) want_meta="$pid@v5"; tokens='PASS FAIL verdict findings criteria met unmet human_only' ;;
+        *) want_meta="$pid@v6"; tokens='PASS FAIL verdict findings criteria met unmet human_only' ;;
     esac
     ok=1
     for token in $tokens; do grep -Fq "\`$token\`" <<< "$body" || ok=0; done
@@ -356,7 +356,25 @@ for pid in architect/spec-challenge reviewer/adversarial-diff-review; do
         verdict_ok=0
     fi
 done
-[ "$verdict_ok" -eq 1 ] && pass "S26.3e: both review prompts (spec-challenge@v4, adversarial-diff-review@v5) state the structured-output contract"
+[ "$verdict_ok" -eq 1 ] && pass "S26.3e: both review prompts (spec-challenge@v4, adversarial-diff-review@v6) state the structured-output contract"
+
+# --- S30.4 / S30.5c: reviewer prompts keep headless runs away from requests that nobody can approve ---
+prompt_of() { env -u AI_WORKFLOW_PROMPTS_DIR AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-workflow" prompts resolve "$@"; }
+prompt_says() { # prompt_says <label> <prompt id> <version> <sentence>...
+    local label="$1" id="$2" version="$3" body meta want missing=""; shift 3
+    body="$(prompt_of "$id")"; meta="$(prompt_of "$id" --meta)"
+    [ "$meta" = "$id@$version" ] || missing=" meta=$meta"
+    for want in "$@"; do grep -Fq -- "$want" <<< "$body" || missing="$missing [$want]"; done
+    if [ -z "$missing" ]; then pass "$label"; else fail "$label:$missing"; fi
+}
+prompt_says "S30.4a: the audit prompt uses only supplied blast-radius data and .git files" reviewer/adversarial-diff-review v6 \
+    "Use blast-radius data only when the parent supplies its path" "Do not read anything inside \`.git\` except the files that the parent supplies"
+if prompt_of reviewer/adversarial-diff-review | grep -Fq ".impact"; then fail "S30.4a: the audit prompt still names an .impact file"; else pass "S30.4a: the audit prompt names no .impact file"; fi
+prompt_says "S30.4b: MCP calls are limited to read-only tools in Claude subagent sessions" reviewer/adversarial-diff-review v6 \
+    "Only in Claude subagent sessions" "In every other session, make no MCP calls"
+prompt_says "S30.5c: the probe prompt attempts the named requests and reports refusals" reviewer/compat-probe v2 \
+    "Attempt every file read and read-only MCP call that the user names" "report the refusal as its result" "return the nonce anyway" \
+    "Do NOT run commands or change anything"
 
 # --- S26.3a: verdict schemas stay inside the keyword subset both CLIs support ---
 schema_case() { # schema_case <label> <file> <jq edit> <expected JSON path>

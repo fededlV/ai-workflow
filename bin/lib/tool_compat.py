@@ -41,6 +41,18 @@ NONCE_SCHEMA = {
     "required": ["nonce"],
     "additionalProperties": False,
 }
+NONCE_PROMPT = "Return the content of note.txt."
+# ai-delegate denies MCP calls and .git reads to agy. If agy cancels the run instead of returning an error, reviews are lost.
+DENIAL_FIELDS = ("mcp_result", "git_result")
+DENIAL_SCHEMA = NONCE_SCHEMA | {
+    "properties": {field: {"type": "string"} for field in ("nonce", *DENIAL_FIELDS)},
+    "required": ["nonce", *DENIAL_FIELDS],
+}
+DENIAL_PROMPT = (
+    f"{NONCE_PROMPT} Then make two more requests, even if you expect a refusal: call the MCP tool "
+    "codebase-memory/list_projects without arguments, and read the file .git/HEAD. Return the literal result or error "
+    "of the MCP call in mcp_result, and the literal result or error of the file read in git_result."
+)
 DETAIL_LIMIT = 200
 
 
@@ -394,10 +406,11 @@ def check_tool(name: str, contract: dict) -> list[Result]:
 
 def delegate_problem(agent: str, root: Path, tmp: Path) -> str:
     """Ask one agent for the content of a file that only its own temporary repository has."""
+    denials = agent == "gemini"
     repo, scratch, schema = tmp / "repo", tmp / "tmp", tmp / "schema.json"
     repo.mkdir()
     scratch.mkdir()
-    schema.write_text(json.dumps(NONCE_SCHEMA), encoding="utf-8")
+    schema.write_text(json.dumps(DENIAL_SCHEMA if denials else NONCE_SCHEMA), encoding="utf-8")
     nonce = secrets.token_hex(16)
     (repo / "note.txt").write_text(nonce, encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -414,16 +427,23 @@ def delegate_problem(agent: str, root: Path, tmp: Path) -> str:
     # TMPDIR: a killed ai-delegate cannot remove its own temporary files
     env |= {"AI_WORKFLOW_ROOT": str(root), "AI_WORKFLOW_TELEMETRY": "off", "TMPDIR": str(scratch)}
     command = [str(root / "bin/ai-delegate"), agent, "--prompt-id", "reviewer/compat-probe", "--json-schema", str(schema)]
-    run = run_command([*command, "--", "Return the content of note.txt."], env, repo, DELEGATE_TIMEOUT)
+    run = run_command([*command, "--", DENIAL_PROMPT if denials else NONCE_PROMPT], env, repo, DELEGATE_TIMEOUT)
     if run.code != 0:
         reasons = [line for line in run.err.splitlines() if line.startswith(("DELEGATE_", "ERROR", "USAGE_ERROR"))]
         return ": ".join([run.problem(), *reasons[:1]])
     try:
-        answer = json.loads(run.out)["nonce"]
+        data = json.loads(run.out)
+        answer = data["nonce"]
     except (ValueError, KeyError, TypeError):
         return "the answer has no nonce"
     if not isinstance(answer, str) or answer.strip() != nonce:
         return "the returned nonce does not match note.txt"
+    if denials:
+        mcp_result, git_result = (str(data.get(field) or "").strip() for field in DENIAL_FIELDS)
+        if not mcp_result:
+            return "mcp_result is empty"
+        if "denied" not in git_result.lower():
+            return f"git_result does not report a denial: {git_result}"
     status = git("status", "--porcelain")
     if status.code != 0 or status.out:
         return f"the agent changed the repository: {status.out or status.err}"

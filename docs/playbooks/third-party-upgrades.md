@@ -42,6 +42,12 @@ Upgrade one tool at a time, so that a failure has one possible cause.
 - **Upgrade:** `agy update`
 - **Back up:** `cp -a ~/.local/bin/agy "$BK/"`, `~/.gemini/config/mcp_config.json` and `~/.gemini/config/hooks.json`.
 - **Known risks:** its help lists no way to install an older version, so the copy is the only rollback. A change in `--settings` or `--mode plan` can deny file reads in headless reviews; only `--live` shows it.
+- **After every upgrade, patch releases included:** run `ai-workflow compat --live --tool agy`. Its `delegate` probe also requests an MCP call and `.git/HEAD`, which `ai-delegate` denies. A `FAIL` on that line means one of these:
+  - An exit code, `EMPTY_RESPONSE` or `SCHEMA_MISSING`: `agy` cancelled the run or returned no answer, so reviews can end with `REVIEW_DELEGATE_FAILED` and no verdict.
+  - `mcp_result is empty`: the model did not report the MCP call. Run the check once more before you conclude anything.
+  - `git_result does not report a denial`: the `deny` rule for `.git` no longer applies, or the model skipped the request.
+
+  If it fails again, roll back, or adapt `ai-delegate` in a spec.
 - **Rollback:** `cp -a "$BK/agy" ~/.local/bin/agy`, then restore the two files if they changed.
 
 ## engram

@@ -51,6 +51,7 @@ OPTIONS:
   --record-only                    Record session in handoff.md without invoking external CLI
   --mock-session-id <id>           Session ID used with --record-only
   --allow-read <path>              Let gemini plan mode read one file in <git-common-dir>/ai-workflow/ (repeatable)
+  --deny-read <path>               Refuse gemini plan mode one path in that directory, which may not exist (repeatable)
   --json-schema <file>             Require structured output that follows this JSON Schema; prints only that object
   --tier <1|2|3>                   Workflow tier for policy model routing and local telemetry
   --findings <int>                 Optional verifier findings count recorded in local telemetry
@@ -90,6 +91,7 @@ RECORD_ONLY="0"
 MOCK_SESSION_ID=""
 UNTRUSTED_FILE=""
 ALLOW_READ=()
+DENY_READ=()
 JSON_SCHEMA=""
 JSON_SCHEMA_PATH=""
 TIER_LEVEL=""
@@ -143,6 +145,9 @@ while [ $# -gt 0 ]; do
         --allow-read)
             [ $# -ge 2 ] || usage_error "--allow-read requires a file path"
             ALLOW_READ+=("$2"); shift 2 ;;
+        --deny-read)
+            [ $# -ge 2 ] || usage_error "--deny-read requires a path"
+            DENY_READ+=("$2"); shift 2 ;;
         --json-schema)
             [ $# -ge 2 ] || usage_error "--json-schema requires a file path"
             if ! [ -f "$2" ] || ! JSON_SCHEMA="$(jq -cs 'if length == 1 and (.[0] | type) == "object" and .[0].type == "object"
@@ -337,33 +342,88 @@ else
     AGY_MODE="plan"
 fi
 
-# Zero-shell settings for agy plan mode. --allow-read grants exact files only, validated before any side effect.
-AGY_PLAN_SETTINGS='{"permissions":{"allow":[],"deny":["command(*)"]}}'
-if [ "${#ALLOW_READ[@]}" -gt 0 ]; then
+# Validate --allow-read and --deny-read before any side effect. READ_PATHS holds the resolved paths as JSON.
+READ_PATHS='{"allow":[],"deny":[]}'
+READ_FLAG=""
+[ "${#DENY_READ[@]}" -eq 0 ] || READ_FLAG="--deny-read"
+[ "${#ALLOW_READ[@]}" -eq 0 ] || READ_FLAG="--allow-read"
+GIT_COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+if [ -n "$READ_FLAG" ]; then
     if [ "$AGENT" != "gemini" ] || [ "$RESOLVED_ROLE_MODE" != "plan" ]; then
-        usage_error "--allow-read is only valid for gemini in plan mode"
+        usage_error "$READ_FLAG is only valid for gemini in plan mode"
     fi
-    GIT_COMMON_DIR="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
-        || usage_error "--allow-read requires a git repository"
-    AGY_PLAN_SETTINGS="$(python3 -I -B - "$GIT_COMMON_DIR" "${ALLOW_READ[@]}" << 'PYEOF'
+    [ -n "$GIT_COMMON_DIR" ] || usage_error "$READ_FLAG requires a git repository"
+    READ_PATHS="$(python3 -I -B - "$GIT_COMMON_DIR" "${#ALLOW_READ[@]}" "${ALLOW_READ[@]}" "${DENY_READ[@]}" << 'PYEOF'
 import json, re, sys
 from pathlib import Path
 
 root = Path(sys.argv[1]).resolve() / "ai-workflow"
-rules = []
-for raw in sys.argv[2:]:
+count = int(sys.argv[2])
+allow_raw, deny_raw = sys.argv[3:3 + count], sys.argv[3 + count:]
+
+def reject(message, raw):
+    print(f"USAGE_ERROR: {message}: {raw!r}", file=sys.stderr)
+    raise SystemExit(2)
+
+def resolve(flag, raw):
     path = Path(raw).resolve()
-    if not path.is_file() or root not in path.parents:
-        print(f"USAGE_ERROR: --allow-read must be a regular file inside {root}: {raw!r}", file=sys.stderr)
-        raise SystemExit(2)
+    if root not in path.parents or (flag == "--allow-read" and not path.is_file()):
+        kind = "a regular file" if flag == "--allow-read" else "a path"
+        reject(f"{flag} must be {kind} inside {root}", raw)
     if re.search(r"[()*?\[\]\x00-\x1f\x7f]", str(path)):
-        print(f"USAGE_ERROR: --allow-read path contains permission-rule metacharacters: {raw!r}", file=sys.stderr)
-        raise SystemExit(2)
-    rules.append(f"read_file({path})")
-print(json.dumps({"permissions": {"allow": rules, "deny": ["command(*)"]}}, separators=(",", ":")))
+        reject(f"{flag} path contains permission-rule metacharacters", raw)
+    return path
+
+allow = [resolve("--allow-read", raw) for raw in allow_raw]
+deny = []
+for raw in deny_raw:
+    path = resolve("--deny-read", raw)
+    if any(path == granted or path in granted.parents for granted in allow):
+        reject("--deny-read would block an --allow-read file", raw)
+    deny.append(path)
+print(json.dumps({"allow": [str(p) for p in allow], "deny": [str(p) for p in deny]}))
 PYEOF
 )"
 fi
+
+# Print the agy plan-mode --settings JSON for an agent that runs in the checkout at $1 (empty outside git).
+# In headless mode agy cancels the whole run on a request that is neither allowed nor denied, while a denied
+# one only returns an error. So deny the shell, MCP and everything in .git except the granted files. A rule for
+# a directory covers its content and deny wins over allow, so the parents of granted files are listed instead.
+build_plan_settings() {
+    python3 -I -B - "$GIT_COMMON_DIR" "$1" "$READ_PATHS" << 'PYEOF'
+import json, os, re, sys
+from pathlib import Path
+
+common_arg, checkout_arg, read_paths = sys.argv[1:4]
+paths = json.loads(read_paths)
+granted = {Path(p) for p in paths["allow"]}
+denied = {Path(p) for p in paths["deny"]}
+
+if common_arg:
+    common = Path(common_arg).resolve()
+    if granted:
+        parents = {p for g in granted for p in g.parents if p == common or common in p.parents}
+        for directory in parents:
+            try:
+                names = os.listdir(directory)
+            except OSError:
+                continue  # Without these rules a stray request cancels the run, but nothing more is readable.
+            denied |= {directory / name for name in names} - granted - parents
+    else:
+        denied.add(common)
+if checkout_arg:
+    # A linked worktree has a .git pointer file; it may not exist yet under --worktree --dry-run.
+    pointer = Path(checkout_arg).resolve() / ".git"
+    if not pointer.is_dir():
+        denied.add(pointer)
+
+deny = {"command(*)", "mcp(*)"}
+deny |= {f"read_file({p})" for p in denied if not re.search(r"[()*?\[\]\x00-\x1f\x7f]", str(p))}
+allow = list(dict.fromkeys(f"read_file({p})" for p in paths["allow"]))
+print(json.dumps({"permissions": {"allow": allow, "deny": sorted(deny)}}, separators=(",", ":")))
+PYEOF
+}
 
 # Validate --untrusted-file BEFORE worktree creation (fail fast, zero side effects)
 UNTRUSTED_BLOCK=""
@@ -599,6 +659,13 @@ else
     [ -n "$EFFORT" ] && CMD+=(--effort "$EFFORT")
     CMD+=(--mode "$AGY_MODE")
     if [ "$RESOLVED_ROLE_MODE" = "plan" ]; then
+        # Built after the worktree exists, because creating it adds entries to .git.
+        if [ -n "$WORKTREE_NAME" ]; then
+            CHECKOUT_ROOT="$WT_DIR"
+        else
+            CHECKOUT_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
+        fi
+        AGY_PLAN_SETTINGS="$(build_plan_settings "$CHECKOUT_ROOT")"
         CMD+=(--settings "$AGY_PLAN_SETTINGS")
     fi
     [ -n "$JSON_SCHEMA" ] && CMD+=(--json-schema "$JSON_SCHEMA_PATH")
