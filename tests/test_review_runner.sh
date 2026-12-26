@@ -578,6 +578,40 @@ CBM_LP_JSON='{"projects":[]}' AI_WORKFLOW_CODEBASE_MEMORY_BIN="" PATH="$TMP/host
 expect_silent_skip "unindexed repo"
 check "S24.4a: 6-step silent skips emit 0 stderr bytes, no .impact, 0 hostile spawns, <150ms fast-path${skip_bad}" test -z "$skip_bad"
 
+# --- S30.3: the runner states whether there is an impact file ---
+s30_bad=""
+s30_audit() { # s30_audit <reviewer> <binary setting, "" = indexed>; leaves a stale .impact from an earlier attempt
+    rm -f "$STATE"/audit-r* "$STATE/audit.json" "$MOCK_ARGV" "$MOCK_CLAUDE_ARGV"
+    printf 'stale\n' > "$STATE/audit-r1.impact"
+    CBM_LP_JSON="$CBM_LP_DEFAULT" CBM_DC_JSON="$CBM_DC_DEFAULT" AI_WORKFLOW_CODEBASE_MEMORY_BIN="$2" MOCK_VERDICT=PASS \
+        run audit demo --evidence "$EV" --force-round --reviewer "$1"
+    git checkout -q -- "$HANDOFF"
+    [ "$RC" -eq 0 ] || s30_bad="$s30_bad [$1 rc=$RC err='$ERR']"
+}
+s30_argv() { tr '\0' '\n' < "$MOCK_ARGV"; }
+s30_rule() { s30_argv | awk '$0 == "--settings" { getline; print; exit }' | jq -e --arg r "read_file($STATE/audit-r1.impact)" ".permissions.$1 | index(\$r) != null" >/dev/null; }
+s30_user_prompt() { sed -n '/Adversarial audit attempt/,$p'; }
+S30_NONE="No blast-radius file is supplied for this audit."
+write_cbm_db empty_sha
+
+s30_audit gemini off
+{ s30_argv | s30_user_prompt | grep -Fq "$S30_NONE" && ! s30_argv | s30_user_prompt | grep -Fq ".impact" \
+    && s30_rule deny && ! s30_rule allow && [ ! -e "$STATE/audit-r1.impact" ]; } || s30_bad="$s30_bad [prompt or rule]"
+check "S30.3a: without blast-radius data the prompt says so and the missing .impact file is withheld${s30_bad}" test -z "$s30_bad"
+
+s30_bad=""
+s30_audit gemini ""
+{ s30_argv | s30_user_prompt | grep -Fq "$STATE/audit-r1.impact" && ! s30_argv | grep -Fq "$S30_NONE" \
+    && s30_rule allow && ! s30_rule deny && [ -s "$STATE/audit-r1.impact" ]; } || s30_bad="$s30_bad [prompt or rule]"
+check "S30.3b: with blast-radius data the prompt names the .impact file, which is granted and not withheld${s30_bad}" test -z "$s30_bad"
+
+s30_bad=""
+for s30_bin in off ""; do
+    s30_audit claude "$s30_bin"
+    { [ -s "$MOCK_CLAUDE_ARGV" ] && ! grep -Eq -- '^--(allow|deny)-read$' "$MOCK_CLAUDE_ARGV"; } || s30_bad="$s30_bad [claude bin='$s30_bin']"
+done
+check "S30.3c: a claude reviewer gets neither --allow-read nor --deny-read${s30_bad}" test -z "$s30_bad"
+
 # Group 3: broad Exception fail-open (WARN: on stderr, no .impact, exit 0) + 0-symbol warning
 warn_bad=""
 expect_warn() {
