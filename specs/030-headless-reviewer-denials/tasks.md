@@ -41,9 +41,9 @@
 - **Risk Tier:** `high (High-Risk Surface: bin/lib/review_runner.py)`
 - **Target Modules / Files:** `bin/lib/review_runner.py`
 - **Acceptance Criteria:**
-  - [ ] Human runs the script, then the verification command, and commits `fix(review): state when no impact file is supplied`.
+  - [x] Human runs the script, then the verification command, and commits `fix(review): state when no impact file is supplied`.
 - **Verification Command:** `python3 -B -m py_compile bin/lib/review_runner.py && bash tests/test_review_runner.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T4`: Prompts and live probe
 - **Covers Spec IDs:** `S30.4a`, `S30.4b`, `S30.5a`, `S30.5c`
@@ -52,11 +52,11 @@
 - **Risk Tier:** `medium (reviewer prompts and compatibility check)`
 - **Target Modules / Files:** `prompts/reviewer/adversarial-diff-review.md`, `prompts/reviewer/compat-probe.md`, `bin/lib/tool_compat.py`, `tests/test_t1_prompts.sh`, `tests/test_tool_compat.sh`
 - **Acceptance Criteria:**
-  - [ ] RED first: text assertions for both prompts; the `agy` user prompt has the extra requests and the `claude` one does not; one `FAIL` case per condition of `S30.5a`.
-  - [ ] `tests/test_t1_prompts.sh` `S26.3e` expects `adversarial-diff-review@v6`.
-  - [ ] Both new versions stay within `max_lines: 60`; earlier versions are unchanged.
+  - [x] RED first: text assertions for both prompts; the `agy` user prompt has the extra requests and the `claude` one does not; one `FAIL` case per condition of `S30.5a`.
+  - [x] `tests/test_t1_prompts.sh` `S26.3e` expects `adversarial-diff-review@v6`.
+  - [x] Both new versions stay within `max_lines: 60`; earlier versions are unchanged.
 - **Verification Command:** `bash tests/test_t1_prompts.sh && bash tests/test_prompt_evals.sh && bash tests/test_tool_compat.sh`
-- **Status:** `[!] blocked (waiting on T3)`
+- **Status:** `[x] done`
 
 ### `T5`: Docs and offline regression
 - **Covers Spec IDs:** `S30.1a`, `S30.3a`, `S30.4a`, `S30.5a` (regression)
@@ -65,10 +65,10 @@
 - **Risk Tier:** `low (docs) + regression run`
 - **Target Modules / Files:** `docs/playbooks/third-party-upgrades.md`, `CHANGELOG.md`
 - **Acceptance Criteria:**
-  - [ ] The playbook says to run the live check after every `agy` upgrade and what a failed `delegate` line means; `CHANGELOG.md` has an `Unreleased` → `Fixed` entry.
-  - [ ] Offline regression passes: every `tests/test_*.sh` except `test_t0_rdd_env.sh`, each in its own throwaway `HOME`, a few at a time.
+  - [x] The playbook says to run the live check after every `agy` upgrade and what a failed `delegate` line means; `CHANGELOG.md` has an `Unreleased` → `Fixed` entry.
+  - [x] Offline regression passes: every `tests/test_*.sh` except `test_t0_rdd_env.sh`, each in its own throwaway `HOME`, a few at a time.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && python3 -B tests/verify_budgets.py && bash tests/run_all.sh`
-- **Status:** `[!] blocked (waiting on T3)`
+- **Status:** `[x] done`
 
 ### `T6`: Live check and `tested` version
 - **Covers Spec IDs:** `S30.5b`

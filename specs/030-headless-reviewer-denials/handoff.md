@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`, `T2`
-- **Pending Tasks:** `T3` (`Route: human-only`, next), `T4`, `T5`, `T6` (`Route: human-only`)
+- **Completed Tasks:** `T1`–`T5`
+- **Pending Tasks:** `T6` (`Route: human-only`)
 
 ---
 
@@ -36,6 +36,9 @@
 
 - **`T1`:** the read flags are validated before any side effect; the settings are built after the worktree exists, because `git worktree add` can add `.git/worktrees`.
 - **`T3` script:** `/tmp/claude-1000/s/152809376468/scratchpad/apply_runner_impact_note.py <checkout root>`. In a copy of this branch without `.git` it applied 8 edits, a second run refused, `py_compile` passed and `tests/test_review_runner.sh` gave `78 passed, 0 failed`. On the branch without the script: `77 passed, 1 failed` (`S30.3a`, RED).
+- **`T3`:** applied and committed by the human (`989cf6b`); the commit matches the script and `tests/test_review_runner.sh` gives `78 passed, 0 failed`.
+- **`T4`:** `tests/test_lifecycle_templates.sh` also changed although it is not in Surfaces: `S12.4` pins the version of `adversarial-diff-review`.
+- **`T5` regression:** 31 suites, four at a time, each in its own throwaway `HOME`, working tree unchanged. 28 passed at once. `test_ai_app_mobile_packs.sh`, `test_devops_cloud_guardrails.sh` and `test_sre_perf.sh` need `sync-links` in their `HOME` and passed with it; the second one also failed `S15.1` in the parallel run and passed in the repeat. `test_t0_rdd_env.sh` and `tests/run_all.sh` as a whole were not run. `validate_schemas.py` and `verify_budgets.py` exit `0`.
 - **`T4` waits for `T3`** although `tasks.md` lists only `T1` as its dependency (`challenge-r2`, note 1).
 
 ### Parent Evidence (`2026-12-26`)
