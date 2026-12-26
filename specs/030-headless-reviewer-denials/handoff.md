@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/030-headless-reviewer-denials/spec.md`
 - **Tasks:** `specs/030-headless-reviewer-denials/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-26`
 
