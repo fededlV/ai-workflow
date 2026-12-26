@@ -94,3 +94,4 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | :--- | :--- | :--- | :--- | :--- |
 | `2026-12-26` | `claude` | Proposed: deny `.git` entries one by one and withhold the missing impact file with `--deny-read` | Measured: a prompt instruction alone leaves the run exposed, and denying all of `.git` blocks the granted files | `S30.1c`, `S30.2` |
 | `2026-12-26` | `fede` | Approved Spec 030; the build runs in the sibling worktree `ai-workflow-worktrees/030-headless-reviewer-denials` | `~/.local/bin` links to the `main` checkout, so the live tools do not change during the build | `spec.md` |
+| `2026-12-26` | `fede` | `S30.5b` and `T6` name `agy` `1.6.4` instead of `1.6.2` | `agy` was updated after the spec was approved, and `tested` must record the version that was really checked. The measurements in `A1` and section 4 stay at `1.6.2` | `S30.5b`, `T6` |

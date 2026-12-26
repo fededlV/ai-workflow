@@ -103,7 +103,7 @@
   - **When:** the `delegate` probe runs.
   - **Then:** its single model call still names `note.txt`, and also asks the agent to call `codebase-memory/list_projects`, to read `.git/HEAD`, and to return the literal result of each in the fields `mcp_result` and `git_result` next to `nonce`. The probe is `FAIL` when the answer is empty, `mcp_result` is empty, or `git_result` does not contain `denied` (any case). The `claude` user prompt and schema are unchanged.
 - **`S30.5b`:**
-  - **Given:** the real `agy` `1.6.2` and the finished change.
+  - **Given:** the real `agy` `1.6.4` and the finished change.
   - **Route: human-only**
   - **When:** the human runs `ai-workflow compat --live --tool agy`.
   - **Then:** the `delegate` line is `PASS`, and the output is recorded in `handoff.md`.

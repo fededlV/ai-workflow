@@ -78,6 +78,6 @@
 - **Target Modules / Files:** `policies/tool-contracts.json`
 - **Acceptance Criteria:**
   - [ ] Human runs `ai-workflow compat --live --tool agy` from the change's worktree with its own `bin/ai-workflow`; `delegate` is `PASS` and the output is in `handoff.md`.
-  - [ ] Human sets `agy` `tested` to `1.6.2` and commits it before the audit, so that the audited content does not change afterwards.
+  - [ ] Human sets `agy` `tested` to `1.6.4` and commits it before the audit, so that the audited content does not change afterwards.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && bash tests/test_tool_compat.sh`
 - **Status:** `[ ] pending`
