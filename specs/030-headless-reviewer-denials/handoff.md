@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T5`
-- **Pending Tasks:** `T6` (`Route: human-only`)
+- **Completed Tasks:** `T1`–`T6`
+- **Pending Tasks:** `None`
 
 ---
 
@@ -39,6 +39,16 @@
 - **`T3`:** applied and committed by the human (`989cf6b`); the commit matches the script and `tests/test_review_runner.sh` gives `78 passed, 0 failed`.
 - **`T4`:** `tests/test_lifecycle_templates.sh` also changed although it is not in Surfaces: `S12.4` pins the version of `adversarial-diff-review`.
 - **`T5` regression:** 31 suites, four at a time, each in its own throwaway `HOME`, working tree unchanged. 28 passed at once. `test_ai_app_mobile_packs.sh`, `test_devops_cloud_guardrails.sh` and `test_sre_perf.sh` need `sync-links` in their `HOME` and passed with it; the second one also failed `S15.1` in the parallel run and passed in the repeat. `test_t0_rdd_env.sh` and `tests/run_all.sh` as a whole were not run. `validate_schemas.py` and `verify_budgets.py` exit `0`.
+- **`T6` (`S30.5b`):** the human ran `./bin/ai-workflow compat --live --tool agy` in this worktree and committed `tested` `1.6.4` (`cfe032c`). Output:
+
+  ```text
+  NOTE: --live makes one model call per agent
+  [PASS] agy version: 1.6.4 (last tested: 1.6.1)
+  [PASS] agy help: --help
+  [PASS] agy delegate: read a file and returned structured output
+  ```
+
+- **Verify deviation:** the audit uses `--evidence` instead of `--run-verify`, as in Spec 028: `tests/run_all.sh` stops at `test_t0_rdd_env.sh` because the live `~/.local/bin` links point at the `main` checkout. After the merge, run `bash tests/run_all.sh` in the `main` checkout.
 - **`T4` waits for `T3`** although `tasks.md` lists only `T1` as its dependency (`challenge-r2`, note 1).
 
 ### Parent Evidence (`2026-12-26`)
