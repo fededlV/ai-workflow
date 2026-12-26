@@ -595,11 +595,15 @@ def record_verdict(spec: Spec, task: str, verdict: str) -> None:
     print(f"WARN: no Prompt Versions row for {task}; verdict not recorded in handoff.md", file=sys.stderr)
 
 
-def delegate(spec: Spec, kind: str, task: str, prompt: str, allow_read: list[Path], reviewer: str) -> str:
+def delegate(
+    spec: Spec, kind: str, task: str, prompt: str, allow_read: list[Path], deny_read: list[Path], reviewer: str
+) -> str:
     cmd = [str(BIN / "ai-delegate"), reviewer, "--prompt-id", PROMPTS[kind], "--spec", spec.slug]
     cmd += ["--task", task, "--tier", spec.tier, "--json-schema", str(schema_path(kind))]
-    for path in allow_read if reviewer == "gemini" else []:  # claude reads these files without a grant
-        cmd += ["--allow-read", str(path)]
+    if reviewer == "gemini":  # claude needs no grants, and a missing file does not end its run
+        for flag, paths in (("--allow-read", allow_read), ("--deny-read", deny_read)):
+            for path in paths:
+                cmd += [flag, str(path)]
     env = {k: v for k, v in os.environ.items() if k != "AI_WORKFLOW_SPECS_DIR"}
     res = subprocess.run([*cmd, "--", prompt], cwd=spec.repo.top, env=env, stdout=subprocess.PIPE, text=True)
     if res.returncode != 0:
@@ -777,7 +781,9 @@ def collect_blast_radius(spec: Spec, baseline_ref: str, diff: bytes) -> str | No
         return warn(str(exc) or exc.__class__.__name__)
 
 
-def prepare_audit(spec: Spec, number: int, evidence: str, source: str, diff: bytes) -> tuple[str, list[Path], str]:
+def prepare_audit(
+    spec: Spec, number: int, evidence: str, source: str, diff: bytes
+) -> tuple[str, list[Path], list[Path], str]:
     impact_text = collect_blast_radius(spec, baseline_commit(spec), diff)
     findings = scan_diff(diff.decode("utf-8", errors="replace")) + scan_text(evidence, "evidence")
     if impact_text is not None:
@@ -786,9 +792,11 @@ def prepare_audit(spec: Spec, number: int, evidence: str, source: str, diff: byt
     patch, proof, impact = (spec.state / f"audit-r{number}.{suffix}" for suffix in ("patch", "evidence", "impact"))
     atomic_write(patch, diff)
     atomic_write(proof, evidence.encode())
-    allow_read, impact_note = [patch, proof], ""
+    allow_read, deny_read = [patch, proof], []
     if impact_text is None:
         impact.unlink(missing_ok=True)
+        deny_read.append(impact)  # agy cancels the run if the reviewer guesses this path and no rule covers it
+        impact_note = " No blast-radius file is supplied for this audit."
     else:
         atomic_write(impact, impact_text.encode())
         allow_read.append(impact)
@@ -799,7 +807,7 @@ def prepare_audit(spec: Spec, number: int, evidence: str, source: str, diff: byt
         f"Read both files in full: the complete diff from the baseline commit, {patch}, and the output of the "
         f"verification commands (captured by: {source}), {proof}.{impact_note} Inspect the surrounding code in {spec.repo.top} as needed."
     )
-    return prompt, allow_read, audit_hash(spec, diff)
+    return prompt, allow_read, deny_read, audit_hash(spec, diff)
 
 
 def cmd_review(
@@ -842,12 +850,13 @@ def cmd_review(
             parent = f"\n# Parent-supplied evidence (not runner-verified)\n\n{evidence}" if evidence else ""
             evidence = run_verification(spec, audit_hash(spec, diff), timeout) + parent
         if kind == "audit":
-            prompt, allow_read, digest = prepare_audit(spec, number, evidence, source, diff)
+            prompt, allow_read, deny_read, digest = prepare_audit(spec, number, evidence, source, diff)
         else:
             prompt, allow_read, digest = prepare_challenge(spec, number)
+            deny_read = []
         version = prompt_version(kind)
         failure_marker(spec, kind).touch(mode=0o600)  # removed below, once there is a verdict
-        text = delegate(spec, kind, task, prompt, allow_read, reviewer)
+        text = delegate(spec, kind, task, prompt, allow_read, deny_read, reviewer)
         try:
             data = parse_structured(kind, text, human_only)
         except ReviewError:
