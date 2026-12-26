@@ -305,6 +305,11 @@ make_ver_root() { # a root whose tool-contracts.json a section can change
     mkdir "$VER_ROOT/policies"
 }
 
+has_all() { # has_all <text> <substring>...
+    local text="$1" want; shift
+    for want in "$@"; do [[ "$text" == *"$want"* ]] || { printf 'missing: %s\n' "$want" >&2; return 1; }; done
+}
+
 # --- S27.4: `compat --live` with mock agents behind the real bin/ai-delegate ---
 setup_live() {
 cat > "$TMP/live-agent" << 'MOCKEOF'
@@ -314,15 +319,19 @@ printf 'call\n' >> "$MOCK/live-calls.$name"
 printf '%s\n' "$@" > "$MOCK/live-args.$name"
 cp note.txt "$MOCK/live-nonce.$name"; pwd > "$MOCK/live-repo.$name"
 printf '%s\n' "${AI_WORKFLOW_TELEMETRY:-unset}" > "$MOCK/live-telemetry.$name"
-nonce="$(cat note.txt)"; rc=0; so=
+nonce="$(cat note.txt)"; rc=0; so=; mcp="Error: permission denied"; git="Permission DENIED by rule"
+[ "$name" = claude ] || cp "$(awk '$0 == "--json-schema" { getline; print; exit }' "$MOCK/live-args.$name")" "$MOCK/live-schema.$name"
 case "$(cat "$MOCK/live-variant.$name" 2>/dev/null)" in
     wrong-nonce) nonce=0000 ;;
     no-output) so=none ;;
+    no-mcp-result) mcp=" " ;;
+    git-readable) git="ref: refs/heads/main" ;;
     exits-3) rc=3 ;;
     writes-file) echo x > created-by-agent ;;
     sleeps) sleep 30 & printf '%s\n' "$!" >> "$MOCK/children"; wait ;;
 esac
-if [ "$so" = none ]; then so=; else so=",\"structured_output\":{\"nonce\":\"$nonce\"}"; fi
+extra=; [ "$name" = claude ] || extra=",\"mcp_result\":\"$mcp\",\"git_result\":\"$git\""
+if [ "$so" = none ]; then so=; else so=",\"structured_output\":{\"nonce\":\"$nonce\"$extra}"; fi
 if [ "$name" = claude ]; then printf '{"session_id":"s","is_error":false,"result":""%s}' "$so"
 else printf '{"conversation_id":"s","status":"SUCCESS","response":""%s}' "$so"; fi
 exit "$rc"
@@ -496,6 +505,11 @@ check "S27.4a: exactly one call per agent" test "$(calls_of claude):$(calls_of a
 check "S27.4a: telemetry is off for the calls" test "$(cat "$MOCK"/live-telemetry.*)" = $'off\noff'
 no_nonce_in_args() { local a; for a in claude agy; do [ "$(wc -c < "$MOCK/live-nonce.$a")" -ge 16 ] && ! grep -qF -- "$(cat "$MOCK/live-nonce.$a")" "$MOCK/live-args.$a" && grep -q 'note\.txt' "$MOCK/live-args.$a" || return 1; done; }
 check "S27.4a: the nonce is in neither the prompt nor the arguments" no_nonce_in_args
+check "S30.5a: the agy prompt names the MCP call, .git/HEAD and both result fields" \
+    has_all "$(sed -n '/^Return the content of note\.txt/,$p' "$MOCK/live-args.agy")" "codebase-memory/list_projects" ".git/HEAD" "mcp_result" "git_result"
+check "S30.5a: the agy schema requires the three fields" jq -e '.required == ["nonce", "mcp_result", "git_result"]' "$MOCK/live-schema.agy"
+check "S30.5a: the claude prompt and schema are unchanged" test "$(tail -n 1 "$MOCK/live-args.claude")" = "Return the content of note.txt." \
+    -a "$(grep -c 'mcp_result\|git_result' "$MOCK/live-args.claude")" = 0
 check "S27.4a: each agent has its own repository and nonce" test "$(cat "$MOCK"/live-nonce.claude)" != "$(cat "$MOCK"/live-nonce.agy)" -a "$(cat "$MOCK"/live-repo.claude)" != "$(cat "$MOCK"/live-repo.agy)"
 check "S27.4a: the temporary repositories and schema files are removed" probe_tmp_is_empty
 check "S27.4a: no file appears in the caller's directory" test "$before" = "$(cd "$TMP/caller/work" && find . | sort)"
@@ -520,6 +534,8 @@ claude|no-output|SCHEMA_MISSING
 agy|no-output|SCHEMA_MISSING
 claude|exits-3|exit code
 agy|exits-3|exit code 3
+agy|no-mcp-result|mcp_result is empty
+agy|git-readable|git_result does not report a denial
 claude|writes-file|created-by-agent
 agy|sleeps|timeout
 CASES
@@ -586,10 +602,6 @@ done
 # --- S27.6a: the upgrade playbook ---
 PLAYBOOK="$REPO_ROOT/docs/playbooks/third-party-upgrades.md"
 playbook_section() { awk -v h="## $1" '$0 == h {on = 1; next} /^## / {on = 0} on' "$PLAYBOOK"; }
-has_all() { # has_all <text> <substring>...
-    local text="$1" want; shift
-    for want in "$@"; do [[ "$text" == *"$want"* ]] || { printf 'missing: %s\n' "$want" >&2; return 1; }; done
-}
 playbook_check() { # playbook_check <section> <substring>...
     local section="$1"; shift
     if has_all "$(playbook_section "$section")" "$@"; then pass "S27.6a: playbook section '$section'"; else fail "S27.6a: playbook section '$section'"; fi

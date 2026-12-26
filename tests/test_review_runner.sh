@@ -216,7 +216,7 @@ audit_ok() {
         && ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fxq -- --effort \
         && grep -Eq '^\| audit-r1 \| gemini \| gemini-4-carbon-high \|' "$TMP/handoff-audit-g" \
         && tr '\0' '\n' < "$MOCK_ARGV" | grep -Fq "\"read_file($PATCH)\",\"read_file($STATE/audit-r1.evidence)\"" \
-        && jq -e '.verdict == "PASS" and .prompt == "reviewer/adversarial-diff-review@v5"' "$STATE/audit.json" >/dev/null
+        && jq -e '.verdict == "PASS" and .prompt == "reviewer/adversarial-diff-review@v6"' "$STATE/audit.json" >/dev/null
 }
 check "S21.4/S23.2a/S29.2c: audit routes gemini-4-carbon-high (no --effort), records model in handoff, and sends readable diff files" audit_ok
 check "S21.4d: the user's index, working tree and object store are unchanged" test "$index_before$objects_before" = "$index_after$(git count-objects)"
@@ -307,7 +307,7 @@ saved() { # saved <kind> <verdict> <prompt version>
         && ! grep -Eq "MODEL_OUTPUT|diff --git|uncommitted|You are" "$ENGRAM_CALLS"
 }
 MOCK_SUMMARY="MODEL_OUTPUT" MOCK_VERDICT=PASS saving audit demo --evidence "$EV" --force-round
-audit_saved() { [ "$RC" -eq 0 ] && saved audit PASS reviewer/adversarial-diff-review@v5; }
+audit_saved() { [ "$RC" -eq 0 ] && saved audit PASS reviewer/adversarial-diff-review@v6; }
 check "S21.8: an audit saves verdict, attempt, prompt and commit, without diff, prompt or model output" audit_saved
 AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$TMP/tel" MOCK_VERDICT=PASS run audit demo --evidence "$EV" --force-round
 set_field "$SPEC" Tier "Tier 2 (Feature)"
