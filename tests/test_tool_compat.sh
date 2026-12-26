@@ -611,6 +611,7 @@ upgrades=("claude:claude update" "agy:agy update" "engram:gentle-ai upgrade" "ge
 for entry in "${upgrades[@]}"; do
     playbook_check "${entry%%:*}" "**Upgrade:** \`${entry#*:}\`" "**Back up:**" "**Known risks:**" "**Rollback:**"
 done
+playbook_check agy "ai-workflow compat --live --tool agy" "mcp_result is empty" "git_result does not report a denial" "REVIEW_DELEGATE_FAILED"
 playbook_check gentle-ai "OWNERSHIP" "CODEGRAPH-RETIRED" "gentle-ai sync"
 human_only="$(grep -F '**Human-only steps:**' "$PLAYBOOK" || true)"
 if has_all "$human_only" "running an upgrade" "gentle-ai install" "gentle-ai sync" "tested"; then pass "S27.6a: human-only steps"; else fail "S27.6a: human-only steps"; fi
