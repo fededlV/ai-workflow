@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `None`
-- **Pending Tasks:** `T1`–`T6`
+- **Completed Tasks:** `T1`, `T2`
+- **Pending Tasks:** `T3` (`Route: human-only`, next), `T4`, `T5`, `T6` (`Route: human-only`)
 
 ---
 
@@ -31,6 +31,12 @@
   1. Run `T4` after `T3`. `T4` also changes `@v5` to `@v6` in `tests/test_review_runner.sh` (lines 253 and 347) and runs that suite.
   2. `T5`: run `HOME=<throwaway> ./bin/ai-workflow sync-links` in each throwaway `HOME` before `tests/test_doctor.sh` and `tests/test_t4_skills.sh`.
   3. `T1`: keep `permissions.allow` in `--allow-read` order and sort only `permissions.deny`; add a case with `--deny-read` and no `--allow-read`.
+
+### Build Notes (`2026-12-26`)
+
+- **`T1`:** the read flags are validated before any side effect; the settings are built after the worktree exists, because `git worktree add` can add `.git/worktrees`.
+- **`T3` script:** `/tmp/claude-1000/s/152809376468/scratchpad/apply_runner_impact_note.py <checkout root>`. In a copy of this branch without `.git` it applied 8 edits, a second run refused, `py_compile` passed and `tests/test_review_runner.sh` gave `78 passed, 0 failed`. On the branch without the script: `77 passed, 1 failed` (`S30.3a`, RED).
+- **`T4` waits for `T3`** although `tasks.md` lists only `T1` as its dependency (`challenge-r2`, note 1).
 
 ### Parent Evidence (`2026-12-26`)
 

@@ -15,11 +15,11 @@
 - **Risk Tier:** `high (High-Risk Surface: bin/ai-delegate)`
 - **Target Modules / Files:** `bin/ai-delegate`, `tests/test_t2_ai_delegate.sh`
 - **Acceptance Criteria:**
-  - [ ] RED first: one case per criterion, using the existing mock agents. The `S20.1` and `S21.2c` assertions that expect only `command(*)` are updated to the new rules.
-  - [ ] The settings are built once, for the directory where the agent runs; `--allow-read` and `--deny-read` are still validated before any side effect.
-  - [ ] `ai-delegate --help` documents `--deny-read`.
+  - [x] RED first: one case per criterion, using the existing mock agents. The `S20.1` and `S21.2c` assertions that expect only `command(*)` are updated to the new rules.
+  - [x] The settings are built once, for the directory where the agent runs; `--allow-read` and `--deny-read` are still validated before any side effect.
+  - [x] `ai-delegate --help` documents `--deny-read`.
 - **Verification Command:** `bash -n bin/ai-delegate && bash tests/test_t2_ai_delegate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T2`: Runner tests (RED) and scratch edit script
 - **Covers Spec IDs:** `S30.3a`–`S30.3c`
@@ -28,11 +28,11 @@
 - **Risk Tier:** `high (High-Risk Surface: bin/lib/review_runner.py)`
 - **Target Modules / Files:** `tests/test_review_runner.sh` (committed RED); scratch script `apply_runner_impact_note.py` in the session scratchpad (path recorded in `handoff.md`)
 - **Acceptance Criteria:**
-  - [ ] RED cases for `S30.3a`; regression guards for `S30.3b` and `S30.3c`.
-  - [ ] The script refuses to run unless each of its edits matches exactly once.
-  - [ ] In a disposable copy of the repository without `.git`, the script applies, `py_compile` passes and `tests/test_review_runner.sh` is GREEN.
+  - [x] RED cases for `S30.3a`; regression guards for `S30.3b` and `S30.3c`.
+  - [x] The script refuses to run unless each of its edits matches exactly once.
+  - [x] In a disposable copy of the repository without `.git`, the script applies, `py_compile` passes and `tests/test_review_runner.sh` is GREEN.
 - **Verification Command:** `bash tests/test_review_runner.sh` (RED until `T3`)
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3`: Apply the scratch script
 - **Covers Spec IDs:** `S30.3a`–`S30.3c`
@@ -56,7 +56,7 @@
   - [ ] `tests/test_t1_prompts.sh` `S26.3e` expects `adversarial-diff-review@v6`.
   - [ ] Both new versions stay within `max_lines: 60`; earlier versions are unchanged.
 - **Verification Command:** `bash tests/test_t1_prompts.sh && bash tests/test_prompt_evals.sh && bash tests/test_tool_compat.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[!] blocked (waiting on T3)`
 
 ### `T5`: Docs and offline regression
 - **Covers Spec IDs:** `S30.1a`, `S30.3a`, `S30.4a`, `S30.5a` (regression)
@@ -68,7 +68,7 @@
   - [ ] The playbook says to run the live check after every `agy` upgrade and what a failed `delegate` line means; `CHANGELOG.md` has an `Unreleased` → `Fixed` entry.
   - [ ] Offline regression passes: every `tests/test_*.sh` except `test_t0_rdd_env.sh`, each in its own throwaway `HOME`, a few at a time.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && python3 -B tests/verify_budgets.py && bash tests/run_all.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[!] blocked (waiting on T3)`
 
 ### `T6`: Live check and `tested` version
 - **Covers Spec IDs:** `S30.5b`
