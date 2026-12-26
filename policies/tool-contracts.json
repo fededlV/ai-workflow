@@ -25,7 +25,7 @@
     },
     "agy": {
       "min": "1.6.1",
-      "tested": "1.6.1",
+      "tested": "1.6.4",
       "used_by": ["bin/ai-delegate"],
       "probes": [
         {
