@@ -315,7 +315,7 @@ s20_mode_val="$(awk '$0 == "--mode" { getline; print; exit }' "$AGY_PLAN_ARGV" 2
 s20_edit_mode_val="$(awk '$0 == "--mode" { getline; print; exit }' "$AGY_EDIT_ARGV" 2>/dev/null || true)"
 if [ "$s20_mode_val" = "plan" ] \
     && [ -n "$s20_settings_json" ] \
-    && printf '%s' "$s20_settings_json" | jq -e '.permissions.allow == [] and .permissions.deny == ["command(*)"]' >/dev/null 2>&1 \
+    && printf '%s' "$s20_settings_json" | jq -e '.permissions.allow == [] and (.permissions.deny | contains(["command(*)", "mcp(*)"]))' >/dev/null 2>&1 \
     && ! grep -Eq '^(--dangerously-skip-permissions|--yolo)$' "$AGY_PLAN_ARGV" \
     && [ -s "$AGY_EDIT_ARGV" ] \
     && [ "$s20_edit_mode_val" = "accept-edits" ] \
@@ -461,7 +461,7 @@ ln -s "$AR_REPO/outside.txt" "$AR_DIR/link.patch"
 git -C "$AR_REPO" worktree add -q "$TMP_BASE/ar_wt" -b ar-wt
 
 AR_ARGV="$TMP_BASE/allow_read.argv"
-ar_settings() { awk '$0 == "--settings" { getline; print; exit }' "$AR_ARGV" 2>/dev/null; }
+ar_settings() { awk '$0 == "--settings" { getline; print; exit }' "$AR_ARGV" 2>/dev/null || true; }
 ar_run() {
     local cwd="$1"; shift
     rm -f "$AR_ARGV"
@@ -473,7 +473,7 @@ ar_run() {
 
 ar_expect() {
     jq -e --arg a "read_file($AR_DIR/a.patch)" --arg b "read_file($AR_DIR/b.evidence)" \
-        '.permissions.allow == [$a, $b] and .permissions.deny == ["command(*)"]' >/dev/null 2>&1
+        '.permissions.allow == [$a, $b] and (.permissions.deny | contains(["command(*)", "mcp(*)"]))' >/dev/null 2>&1
 }
 ar_ok=1
 ar_run "$AR_REPO/src" gemini --prompt-id reviewer/adversarial-diff-review \
@@ -510,6 +510,133 @@ if [ -z "$ar_bad" ]; then
     pass "S21.2c: --allow-read rejects outside, symlink, directory, missing, metacharacter, non-repo, claude and edit-mode uses with exit 2 before delegation"
 else
     fail "S21.2c: --allow-read accepted or misreported:$ar_bad"
+fi
+
+# --- S30.1 / S30.2: deny rules for unlisted MCP calls and .git reads, and --deny-read ---
+ln -s "$AR_DIR/none" "$AR_DIR/dangling.patch"
+ln -s "$AR_REPO/src" "$AR_REPO/.git/ai-workflow/linkdir"
+printf 'n\n' > "$AR_DIR/"$'new\nline'
+AR_GIT="$AR_REPO/.git"
+AR_WT="$(cd "$TMP_BASE/ar_wt" && pwd -P)"
+mkdir -p "$AR_WT/deep/er"
+DR_NONE="$AR_DIR/audit-r9.impact"
+
+# Expected rules: every entry beside the path to the granted files, as a sorted JSON array.
+# Usage: dr_deny [extra path...]; entries come from find, independently of the implementation.
+dr_deny() {
+    {
+        printf 'command(*)\nmcp(*)\n'
+        find "$AR_GIT" -mindepth 1 -maxdepth 1 ! -name ai-workflow -printf 'read_file(%p)\n'
+        find "$AR_GIT/ai-workflow" -mindepth 1 -maxdepth 1 ! -name reviews -printf 'read_file(%p)\n'
+        find "$AR_GIT/ai-workflow/reviews" -mindepth 1 -maxdepth 1 ! -name demo -printf 'read_file(%p)\n'
+        printf "read_file($AR_DIR/%s)\n" sub link.patch dangling.patch
+        [ $# -eq 0 ] || printf 'read_file(%s)\n' "$@"
+    } | jq -Rsc 'split("\n") | map(select(. != "")) | sort'
+}
+# Usage: dr_check <label> <expected allow JSON> <expected deny JSON>; appends to dr_bad.
+dr_bad=""
+dr_check() {
+    if [ "$AR_RC" -ne 0 ] || ! ar_settings | jq -e --argjson a "$2" --argjson d "$3" \
+        '.permissions.allow == $a and .permissions.deny == $d' >/dev/null 2>&1; then
+        dr_bad="$dr_bad [$1 rc=$AR_RC err='$AR_ERR' settings='$(ar_settings)' want='$3']"
+    fi
+}
+dr_report() {
+    if [ -z "$dr_bad" ]; then pass "$1"; else fail "$1:$dr_bad"; fi
+    dr_bad=""
+}
+DR_BASE='["command(*)","mcp(*)"]'
+DR_COMMON="[\"command(*)\",\"mcp(*)\",\"read_file($AR_GIT)\"]"
+DR_ALLOW="[\"read_file($AR_DIR/b.evidence)\",\"read_file($AR_DIR/a.patch)\"]"
+DR_GRANT=(--allow-read "$AR_DIR/b.evidence" --allow-read "$AR_DIR/a.patch")
+
+ar_run "$TMP_BASE" "${AR_P[@]}" "A"
+dr_check "outside a repository" '[]' "$DR_BASE"
+dr_report "S30.1a: plan mode denies command(*) and mcp(*) outside a repository"
+
+ar_run "$AR_REPO/src" "${AR_P[@]}" "A"
+dr_check "no grant" '[]' "$DR_COMMON"
+dr_report "S30.1b: without --allow-read the whole git common directory is denied"
+
+ar_run "$AR_REPO" "${AR_P[@]}" "${DR_GRANT[@]}" --allow-read "$AR_DIR/a.patch" "A"
+dr_check "grants" "$DR_ALLOW" "$(dr_deny)"
+dr_link="$TMP_BASE/ar_link"
+ln -s "$AR_REPO" "$dr_link"
+ar_run "$dr_link" "${AR_P[@]}" --allow-read "$dr_link/.git/ai-workflow/reviews/demo/b.evidence" --allow-read "$AR_DIR/a.patch" "A"
+dr_check "repository reached through a symlink" "$DR_ALLOW" "$(dr_deny)"
+dr_report "S30.1c: grants keep their order and every other .git entry is denied by name, symlinks not followed"
+
+ar_run "$AR_WT/deep/er" "${AR_P[@]}" "A"
+dr_check "worktree subdirectory" '[]' "$(jq -cn --argjson d "$DR_COMMON" --arg p "read_file($AR_WT/.git)" '$d + [$p] | sort')"
+WT_DIR="$TMP_BASE/inherited" ar_run "$AR_WT" "${AR_P[@]}" "A"
+dr_check "inherited WT_DIR variable" '[]' "$(jq -cn --argjson d "$DR_COMMON" --arg p "read_file($AR_WT/.git)" '$d + [$p] | sort')"
+ar_run "$AR_WT" "${AR_P[@]}" "${DR_GRANT[@]}" "A"
+dr_check "worktree with grants" "$DR_ALLOW" "$(dr_deny "$AR_WT/.git")"
+DR_NEW_WT="$TMP_BASE/ar_repo-worktrees/fresh"
+AR_RC=0
+dr_out="$(cd "$AR_REPO" && HOME="$S20_HOME" "$DELEGATE" "${AR_P[@]}" --worktree fresh --dry-run "A" 2>&1)" || AR_RC=$?
+if [ "$AR_RC" -ne 0 ] || [[ "$dr_out" != *"$DR_NEW_WT/.git"* ]] || [ -e "$DR_NEW_WT" ]; then
+    dr_bad="$dr_bad [dry-run rc=$AR_RC out='$dr_out']"
+fi
+ar_run "$AR_REPO" "${AR_P[@]}" --worktree fresh "${DR_GRANT[@]}" "A"
+dr_check "--worktree" "$DR_ALLOW" "$(dr_deny "$DR_NEW_WT/.git")"
+dr_report "S30.1d: a linked worktree's .git pointer is denied, also from a subdirectory, with --worktree and with --dry-run"
+
+DR_ODD="$TMP_BASE/odd(repo)"
+git init -q "$DR_ODD"
+ar_run "$DR_ODD" "${AR_P[@]}" "A"
+dr_check "metacharacter repository" '[]' "$DR_BASE"
+ar_run "$AR_REPO" "${AR_P[@]}" "${DR_GRANT[@]}" "A"
+if [ ! -e "$AR_DIR/evil*.patch" ] || ar_settings | jq -e '.permissions.deny | any(test("evil|new\n"))' >/dev/null; then
+    dr_bad="$dr_bad [metacharacter entry listed]"
+fi
+dr_report "S30.1e: entries with metacharacters or control characters are left out of valid settings"
+
+for dr_agent in claude gemini; do
+    ar_run "$AR_REPO" "$dr_agent" --prompt-id builder/tdd-slice "A"
+    if [ "$AR_RC" -ne 0 ] || [ ! -s "$AR_ARGV" ] || grep -Fxq -- '--settings' "$AR_ARGV"; then
+        dr_bad="$dr_bad [$dr_agent edit rc=$AR_RC]"
+    fi
+done
+ar_run "$AR_REPO" claude --prompt-id reviewer/adversarial-diff-review "A"
+if [ "$AR_RC" -ne 0 ] || [ ! -s "$AR_ARGV" ] || grep -Fxq -- '--settings' "$AR_ARGV"; then
+    dr_bad="$dr_bad [claude plan rc=$AR_RC]"
+fi
+dr_report "S30.1f: edit mode and claude get no --settings"
+
+ar_run "$AR_REPO/src" "${AR_P[@]}" "${DR_GRANT[@]}" --deny-read "../.git/ai-workflow/reviews/demo/audit-r9.impact" \
+    --deny-read "$AR_DIR/sub" "A"
+dr_check "with grants" "$DR_ALLOW" "$(dr_deny "$DR_NONE")"
+ar_run "$AR_REPO" "${AR_P[@]}" --deny-read "$DR_NONE" "A"
+dr_check "without grants" '[]' "$(jq -cn --argjson d "$DR_COMMON" --arg p "read_file($DR_NONE)" '$d + [$p] | sort')"
+dr_report "S30.2a: --deny-read is repeatable and withholds missing files, with and without grants"
+
+ar_bad=""
+dr_sha="$(sha256sum "$SPECS_DIR/demo/handoff.md")"
+ln -s "$AR_REPO/src" "$AR_DIR/outdir"
+dr_reject() {
+    local label="$1" cwd="$2"; shift 2
+    ar_reject "$label" "$cwd" "$@"
+    [[ "$AR_ERR" == *"USAGE_ERROR: --deny-read"* ]] || ar_bad="$ar_bad [$label err='$AR_ERR']"
+}
+DR_SIDE=(--spec demo --task T9 --worktree rejected)
+dr_reject "root itself" "$AR_REPO" "${AR_P[@]}" "${DR_SIDE[@]}" --deny-read "$AR_GIT/ai-workflow" "A"
+dr_reject "outside" "$AR_REPO" "${AR_P[@]}" "${DR_SIDE[@]}" --deny-read "$AR_GIT/HEAD" "A"
+dr_reject "symlinked parent" "$AR_REPO" "${AR_P[@]}" "${DR_SIDE[@]}" --deny-read "$AR_DIR/outdir/none" "A"
+dr_reject "metacharacter" "$AR_REPO" "${AR_P[@]}" "${DR_SIDE[@]}" --deny-read "$AR_DIR/x*.impact" "A"
+dr_reject "control character" "$AR_REPO" "${AR_P[@]}" "${DR_SIDE[@]}" --deny-read "$AR_DIR/"$'x\ny' "A"
+dr_reject "granted file" "$AR_REPO" "${AR_P[@]}" "${DR_SIDE[@]}" "${DR_GRANT[@]}" --deny-read "$AR_DIR/a.patch" "A"
+dr_reject "ancestor of a granted file" "$AR_REPO" "${AR_P[@]}" "${DR_SIDE[@]}" "${DR_GRANT[@]}" --deny-read "$AR_DIR" "A"
+dr_reject "not a repo" "$TMP_BASE" "${AR_P[@]}" --deny-read "$DR_NONE" "A"
+dr_reject "claude" "$AR_REPO" claude --prompt-id reviewer/adversarial-diff-review "${DR_SIDE[@]}" --deny-read "$DR_NONE" "A"
+dr_reject "edit mode" "$AR_REPO" gemini --prompt-id builder/tdd-slice "${DR_SIDE[@]}" --deny-read "$DR_NONE" "A"
+if [ -z "$ar_bad" ] && [ "$dr_sha" = "$(sha256sum "$SPECS_DIR/demo/handoff.md")" ] \
+    && [ ! -e "$TMP_BASE/ar_repo-worktrees/rejected" ] \
+    && ! git -C "$AR_REPO" show-ref --verify --quiet refs/heads/wt/rejected \
+    && "$DELEGATE" --help | grep -Fq -- "--deny-read <path>"; then
+    pass "S30.2b: --deny-read rejects invalid paths and uses with exit 2, without a worktree or handoff change; --help documents it"
+else
+    fail "S30.2b: --deny-read accepted, misreported, undocumented or left side effects:$ar_bad"
 fi
 
 # --- S21.2d: delegated CLIs are marked so Stop gates do not recurse ---
