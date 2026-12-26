@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/030-headless-reviewer-denials/spec.md`
 - **Tasks:** `specs/030-headless-reviewer-denials/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-26`
 
@@ -31,6 +31,8 @@
   1. Run `T4` after `T3`. `T4` also changes `@v5` to `@v6` in `tests/test_review_runner.sh` (lines 253 and 347) and runs that suite.
   2. `T5`: run `HOME=<throwaway> ./bin/ai-workflow sync-links` in each throwaway `HOME` before `tests/test_doctor.sh` and `tests/test_t4_skills.sh`.
   3. `T1`: keep `permissions.allow` in `--allow-read` order and sort only `permissions.deny`; add a case with `--deny-read` and no `--allow-read`.
+
+- **`audit-r1` (`gemini`, `2026-12-26`): `PASS`** (0 Blocking, 1 NonBlocking), with prompt `v6` and the new deny rules in use. Follow-up, not applied because a later change makes the receipt stale: the `S30.2b` tests run with telemetry off, so they do not observe directly that a rejected `--deny-read` writes no telemetry.
 
 ### Build Notes (`2026-12-26`)
 
@@ -86,6 +88,7 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | gemini | gemini-4-carbon-high | 529dbf32-e9e1-408e-81fd-c0ad747dded5 | - | 2026-12-26 |
 | challenge-r2 | gemini | gemini-4-carbon-high | d4862821-7e37-48df-a549-04d348be4cfe | - | 2026-12-26 |
+| audit-r1 | gemini | gemini-4-carbon-high | 387f02d6-ad8b-4542-9de7-603973737504 | - | 2026-12-26 |
 
 ---
 
@@ -95,6 +98,7 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | architect/spec-challenge@v4 | - | gemini-4-carbon-high | - | NOT_READY |
 | challenge-r2 | architect/spec-challenge@v4 | - | gemini-4-carbon-high | - | READY |
+| audit-r1 | reviewer/adversarial-diff-review@v6 | - | gemini-4-carbon-high | - | PASS |
 
 ---
 
