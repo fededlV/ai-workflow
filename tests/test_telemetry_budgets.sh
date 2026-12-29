@@ -164,17 +164,19 @@ latest = lines[-1]
 expected_keys = {
     "timestamp","project_hash","spec","task","tier","agent","model",
     "prompt_id","iterations","verifier_findings","escaped_defect","exit_code",
+    "effort","input_tokens","output_tokens","cache_read_tokens","cache_write_tokens","thinking_tokens",
 }
 assert set(latest.keys()) == expected_keys, f"Unexpected keys: {set(latest.keys())}"
 assert re.match(r"^[0-9a-f]{16}$", latest["project_hash"]), f"Invalid project_hash: {latest['project_hash']}"
 assert latest["tier"] == "Tier 2" and latest["verifier_findings"] == 1
+assert latest["effort"] == "medium" and all(latest[k] is None for k in expected_keys if k.endswith("_tokens")), latest
 
 # Static zero-network check on telemetry.py
 src = Path(sys.argv[2]).read_text(encoding="utf-8")
 for banned in ("urllib", "http.client", "socket", "requests", "curl", "wget", "/dev/tcp"):
     assert banned not in src, f"Forbidden network reference in telemetry.py: {banned}"
 PYEOF
-pass "S13.1c: closed 12-key allowlist, zero prompt leak, 180-day locked rotation, and zero-network check verified"
+pass "S13.1c: closed 18-key allowlist, zero prompt leak, 180-day locked rotation, and zero-network check verified"
 
 # Unwritable state dir must NOT alter ai-delegate exit code
 UNWRITABLE="$TMP_ROOT/not_a_dir"
@@ -280,6 +282,78 @@ if printf '%s' "$e2e_json" | jq -e '.total_tasks == 1 and .per_tier["Tier 3"].co
     pass "B1/B2: subdirectory ai-delegate telemetry matches repo-root metrics hash and ai-workflow help documents metrics"
 else
     fail "B1/B2: regression failed (e2e=$e2e_json)"
+fi
+
+# S31.7a: effort and token use of each run, as the CLI reports them
+USE_STATE="$TMP_ROOT/usage_state"
+USE_LOG="$USE_STATE/telemetry.jsonl"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$MOCK_OUT"\nexit "${MOCK_RC:-0}"\n' > "$TMP_ROOT/mock-cli"
+chmod +x "$TMP_ROOT/mock-cli"
+use_bad=""
+use_run() { # use_run <label> <want rc> <want effort,in,out,cache read,cache write,thinking> <envelope> <delegate args...>
+    local label="$1" want_rc="$2" want="$3" rc=0 got; export MOCK_OUT="$4"; shift 4
+    AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$USE_STATE" AI_WORKFLOW_ROOT="$REPO_ROOT" \
+        AI_DELEGATE_CLAUDE_BIN="$TMP_ROOT/mock-cli" AI_DELEGATE_AGY_BIN="$TMP_ROOT/mock-cli" \
+        "$REPO_ROOT/bin/ai-delegate" "$@" "PROMPT_BODY" >/dev/null 2>&1 || rc=$?
+    got="$(tail -n 1 "$USE_LOG" | jq -c '[.effort,.input_tokens,.output_tokens,.cache_read_tokens,.cache_write_tokens,.thinking_tokens]')"
+    { [ "$rc" -eq "$want_rc" ] && [ "$got" = "[$want]" ]; } || use_bad="$use_bad [$label rc=$rc got=$got want=[$want]]"
+}
+AUDIT=(--prompt-id reviewer/adversarial-diff-review --tier 3)
+CL_USE='"input_tokens":2,"cache_creation_input_tokens":9570,"cache_read_input_tokens":658,"output_tokens":209,"output_tokens_details":{"thinking_tokens":205}'
+AG_USE='"input_tokens":11,"output_tokens":12,"thinking_tokens":13,"cache_read_tokens":14,"total_tokens":50'
+use_run claude 0 '"high",2,209,658,9570,205' "{\"session_id\":\"s\",\"result\":\"RESPONSE_BODY\",\"usage\":{$CL_USE}}" claude "${AUDIT[@]}"
+use_run gemini 0 'null,11,12,14,null,13' "{\"conversation_id\":\"s\",\"status\":\"SUCCESS\",\"response\":\"RESPONSE_BODY\",\"usage\":{$AG_USE}}" gemini "${AUDIT[@]}"
+use_run gemini-effort 0 '"low",null,null,null,null,null' '{"conversation_id":"s","status":"SUCCESS","response":"x"}' gemini "${AUDIT[@]}" --model gemini-4-neon-high --effort low
+use_run invalid-values 0 'null,null,null,null,null,null' '{"session_id":"s","result":"x","usage":{"input_tokens":true,"output_tokens":-1,"cache_read_input_tokens":1.5,"cache_creation_input_tokens":"7","output_tokens_details":[3]}}' claude "${AUDIT[@]}" --model opus --effort SECRET
+use_run partial 0 '"high",null,0,null,null,null' '{"session_id":"s","result":"x","usage":{"output_tokens":0,"output_tokens_details":null}}' claude "${AUDIT[@]}"
+use_run usage-not-an-object 0 '"high",null,null,null,null,null' '{"session_id":"s","result":"x","usage":"SECRET"}' claude "${AUDIT[@]}"
+use_run not-json 7 '"high",null,null,null,null,null' 'raw SECRET text' claude "${AUDIT[@]}"
+use_run quota 6 'null,0,0,0,null,0' '{"conversation_id":"s","status":"ERROR","error":"quota reached ERROR_BODY","usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0}}' gemini "${AUDIT[@]}"
+use_run record-only 0 '"high",null,null,null,null,null' '' claude "${AUDIT[@]}" --record-only
+[ "$(jq -c 'keys | length' "$USE_LOG" | sort -u)" = 18 ] || use_bad="$use_bad [keys]"
+! grep -Eq 'SECRET|_BODY' "$USE_LOG" || use_bad="$use_bad [text leaked]"
+if [ -z "$use_bad" ]; then
+    pass "S31.7a: telemetry records effort and token use of both CLIs, null for missing or invalid values, and no text"
+else
+    fail "S31.7a: token use is wrong:$use_bad"
+fi
+
+# S31.7b: usage totals over old and new records
+SUM_STATE="$TMP_ROOT/usage_sum"
+mkdir -p "$SUM_STATE"
+python3 -I -B - "$SUM_STATE/telemetry.jsonl" << 'PYEOF'
+import json, sys
+from datetime import datetime, timezone
+from pathlib import Path
+base = {"timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "project_hash": "0", "tier": "Tier 3",
+        "agent": "claude", "model": "opus", "prompt_id": "p/a", "exit_code": 0}
+tokens = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
+new = lambda effort, *vals, **kw: {**base, "effort": effort, **dict(zip(tokens, vals)), **kw}
+rows = [
+    base,
+    new(None, None, None, None, None, None, exit_code=7),
+    new("high", 1, 2, 3, 4, 5),
+    new("high", 10, None, 30, None, 50, exit_code=1),
+    new("high", 0, 0, 0, None, 0, exit_code=6),
+    new("high", True, -5, "9", 1.5, None),
+    new(None, 7, 7, 7, None, 7, agent="gemini", model="gemini-4-carbon-high"),
+]
+Path(sys.argv[1]).write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+PYEOF
+sum_want="$(jq -cnS '
+    def e($a; $m; $ef; $n; $f; $q; $w; $t): {agent:$a, model:$m, effort:$ef, prompt_id:"p/a", runs:$n, failed_runs:$f,
+        quota_failures:$q, runs_with_usage:$w, input_tokens:$t[0], output_tokens:$t[1], cache_read_tokens:$t[2],
+        cache_write_tokens:$t[3], thinking_tokens:$t[4]};
+    [e("claude"; "opus"; null; 2; 1; 0; 0; [0,0,0,0,0]), e("claude"; "opus"; "high"; 4; 2; 1; 3; [11,2,33,4,55]),
+     e("gemini"; "gemini-4-carbon-high"; null; 1; 0; 0; 1; [7,7,7,0,7])]')"
+sum_got="$(AI_WORKFLOW_STATE_DIR="$SUM_STATE" "$REPO_ROOT/bin/ai-workflow" metrics --json | jq -cS .usage)"
+sum_text="$(AI_WORKFLOW_STATE_DIR="$SUM_STATE" "$REPO_ROOT/bin/ai-workflow" metrics)"
+if [ "$sum_got" = "$sum_want" ] && [ "$(grep -c '^  usage ' <<< "$sum_text")" -eq 3 ] \
+    && [ "$(jq -c '[keys_unsorted[] | select(. != "usage")]' <<< "$met_json")" = '["window_days","total_tasks","malformed_lines","per_tier","dora"]' ] \
+    && [ "$(jq -c .usage <<< "$empty_json")" = '[]' ]; then
+    pass "S31.7b: metrics totals token use per agent, model, effort and prompt, over old and new records"
+else
+    fail "S31.7b: usage totals are wrong (got=$sum_got want=$sum_want text='$sum_text')"
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

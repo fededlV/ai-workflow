@@ -40,10 +40,10 @@
 - **Risk Tier:** `high (High-Risk Surface: bin/ai-delegate)`
 - **Target Modules / Files:** `bin/ai-delegate`, `bin/lib/telemetry.py`, `bin/lib/metrics.py`, `tests/test_telemetry_budgets.sh`
 - **Acceptance Criteria:**
-  - [ ] RED first: both envelopes, missing and invalid values, `--record-only`, and a log that mixes old and new records.
-  - [ ] The closed list of telemetry keys and its test name the six new fields.
+  - [x] RED first: both envelopes, missing and invalid values, `--record-only`, and a log that mixes old and new records.
+  - [x] The closed list of telemetry keys and its test name the six new fields.
 - **Verification Command:** `bash -n bin/ai-delegate && bash tests/test_telemetry_budgets.sh && bash tests/test_t2_ai_delegate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T4`: Quota check
 - **Covers Spec IDs:** `S31.3a`, `S31.3b`

@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "thinking_tokens")
 SINCE_RE = re.compile(r"^([1-9][0-9]*)d$")
 
 
@@ -150,6 +151,26 @@ def collect_incidents(project_dir: Path, cutoff: datetime) -> tuple[int, int, fl
     return total, release_caused, median_mttr
 
 
+def summarize_usage(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Total runs and tokens per agent, model, effort and prompt. Vendors count differently, so agents stay apart."""
+    groups: dict[tuple[str | None, ...], dict[str, Any]] = {}
+    for rec in records:
+        keys = {k: rec[k] if isinstance(rec.get(k), str) else None for k in ("agent", "model", "effort", "prompt_id")}
+        entry = groups.setdefault(tuple(keys.values()), {
+            **keys, "runs": 0, "failed_runs": 0, "quota_failures": 0, "runs_with_usage": 0,
+            **dict.fromkeys(TOKEN_FIELDS, 0),
+        })
+        exit_code = rec.get("exit_code", 0)
+        tokens = {f: rec[f] for f in TOKEN_FIELDS if type(rec.get(f)) is int and rec[f] >= 0}
+        entry["runs"] += 1
+        entry["failed_runs"] += exit_code != 0
+        entry["quota_failures"] += exit_code == 6
+        entry["runs_with_usage"] += bool(tokens)
+        for field, value in tokens.items():
+            entry[field] += value
+    return [groups[k] for k in sorted(groups, key=lambda k: tuple(v or "" for v in k))]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Summarize local AI-Workflow telemetry and DORA metrics.")
     parser.add_argument("--project", default="", help="Optional project directory to scope telemetry & DORA")
@@ -238,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
             "change_failure_rate": cfr,
             "mttr_hours_median": mttr_median,
         },
+        "usage": summarize_usage([rec for recs in tiers_raw.values() for rec in recs]),
     }
 
     if args.as_json:
@@ -252,6 +274,13 @@ def main(argv: list[str] | None = None) -> int:
             f"lead_time_h={d['lead_time_hours_median']}, incidents={d['incidents_counted']}, "
             f"cfr={d['change_failure_rate']}, mttr_h={d['mttr_hours_median']}"
         )
+        for u in summary["usage"]:
+            counts = ", ".join(f"{f.removesuffix('_tokens')}={u[f]}" for f in TOKEN_FIELDS)
+            print(
+                f"  usage {u['agent'] or '-'}/{u['model'] or '-'} effort={u['effort'] or '-'} "
+                f"prompt={u['prompt_id'] or '-'}: runs={u['runs']}, failed={u['failed_runs']}, "
+                f"quota={u['quota_failures']}, with_usage={u['runs_with_usage']}, tokens: {counts}"
+            )
     return 0
 
 

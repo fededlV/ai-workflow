@@ -806,6 +806,7 @@ print_compiled_cmd() {
     printf '\n'
 }
 
+USAGE_JSON=""
 record_telemetry() {
     local exit_rc="$1"
     local tel_script="$AI_WF_ROOT/bin/lib/telemetry.py"
@@ -821,6 +822,8 @@ record_telemetry() {
         --model "${MODEL:-default}" \
         --prompt-id "$PROMPT_ID" \
         --findings "$FINDINGS_COUNT" \
+        --effort="$EFFORT" \
+        --usage="$USAGE_JSON" \
         --exit-code "$exit_rc" || true
 }
 
@@ -846,6 +849,10 @@ EXTRACTED_TEXT="$(printf '%s' "$RAW_OUT" | jq -r '.result // .response // .text 
 EXTRACTED_STATUS="$(printf '%s' "$RAW_OUT" | jq -r '.status // empty' 2>/dev/null || true)"
 EXTRACTED_ERROR="$(printf '%s' "$RAW_OUT" | jq -r 'if .error == null or .error == "" then "none" elif (.error | type) == "string" then .error else (.error | tojson) end' 2>/dev/null | tr '\r\n' '  ' | tr -d '\000-\037' || true)"
 EXTRACTED_ERROR="${EXTRACTED_ERROR:-none}"
+# Only the counts that telemetry stores; telemetry.py validates them.
+USAGE_JSON="$(printf '%s' "$RAW_OUT" | jq -cs 'if length == 1 then .[0].usage | objects | {input_tokens, output_tokens,
+    cache_read_tokens, cache_write_tokens, thinking_tokens, cache_read_input_tokens, cache_creation_input_tokens,
+    output_tokens_details: {thinking_tokens: (.output_tokens_details | if type == "object" then .thinking_tokens else null end)}} else empty end' 2>/dev/null || true)"
 
 # The reported error, on one line, when the envelope says that the agent's quota is used up; otherwise empty.
 QUOTA_ERROR="$(printf '%s' "$RAW_OUT" | jq -rs --arg agent "$AGENT" '

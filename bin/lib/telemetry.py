@@ -29,7 +29,28 @@ ALLOWED_KEYS = frozenset({
     "verifier_findings",
     "escaped_defect",
     "exit_code",
+    "effort",
+    "input_tokens",
+    "output_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+    "thinking_tokens",
 })
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+# Path of each token count inside the CLI's usage object. agy uses the same names as the log.
+TOKEN_PATHS: dict[str, tuple[str, ...]] = {
+    "input_tokens": ("input_tokens",),
+    "output_tokens": ("output_tokens",),
+    "cache_read_tokens": ("cache_read_tokens",),
+    "cache_write_tokens": ("cache_write_tokens",),
+    "thinking_tokens": ("thinking_tokens",),
+}
+CLAUDE_TOKEN_PATHS: dict[str, tuple[str, ...]] = {
+    **TOKEN_PATHS,
+    "cache_read_tokens": ("cache_read_input_tokens",),
+    "cache_write_tokens": ("cache_creation_input_tokens",),
+    "thinking_tokens": ("output_tokens_details", "thinking_tokens"),
+}
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._/-]{1,128}$")
 TIER_MAP = {"1": "Tier 1", "2": "Tier 2", "3": "Tier 3", "Tier 1": "Tier 1", "Tier 2": "Tier 2", "Tier 3": "Tier 3"}
 
@@ -91,6 +112,21 @@ def parse_iso_utc(ts: str) -> datetime | None:
         return None
 
 
+def token_counts(agent: str, raw_usage: str) -> dict[str, int | None]:
+    """Return the token counts of a usage object; a missing or invalid count is None."""
+    try:
+        usage = json.loads(raw_usage)
+    except ValueError:
+        usage = None
+    counts: dict[str, int | None] = {}
+    for field, path in (CLAUDE_TOKEN_PATHS if agent == "claude" else TOKEN_PATHS).items():
+        value = usage
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        counts[field] = value if type(value) is int and value >= 0 else None
+    return counts
+
+
 def build_record(args: argparse.Namespace) -> dict[str, Any]:
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     tier_val = TIER_MAP.get(args.tier.strip(), None) if args.tier else None
@@ -110,6 +146,8 @@ def build_record(args: argparse.Namespace) -> dict[str, Any]:
         "verifier_findings": findings_val,
         "escaped_defect": bool(args.escaped_defect),
         "exit_code": int(args.exit_code),
+        "effort": args.effort if args.effort in EFFORTS else None,
+        **token_counts(args.agent, args.usage),
     }
     # Enforce strict closed allowlist
     return {k: rec[k] for k in sorted(ALLOWED_KEYS)}
@@ -172,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--findings", default="")
     parser.add_argument("--escaped-defect", action="store_true")
     parser.add_argument("--exit-code", type=int, default=0)
+    parser.add_argument("--effort", default="")
+    parser.add_argument("--usage", default="", help="JSON usage object of the CLI's envelope")
     args = parser.parse_args(argv)
 
     try:
