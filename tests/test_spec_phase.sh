@@ -140,6 +140,34 @@ fixture Build Draft; phase demo Build
 check "S26.5a: the same phase is a no-op" \
     test "$RC:$OUT:$(cmp "$TMP/before" "$D/handoff.md" && echo same)" = "0:PHASE demo: Build (unchanged):same"
 
+# --- S31.5: receipts from the author's own vendor ---
+noted() { # noted <kind> <from> <to> : moved, with only the note on stderr
+    [ "$ERR" = "NOTE: same-vendor $1" ] && ERR="" && moved "$2" "$3"
+}
+confirm_receipt() { jq '.same_vendor_confirmed = "2026-12-29T00:00:00Z"' "$STATE/audit.json" > "$TMP/c.json" && cp "$TMP/c.json" "$STATE/audit.json"; }
+for pair in claude:claude antigravity:gemini; do # author:reviewer
+    own() { fixture "$1" Approved "${3:-3}"; sed -i "s/\`claude\`/\`${pair%:*}\`/" "$D/handoff.md"; receipt $2 "${pair#*:}"; }
+    own Challenge "challenge READY"; phase demo Build
+    check "S31.5a: a same-vendor READY allows Build with a note (author ${pair%:*})" noted challenge Challenge Build
+    own Verify "audit PASS" 2; phase demo Complete
+    check "S31.5b: a same-vendor Tier 2 PASS allows Complete with a note (author ${pair%:*})" noted audit Verify Complete
+    own Verify "audit PASS"; phase demo Complete
+    check "S31.5b: an unconfirmed Tier 3 PASS is refused and names the command (author ${pair%:*})" \
+        refused "ai-workflow review confirm demo --force-same-vendor"
+    confirm_receipt; phase demo Complete
+    check "S31.5b: a confirmed Tier 3 PASS allows Complete with a note (author ${pair%:*})" noted audit Verify Complete
+    own Verify "audit PASS"; confirm_receipt; printf 'more\n' >> app.txt; phase demo Complete
+    check "S31.5b: a confirmed but stale PASS is refused (author ${pair%:*})" refused "stale"
+    own Verify "audit FAIL"; confirm_receipt; phase demo Complete
+    check "S31.5b: FAIL is refused, confirmed or not (author ${pair%:*})" refused "FAIL"
+done
+fixture Verify Approved; receipt audit PASS claude; "$AI_WF" review confirm demo --force-same-vendor >/dev/null 2>&1 || true
+phase demo Complete
+check "S31.5b: the command in the refusal unblocks Complete" noted audit Verify Complete
+fixture Challenge Approved; receipt challenge READY
+jq 'del(.reviewer)' "$STATE/challenge.json" > "$TMP/c.json" && cp "$TMP/c.json" "$STATE/challenge.json"; phase demo Build
+check "S31.5e: receipts without the newer fields stay valid" moved Challenge Build
+
 # --- S26.5b refused ---
 no() { check "S26.5b: $1" refused "$2"; }
 fixture Align/Specify Draft; sed -i '/Then:/d' "$D/spec.md"; phase demo Challenge; no "lint findings block Challenge" "spec lint"
@@ -154,7 +182,6 @@ fixture Challenge Approved; phase demo Build; no "a missing challenge blocks Bui
 fixture Challenge Approved; receipt challenge READY; printf '\nedit\n' >> "$D/tasks.md"; phase demo Build
 no "a stale challenge blocks Build" "stale"
 fixture Challenge Approved; receipt challenge NOT_READY; phase demo Build; no "NOT_READY blocks Build" "NOT_READY"
-fixture Challenge Approved; receipt challenge READY claude; phase demo Build; no "a same-vendor challenge blocks Build" "same vendor"
 fixture Build Approved; phase demo Verify; no "a pending task blocks Verify" "T1"
 fixture Build Approved; sed -i '7s/.*/- **Status:** `[!] blocked`/' "$D/tasks.md"; phase demo Verify; no "a blocked task blocks Verify" "T1"
 fixture Build Approved; tasks_done; printf '\n### `T3`: No status\n' >> "$D/tasks.md"; phase demo Verify
@@ -164,7 +191,6 @@ fixture Build Draft; tasks_done; phase demo Verify; no "Verify needs Approved" "
 fixture Verify Approved; phase demo Complete; no "a missing audit blocks Complete" "no audit receipt"
 fixture Verify Approved; receipt audit PASS; printf 'more\n' >> app.txt; phase demo Complete; no "a stale audit blocks Complete" "stale"
 fixture Verify Approved; receipt audit FAIL; phase demo Complete; no "FAIL blocks Complete" "FAIL"
-fixture Verify Approved; receipt audit PASS claude; phase demo Complete; no "a same-vendor audit blocks Complete" "same vendor"
 fixture Verify Draft; receipt audit PASS; phase demo Complete; no "Complete needs Approved" "Status: Approved"
 fixture Verify Approved; receipt audit PASS; sed -i "s/\`$SHA\`/\`deadbeef\`/" "$D/spec.md"; phase demo Complete
 no "an unresolvable baseline blocks Complete" "cannot compute the current audit content: "
@@ -181,6 +207,8 @@ phase ../demo Build; check "S26.5c: an invalid slug exits 2" bad_usage
 fixture Building Approved; phase demo Verify; check "S26.5c: an unknown current phase exits 2" bad_usage
 help="$("$AI_WF" help)"
 check "S26.5c: help lists both commands" test "$(grep -cE '^    spec (lint|phase) ' <<< "$help")" -eq 2
+check "S31.4a/S31.5c: help lists --reviewer auto and review confirm" \
+    test "$(grep -c -- '--reviewer <auto|gemini|agy|claude>' <<< "$help"):$(grep -c 'review confirm <slug> --force-same-vendor' <<< "$help"):$(grep -c 'Run the cross-vendor' <<< "$help" || true)" = 2:1:0
 for args in "" bogus; do
     # shellcheck disable=SC2086
     RC=0; OUT="$("$AI_WF" spec $args 2>"$TMP/err")" || RC=$?; ERR="$(cat "$TMP/err")"

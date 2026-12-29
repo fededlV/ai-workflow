@@ -89,9 +89,9 @@
 - **Risk Tier:** `high (High-Risk Surface: bin/ai-workflow)`
 - **Target Modules / Files:** `bin/lib/spec_tools.py`, `bin/ai-workflow` (help text for `--reviewer auto` and `review confirm`), `tests/test_spec_phase.sh`
 - **Acceptance Criteria:**
-  - [ ] RED first: both tiers, both authors, confirmed and unconfirmed. The two assertions that expect `same vendor` refusals are updated.
+  - [x] RED first: both tiers, both authors, confirmed and unconfirmed. The two assertions that expect `same vendor` refusals are updated.
 - **Verification Command:** `bash -n bin/ai-workflow && bash tests/test_spec_phase.sh && bash tests/test_spec_lint.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T8`: Rules, documentation and offline regression
 - **Covers Spec IDs:** `S31.8a`, `S31.8b`

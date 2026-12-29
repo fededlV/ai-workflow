@@ -256,29 +256,32 @@ def require_status(spec: rr.Spec, status: str) -> None:
         raise PhaseRefused(f"the spec needs Status: {status} (found {spec.status or 'none'})")
 
 
-def require_author(spec: rr.Spec) -> str:
-    """Return the reviewer from the other vendor."""
+def require_author(spec: rr.Spec) -> None:
     if spec.author_agent not in rr.OPPOSITE:
         raise PhaseRefused(f"Author Agent in handoff.md must be one of {', '.join(rr.OPPOSITE)}")
-    return rr.OPPOSITE[spec.author_agent]
 
 
-def require_receipt(spec: rr.Spec, kind: str) -> None:
-    """Refuse unless the receipt passed, came from the other vendor and matches the current content."""
-    reviewer = require_author(spec)
+def require_receipt(spec: rr.Spec, kind: str) -> str:
+    """Refuse unless the receipt passed and matches the current content. Return a note for a same-vendor review.
+
+    A same-vendor audit of a Tier 3 spec also needs the human's confirmation.
+    """
+    require_author(spec)
     receipt, corrupt = rr.read_receipt(spec, kind)
     if receipt is None:
         raise PhaseRefused(f"the {kind} receipt is corrupt" if corrupt else f"there is no {kind} receipt")
     if receipt.verdict != rr.PASSING[kind]:
         raise PhaseRefused(f"the {kind} verdict is {receipt.verdict}, not {rr.PASSING[kind]}")
-    if receipt.reviewer != reviewer:
-        raise PhaseRefused(f"the {kind} reviewer {receipt.reviewer} is from the same vendor as the author")
     try:
         current = rr.content_hash(spec, kind)
     except (rr.ReviewError, OSError) as exc:
         raise PhaseRefused(f"cannot compute the current {kind} content: {exc}") from None
     if receipt.content_sha256 != current:
         raise PhaseRefused(f"the {kind} receipt is stale; run the {kind} again")
+    status = rr.vendor_status(spec, kind, receipt)
+    if status == rr.UNCONFIRMED:
+        raise PhaseRefused(f"the {kind} is from the author's own vendor; the human must run {rr.confirm_command(spec)}")
+    return "" if status == rr.OTHER_VENDOR else f"NOTE: same-vendor {kind}"
 
 
 def require_tasks_done(spec: rr.Spec) -> None:
@@ -292,7 +295,8 @@ def require_tasks_done(spec: rr.Spec) -> None:
         raise PhaseRefused(f"unfinished tasks: {', '.join(unfinished)}")
 
 
-def check_transition(spec: rr.Spec, current: str, target: str) -> None:
+def check_transition(spec: rr.Spec, current: str, target: str) -> str:
+    """Refuse a transition whose preconditions are not met. Return a note to print once it is done, or ""."""
     match (current, target):
         case ("Align/Specify", "Challenge"):
             require_author(spec)
@@ -302,17 +306,18 @@ def check_transition(spec: rr.Spec, current: str, target: str) -> None:
             require_lint(spec)
             require_status(spec, "Approved")
             if spec.tier == "3":
-                require_receipt(spec, "challenge")
+                return require_receipt(spec, "challenge")
         case ("Build", "Verify"):
             require_status(spec, "Approved")
             require_tasks_done(spec)
         case ("Verify", "Complete"):
             require_status(spec, "Approved")
-            require_receipt(spec, "audit")
+            return require_receipt(spec, "audit")
         case ("Challenge", "Align/Specify") | ("Verify", "Build"):
             pass
         case _:
             raise PhaseRefused(f"{current} -> {target} is not allowed")
+    return ""
 
 
 def cmd_phase(spec: rr.Spec, target: str) -> int:
@@ -324,7 +329,7 @@ def cmd_phase(spec: rr.Spec, target: str) -> int:
         print(f"PHASE {spec.slug}: {target} (unchanged)")
         return 0
     try:
-        check_transition(spec, current, target)
+        note = check_transition(spec, current, target)
     except PhaseRefused as exc:
         print("PHASE_REFUSED: " + " ".join(str(exc).split()), file=sys.stderr)
         return 1
@@ -334,6 +339,8 @@ def cmd_phase(spec: rr.Spec, target: str) -> int:
     data = re.sub(line, f"- **Current Phase:** `{target}`".encode(), path.read_bytes(), count=1)
     rr.atomic_write(path, data, path.stat().st_mode & 0o777)
     print(f"PHASE {spec.slug}: {current} -> {target}")
+    if note:
+        print(note, file=sys.stderr)
     return 0
 
 
