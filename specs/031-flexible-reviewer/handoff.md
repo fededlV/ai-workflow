@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/031-flexible-reviewer/spec.md`
 - **Tasks:** `specs/031-flexible-reviewer/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-29`
 
