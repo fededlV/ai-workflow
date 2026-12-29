@@ -12,7 +12,7 @@ Use this skill at the start of any non-trivial feature, architectural change, or
 Inspect the repository's `AGENTS.md` (`## High-Risk Surfaces`) and classify the request deterministically:
 - **Tier 1 (Fast Track):** Contained local fix (`<= 100` changed lines), zero high-risk surfaces touched, and resumable from the diff alone. Proceed inline with local test/lint verification.
 - **Tier 2 (Feature):** Multi-step behavior change not touching high-risk surfaces. Author `specs/<change>/{spec.md,tasks.md,handoff.md}` (`Status: Draft`) and obtain explicit human `Status: Approved` before building.
-- **Tier 3 (Critical):** Touches any path or domain in `## High-Risk Surfaces`. Require flagship specification, a cross-vendor **Spec-Challenge** (`architect/spec-challenge`) prior to human approval, and mandatory cross-vendor adversarial verification post-build.
+- **Tier 3 (Critical):** Touches any path or domain in `## High-Risk Surfaces`. Require flagship specification, a **Spec-Challenge** (`architect/spec-challenge`) prior to human approval, and mandatory adversarial verification post-build.
 
 ## 2. Specification Authoring Rules
 
@@ -20,7 +20,7 @@ Inspect the repository's `AGENTS.md` (`## High-Risk Surfaces`) and classify the 
 2. Express every acceptance criterion (`S#`) as falsifiable `Given / When / Then` assertions with exact exit codes, outputs, or persisted state.
 3. Slice `tasks.md` bottom-up into reviewable vertical commits (`<= 400` authored changed lines each) with explicit verification commands and risk tiers.
 4. Record architectural tradeoffs in `docs/adr/NNNN-<slug>.md` using `architect/adr-draft`.
-5. **Spec-Challenge (Tier 3):** Set `Author Agent` in `handoff.md` to the agent that writes the spec (`claude` or `antigravity`). When the draft is complete, run `ai-workflow spec lint <slug>` until it prints `LINT_OK`, move the phase with `ai-workflow spec phase <slug> Challenge`, and run `ai-workflow review challenge <slug>` with the reviewer from the other vendor: `--reviewer gemini` from Claude Code, `--reviewer claude` from Antigravity. Address the findings and re-run it in the same turn until `READY`; after 3 failed rounds, ask the human.
+5. **Spec-Challenge (Tier 3):** Set `Author Agent` in `handoff.md` to the agent that writes the spec (`claude` or `antigravity`). When the draft is complete, run `ai-workflow spec lint <slug>` until it prints `LINT_OK`, move the phase with `ai-workflow spec phase <slug> Challenge`, and run `ai-workflow review challenge <slug> --reviewer auto`. Address the findings and re-run it in the same turn until `READY`; after 3 failed rounds, ask the human.
 6. **Approval Stop Gate:** Leave `Status: Draft` until the human explicitly approves; never self-approve a specification. After approval, run `ai-workflow spec phase <slug> Build` and build with `sdlc-orchestrator`.
 
 ## 3. Brownfield Entry-Mode Routing

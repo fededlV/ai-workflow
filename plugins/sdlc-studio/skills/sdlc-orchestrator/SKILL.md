@@ -9,7 +9,7 @@ Use this skill to build a Tier 2 or Tier 3 spec that has `Status: Approved`. Tie
 
 ## 1. Role
 
-- Set `Author Agent` in `handoff.md` to the agent that writes the code (`claude` or `antigravity`). It decides which vendor reviews the work.
+- Set `Author Agent` in `handoff.md` to the agent that writes the code (`claude` or `antigravity`). Reviews prefer the vendor that did not write it.
 - Own `tasks.md`, `handoff.md`, commits and reviews. Edit them yourself, so that the `Stop` gate knows which session owns the spec.
 - Keep the main context small: read the parts of a file you need, and never paste whole files or the logs of passing tests.
 
@@ -34,7 +34,7 @@ Check the diff and run the verification command before you accept a report.
 1. Take the next task that is not done, `blocked` or `human-only`. Commit each slice locally and mark it `[x] done`.
 2. Continue with the next task without asking for permission. If the user asks to pause or asks something else, answer and stop.
 3. When only `human-only` tasks remain, commit the final `tasks.md` **before** you run `ai-workflow spec phase <slug> Verify`. A later edit makes the audit stale.
-4. Run `ai-workflow review audit <slug> --run-verify` with the reviewer from the other vendor. When the project's commands cannot run in this checkout, pass their output from another run with `--evidence <file>`. Fix the findings and repeat until `PASS`, then run `ai-workflow spec phase <slug> Complete`.
+4. Run `ai-workflow review audit <slug> --run-verify --reviewer auto`. When the project's commands cannot run in this checkout, pass their output from another run with `--evidence <file>`. Fix the findings and repeat until `PASS`, then run `ai-workflow spec phase <slug> Complete`.
 
 ## 4. Human Stop Gates
 
@@ -43,7 +43,7 @@ Stop and ask only for these:
 1. Approval of the spec, after the Spec-Challenge returns `READY`.
 2. Three failed review rounds in a row.
 3. A real blocker or an open product question. Mark the task `blocked`.
-4. Tasks with `Route: human-only`, including patches to protected files.
+4. Tasks with `Route: human-only`, including patches to protected files, and `ai-workflow review confirm` after a Tier 3 audit by the author's vendor.
 5. `git push`, pull requests and destructive operations.
 
 After approval, suggest a fresh session or `/compact` before the build starts.

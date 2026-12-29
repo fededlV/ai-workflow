@@ -85,7 +85,8 @@ Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
 | `ai-workflow new-spec <slug> [--type feature\|refactor\|audit\|migration\|incident\|deprecation]` | Scaffold `specs/<slug>/{spec.md,tasks.md,handoff.md}` |
 | `ai-workflow spec lint <slug> [--json]` | Check the structure of a spec, its task coverage and its handoff without an LLM |
 | `ai-workflow spec phase <slug> <Phase>` | Move `Current Phase` when its preconditions are met (lint, approval, finished tasks, current receipts) |
-| `ai-workflow review <challenge\|audit\|status> <slug> [--reviewer gemini\|claude]` | Run the cross-vendor Spec-Challenge or adversarial audit, or check whether their receipts are current |
+| `ai-workflow review <challenge\|audit\|status> <slug> [--reviewer auto\|gemini\|claude]` | Run the Spec-Challenge or adversarial audit, or check whether their receipts are current |
+| `ai-workflow review confirm <slug> --force-same-vendor` | Accept a Tier 3 audit made by the author's own vendor (human only) |
 | `ai-workflow review audit <slug> --run-verify [--evidence <file>]` | Audit with evidence that the runner captures itself: the commands of `AGENTS.md` at the Baseline Commit |
 | `ai-workflow memory save --topic <key> --title <title> [--type <type>]` | Save stdin to Engram when Claude Code auto mode refuses `mem_save` |
 | `ai-workflow status [path]` | Inspect manifest, packs, and active specifications |
@@ -107,7 +108,7 @@ Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
   - `Verify` (Tier 2/3, `Approved`): `ai-workflow review audit <slug> --run-verify`, or `--evidence <file>` when the commands cannot run in the checkout, with fixes until `PASS`.
   - `Complete`: requires an audit with `PASS`.
   - No reviewer is called while `spec lint` or a verification command fails (exit `8`). Each command may run for `AI_WORKFLOW_VERIFY_TIMEOUT` seconds (default `1800`).
-  - The reviewer is the vendor that is not the `Author Agent` in `handoff.md`.
+  - The reviewer is the vendor that is not the `Author Agent` in `handoff.md`, or the author's own vendor when the first has no quota (`--reviewer auto`, the default). A Tier 3 audit by the author's own vendor cannot close the spec until you run `ai-workflow review confirm <slug> --force-same-vendor`.
   - Build and fix requests go only to the session that last edited the spec files. A turn ends when nothing changed, after 8 continuations, or after 3 failed rounds, and you can always ask the agent to pause.
   - Reviews send the spec and its diff to the reviewer (Gemini or Claude) after a secret scan. Human approval is never automated. Set `Review Gate: manual` to opt a spec out, or set `AI_WORKFLOW_REVIEW_GATE=off` to disable the hook.
 - **Automatic Engram saves:** Each review verdict and each completed spec is saved to the repository's Engram project. Claude is also reminded once per session when it commits without saving anything. Set `AI_WORKFLOW_ENGRAM=off` to disable both.

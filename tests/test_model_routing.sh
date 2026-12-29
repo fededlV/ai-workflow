@@ -620,5 +620,45 @@ else
     fail "S29.3a/S29.3b: prompt/docs/skill sync mismatch (rc=$s29_sync_rc, err='$(cat "$s29_sync_err")')"
 fi
 
+# --- S31.8: no rule calls a review by the other vendor mandatory ---
+set +e
+s31_out="$(python3 -B - "$REPO_ROOT" 2>&1 << 'PYEOF'
+import re, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+skills = [f"plugins/sdlc-studio/skills/sdlc-{name}/SKILL.md"
+          for name in ("model-router", "orchestrator", "intake-and-spec", "tdd-builder")]
+files = ["GLOBAL_RULES.md", "rules/GEMINI.md", "rules/claude-workflow-block.md", "GLOSSARY.md",
+         "templates/GLOSSARY.md", "templates/GEMINI.md", *skills]
+text = {name: re.sub(r"\s+", " ", (root / name).read_text(encoding="utf-8")) for name in files}
+mandatory = re.compile(r"(cross|opposite|other)[- ]vendor|cross(ing)? vendors?|(from|by) the other vendor|<other vendor>", re.I)
+errors = [f"{name}: {match.group(0)!r}" for name in files if (match := mandatory.search(text[name]))]
+errors += [f"{name}: fixed reviewer" for name in skills if re.search(r"--reviewer (?!auto\b)", text[name])]
+for name in ("GLOBAL_RULES.md", skills[0]):
+    for token in ("vendor that is not the author", "no quota", "same-vendor Tier 3 audit", "human"):
+        if token not in text[name]:
+            errors.append(f"{name}: missing {token!r}")
+for token in ("(`Gemini 4 Carbon` `medium` / `Opus 5.6` `medium`)", "(`Gemini 4 Carbon` `high` / `Opus 5.6` `high`)",
+              "`Gemini 4 Neon` `high` / `Sonnet 5.6` `high`"):
+    if token not in text[skills[0]]:
+        errors.append(f"{skills[0]}: missing {token!r}")
+adr = root / "docs/adr/0013-flexible-reviewer.md"
+adr_text = adr.read_text(encoding="utf-8") if adr.is_file() else ""
+for token in ("ADR 0008", "## Decision", "## Alternatives Considered", "independence"):
+    if token not in adr_text:
+        errors.append(f"{adr.name}: missing {token!r}")
+print("\n".join(errors))
+sys.exit(bool(errors))
+PYEOF
+)"
+s31_rc=$?
+set -e
+if [ "$s31_rc" -eq 0 ]; then
+    pass "S31.8a/S31.8b: the rules prefer the other vendor without requiring it, and ADR 0013 records why"
+else
+    fail "S31.8a/S31.8b: rules or ADR out of date: $s31_out"
+fi
+
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

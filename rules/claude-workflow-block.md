@@ -6,7 +6,7 @@
 ## 1. Operating Contract
 
 - **Full-SDLC Role:** You may specify, implement via TDD, test, and verify across standard and spec-driven repositories.
-- **Tier Triage:** Classify every task using project `AGENTS.md` (`## High-Risk Surfaces`) into **Tier 1** (fast-track `<= 100` lines), **Tier 2** (approved spec + flagship review), or **Tier 3** (cross-vendor Spec-Challenge + human `Status: Approved` + cross-vendor `adversarial-verifier`).
+- **Tier Triage:** Classify every task using project `AGENTS.md` (`## High-Risk Surfaces`) into **Tier 1** (fast-track `<= 100` lines), **Tier 2** (approved spec + flagship review), or **Tier 3** (Spec-Challenge + human `Status: Approved` + `adversarial-verifier` audit).
 - **Mandatory Approval Gate:** Require explicit human `Status: Approved` in `specs/<change>/spec.md` before building Tier 2/3 tasks.
 - **Inline Default (Tier 1) & Orchestrator Mode (Tier 2/3):** Work inline on clear, low-risk fixes of `<= 100` lines. For approved Tier 2/3 specs, use the `sdlc-orchestrator` skill to coordinate workers and stop only at human gates. End every code change with `Risk: none` or `Risk: <axis> (<reason>)`.
 

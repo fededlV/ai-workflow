@@ -4,6 +4,12 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **Flexible reviewer (`specs/031`):**
+  - `ai-workflow review challenge|audit --reviewer auto`, now the default, prefers the vendor that is not the author and switches to the author's vendor when the first has no quota. A named reviewer is never replaced.
+  - `spec phase` accepts same-vendor receipts with a `NOTE:` line. A Tier 3 audit by the author's vendor needs `ai-workflow review confirm <slug> --force-same-vendor`, which the tool guard leaves to the human.
+  - `ai-delegate` exits `6` when the agent has no quota left. `bin/lib/quota.py` reads the remaining Gemini quota without tokens.
+  - `prompt_routes` in `policies/model-routing.json`: Spec-Challenges use `Gemini 4 Neon` `high` or `Sonnet 5.6` `high`. Tier 2 audits use `medium` effort.
+  - Telemetry records effort and token counts per run, and `ai-workflow metrics` adds them up by agent, model, effort and prompt.
 - **Third-party framework resilience (`specs/027`):**
   - `policies/tool-contracts.json` records the minimum and last tested version of `claude`, `agy`, `engram`, `gentle-ai` and `codebase-memory-mcp`, and the flags and output we rely on. `policies/ownership.json` records who owns each shared path in `$HOME` and which vendor files we edited on purpose.
   - `ai-workflow compat [--tool <name>] [--live] [--json]` checks the installed tools in a throwaway `HOME`, without tokens. `--live` adds one model call per agent. Exit codes: `0` pass, `1` fail, `2` usage or policy error, `3` warnings only.
