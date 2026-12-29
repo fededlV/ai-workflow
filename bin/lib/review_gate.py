@@ -191,17 +191,24 @@ def owns(spec: rr.Spec, agent: str, session: str) -> bool:
     return bool(session) and owner.get("agent") == agent and owner.get("session_sha256") == sha256(session)
 
 
-def expected_reviewer(spec: rr.Spec, agent: str) -> str:
-    """Return the reviewer from the vendor that did not write the content. Without an author, agent is the author."""
+def check_author(spec: rr.Spec) -> None:
+    """Raise when Author Agent is not valid, and warn when it looks stale. An unset author is allowed."""
     author = spec.author_agent
     if not author:
-        return rr.OPPOSITE[agent]
+        return
     if author not in rr.OPPOSITE:
         raise rr.ReviewError(f"Author Agent in handoff.md must be claude or antigravity, not {author!r}")
     owner = read_owner(spec).get("agent")
     if owner and owner != author:
         warn(f"{spec.slug}: Author Agent is {author}, but {owner} last edited the spec; update handoff.md if it is stale")
-    return rr.OPPOSITE[author]
+
+
+def warn_unconfirmed(spec: rr.Spec, receipt: rr.Receipt | None) -> None:
+    if receipt and receipt.verdict == "PASS" and rr.vendor_status(spec, "audit", receipt) == rr.UNCONFIRMED:
+        warn(
+            f"{spec.slug}: the audit passed, but its reviewer is from the author's own vendor; the human must confirm it "
+            f"with `{rr.confirm_command(spec)}`"
+        )
 
 
 def audit_passed(spec: rr.Spec) -> bool:
@@ -244,7 +251,7 @@ def build_gate(spec: rr.Spec) -> Gate | None:
         "build-to-verify",
         head,
         f"Every task of spec {spec.slug} that an agent can do is finished. Commit the final tasks.md, run "
-        f"`ai-workflow spec phase {spec.slug} Verify`, and get the cross-vendor audit. "
+        f"`ai-workflow spec phase {spec.slug} Verify`, and get the audit with `--reviewer auto`. "
         f"{PAUSE}",
     )
 
@@ -260,7 +267,7 @@ def fix_gate(spec: rr.Spec, kind: str, receipt: rr.Receipt) -> Gate:
         f"{kind}-fix",
         f"{receipt.content_sha256}:{receipt.round}",
         f"The last {kind} of spec {spec.slug} returned {receipt.verdict} (failed round {receipt.failed_rounds} of "
-        f"{rr.MAX_FAILED_ROUNDS}). {work} with `--reviewer {receipt.reviewer}` until it returns {rr.PASSING[kind]}. "
+        f"{rr.MAX_FAILED_ROUNDS}). {work} with `--reviewer auto` until it returns {rr.PASSING[kind]}. "
         f"{PAUSE}",
     )
 
@@ -284,25 +291,27 @@ def due_gate(spec: rr.Spec, agent: str, session: str) -> Gate | None:
         return None
     if rr.is_locked(spec, kind):
         return None
-    if spec.phase == "Complete" and audit_passed(spec):
-        return None
     receipt, _ = rr.read_receipt(spec, kind)
+    if spec.phase == "Complete" and audit_passed(spec):
+        warn_unconfirmed(spec, receipt)
+        return None
     if receipt and receipt.failed_rounds >= rr.MAX_FAILED_ROUNDS:
         raise rr.ReviewError(f"{kind} round limit reached; the human decides how to proceed")
-    reviewer = expected_reviewer(spec, agent)
+    check_author(spec)
     if spec.phase == "Complete":
         return Gate(
             spec.slug,
             "complete-unverified",
             spec.slug,
-            f"Spec {spec.slug} is marked Complete, but its {reviewer.capitalize()} audit has not passed. Set Current Phase to Verify "
-            f"in specs/{spec.slug}/handoff.md, fix any findings, and finish the audit.",
+            f"Spec {spec.slug} is marked Complete, but its audit has not passed. Set Current Phase to Verify "
+            f"in specs/{spec.slug}/handoff.md, fix any findings, and finish the audit with `--reviewer auto`.",
         )
     current = rr.content_hash(spec, kind)
-    if receipt and receipt.reviewer == reviewer and receipt.content_sha256 == current:
-        if receipt.verdict == rr.PASSING[kind] or not owns(spec, agent, session):
+    if receipt and receipt.content_sha256 == current:  # from either vendor
+        if receipt.verdict == rr.PASSING[kind]:
+            warn_unconfirmed(spec, receipt)
             return None
-        return fix_gate(spec, kind, receipt)
+        return fix_gate(spec, kind, receipt) if owns(spec, agent, session) else None
     failure = rr.failure_marker(spec, kind)
     if failure.exists() and 0 <= time.time() - failure.stat().st_mtime < OUTAGE_PAUSE:
         raise rr.ReviewError(f"the last {kind} attempt ended without a verdict; not asking again for up to one hour")
@@ -312,15 +321,15 @@ def due_gate(spec: rr.Spec, agent: str, session: str) -> Gate | None:
             "challenge-run",
             current,
             f"Spec {spec.slug} is ready for its Spec-Challenge and has no review of its current content. Run "
-            f"`ai-workflow review challenge {spec.slug} --reviewer {reviewer}` from the repository (it can take several "
+            f"`ai-workflow review challenge {spec.slug} --reviewer auto` from the repository (it can take several "
             "minutes; run it in the background). Then address the findings and re-run it until READY. Do not change Status: approval is human.",
         )
     return Gate(
         spec.slug,
         "audit-run",
         current,
-        f"Spec {spec.slug} is in Verify and its current changes have no {reviewer.capitalize()} audit. Run "
-        f"`ai-workflow review audit {spec.slug} --run-verify --reviewer {reviewer}` (it can take several minutes; run it "
+        f"Spec {spec.slug} is in Verify and its current changes have no audit. Run "
+        f"`ai-workflow review audit {spec.slug} --run-verify --reviewer auto` (it can take several minutes; run it "
         "in the background). If the project's commands cannot run in this checkout, add or use `--evidence <file>` with "
         "their output in a file created with `mktemp` outside the repository. Then address the findings and re-run it until PASS.",
     )
@@ -341,7 +350,7 @@ def save_closure(spec: rr.Spec, deadline: float) -> bool:
     if (spec.status, spec.phase) != ("Approved", "Complete") or marker.exists() or not engram_sync.enabled():
         return False
     receipt, _ = rr.read_receipt(spec, "audit")
-    if receipt is None or receipt.verdict != "PASS":
+    if receipt is None or receipt.verdict != "PASS" or rr.vendor_status(spec, "audit", receipt) == rr.UNCONFIRMED:
         return False
     objective = section(spec.spec_text, "Objective") or section(spec.spec_text, "")
     rows = [line for line in section(spec.handoff_text, "Durable Decisions").splitlines() if line.startswith("|")]

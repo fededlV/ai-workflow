@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-vendor review runner with content-bound receipts and structured verdicts (Specs 021, 022 and 026)."""
+"""Review runner with content-bound receipts, structured verdicts and reviewer failover (Specs 021, 022, 026 and 031)."""
 
 from __future__ import annotations
 
@@ -35,6 +35,8 @@ PASSING = {"challenge": "READY", "audit": "PASS"}
 VERDICTS = {"challenge": ("READY", "NOT_READY"), "audit": ("PASS", "FAIL")}
 REVIEWERS = {"gemini": "gemini", "agy": "gemini", "claude": "claude"}  # accepted name -> reviewer
 OPPOSITE = {"claude": "gemini", "antigravity": "claude"}  # authoring agent -> reviewer from the other vendor
+AUTO = "auto"  # prefer the other vendor, and switch when a quota is used up
+OTHER_VENDOR, OWN_VENDOR, UNCONFIRMED = "other-vendor", "own-vendor", "unconfirmed"  # see vendor_status
 EVIDENCE_SOURCES = ("runner", "parent", "runner+parent")
 MAX_FAILED_ROUNDS = 3
 VERIFY_LABELS = ("Test (All)", "Typecheck", "Lint", "Build")  # `- **<label>:** `<command>`` bullets in AGENTS.md
@@ -51,6 +53,10 @@ class ReviewError(Exception):
     def __init__(self, message: str, code: int = 2) -> None:
         super().__init__(message)
         self.code = code
+
+
+class QuotaExhausted(Exception):
+    """The called reviewer has no quota left; carries the reported error."""
 
 
 def run_git(cwd: Path, *args: str, env: dict[str, str] | None = None) -> bytes:
@@ -154,20 +160,29 @@ class Spec:
         return rows
 
 
-def resolve_reviewer(spec: Spec, flag: str) -> str:
-    """Use the first source that has a value. Later sources are not even validated."""
-    for source, value, names in (
-        ("--reviewer", flag, REVIEWERS),
-        ("AI_WORKFLOW_REVIEWER", os.environ.get("AI_WORKFLOW_REVIEWER", ""), REVIEWERS),
-        ("Author Agent in handoff.md", spec.author_agent, OPPOSITE),
-        ("AI_WORKFLOW_HOST_AGENT", os.environ.get("AI_WORKFLOW_HOST_AGENT", ""), OPPOSITE),
-    ):
+def first_value(*sources: tuple[str, str, dict[str, str]]) -> str:
+    """Map the first source that has a value. Later sources are not even validated."""
+    for source, value, names in sources:
         value = value.strip()
         if value:
             if value not in names:
                 raise ReviewError(f"invalid {source}: {value!r} (expected one of: {', '.join(names)})")
             return names[value]
-    return "gemini"
+    return ""
+
+
+def resolve_reviewers(spec: Spec, flag: str) -> list[str]:
+    """Return the reviewers to try, in order: only the chosen one, or both vendors for auto."""
+    names = {AUTO: AUTO, **REVIEWERS}
+    env = os.environ.get("AI_WORKFLOW_REVIEWER", "")
+    chosen = first_value(("--reviewer", flag, names), ("AI_WORKFLOW_REVIEWER", env, names))
+    if chosen not in ("", AUTO):
+        return [chosen]
+    preferred = first_value(
+        ("Author Agent in handoff.md", spec.author_agent, OPPOSITE),
+        ("AI_WORKFLOW_HOST_AGENT", os.environ.get("AI_WORKFLOW_HOST_AGENT", ""), OPPOSITE),
+    ) or "gemini"
+    return [preferred, "claude" if preferred == "gemini" else "gemini"]
 
 
 def challenge_hash(spec: Spec) -> str:
@@ -223,6 +238,7 @@ class Receipt:
     failed_rounds: int
     reviewer: str = "gemini"
     evidence: str = ""  # who captured the audit evidence; empty for challenges and receipts older than Spec 026
+    same_vendor_confirmed: str = ""  # when a human accepted an audit by the author's own vendor
 
 
 def read_receipt(spec: Spec, kind: str) -> tuple[Receipt | None, bool]:
@@ -242,13 +258,33 @@ def read_receipt(spec: Spec, kind: str) -> tuple[Receipt | None, bool]:
         or data.get("verdict") not in VERDICTS[kind]
         or data.get("reviewer", "gemini") not in ("gemini", "claude")  # Spec 021 receipts have no reviewer
         or ("evidence" in data and data["evidence"] not in EVIDENCE_SOURCES)
+        or not isinstance(data.get("same_vendor_confirmed", "-"), str)
+        or not data.get("same_vendor_confirmed", "-").strip()
         or not isinstance(data.get("content_sha256"), str)
         or any(type(data.get(key)) is not int or data[key] < 0 for key in ("round", "failed_rounds"))
     ):
         return None, True
-    reviewer = data.get("reviewer", "gemini")
-    evidence = data.get("evidence", "")
-    return Receipt(data["verdict"], data["content_sha256"], data["round"], data["failed_rounds"], reviewer, evidence), False
+    receipt = Receipt(
+        data["verdict"], data["content_sha256"], data["round"], data["failed_rounds"], data.get("reviewer", "gemini"),
+        data.get("evidence", ""), data.get("same_vendor_confirmed", ""),
+    )
+    return receipt, False
+
+
+def vendor_status(spec: Spec, kind: str, receipt: Receipt) -> str:
+    """Classify a passing receipt. A Tier 3 audit by the author's own vendor counts only once a human confirmed it.
+
+    Without a valid Author Agent there is no own vendor; `spec phase` refuses those specs by itself.
+    """
+    if receipt.reviewer == OPPOSITE.get(spec.author_agent, receipt.reviewer):
+        return OTHER_VENDOR
+    if kind == "audit" and spec.tier == "3" and not receipt.same_vendor_confirmed:
+        return UNCONFIRMED
+    return OWN_VENDOR
+
+
+def confirm_command(spec: Spec) -> str:
+    return f"ai-workflow review confirm {spec.slug} --force-same-vendor"
 
 
 def atomic_write(path: Path, data: bytes, mode: int = 0o600) -> None:
@@ -579,20 +615,25 @@ def render_verdict(data: dict[str, Any]) -> str:
 
 
 def record_verdict(spec: Spec, task: str, verdict: str) -> None:
-    """Write the verdict to the Findings column of the attempt's Prompt Versions row."""
+    """Write the verdict to the Findings column of the attempt's last Prompt Versions row.
+
+    After a switch the attempt has one row per called reviewer, and the last one gave the verdict.
+    """
     path = spec.directory / "handoff.md"
     lines = path.read_text(encoding="utf-8").split("\n")
-    section = ""
+    section, row = "", -1
     for idx, line in enumerate(lines):
         if line.startswith("## "):
             section = line
         elif "Prompt Versions" in section and re.match(rf"\|\s*{re.escape(task)}\s*\|", line):
-            cells = line.strip().strip("|").split("|")
-            cells[-1] = f" {verdict} "
-            lines[idx] = f"|{'|'.join(cells)}|"
-            atomic_write(path, "\n".join(lines).encode(), path.stat().st_mode & 0o777)
-            return
-    print(f"WARN: no Prompt Versions row for {task}; verdict not recorded in handoff.md", file=sys.stderr)
+            row = idx
+    if row < 0:
+        print(f"WARN: no Prompt Versions row for {task}; verdict not recorded in handoff.md", file=sys.stderr)
+        return
+    cells = lines[row].strip().strip("|").split("|")
+    cells[-1] = f" {verdict} "
+    lines[row] = f"|{'|'.join(cells)}|"
+    atomic_write(path, "\n".join(lines).encode(), path.stat().st_mode & 0o777)
 
 
 def delegate(
@@ -605,10 +646,58 @@ def delegate(
             for path in paths:
                 cmd += [flag, str(path)]
     env = {k: v for k, v in os.environ.items() if k != "AI_WORKFLOW_SPECS_DIR"}
-    res = subprocess.run([*cmd, "--", prompt], cwd=spec.repo.top, env=env, stdout=subprocess.PIPE, text=True)
-    if res.returncode != 0:
-        raise ReviewError(f"REVIEW_DELEGATE_FAILED: ai-delegate exited {res.returncode}", 7)
-    return res.stdout
+    reported = "its quota is used up"
+    with tempfile.TemporaryFile() as out:
+        proc = subprocess.Popen([*cmd, "--", prompt], cwd=spec.repo.top, env=env, stdout=out, stderr=subprocess.PIPE)
+        with proc:
+            for raw in proc.stderr or ():  # still shown as it arrives; the quota line also has the reset time
+                line = raw.decode("utf-8", "replace")
+                print(line, end="", file=sys.stderr, flush=True)
+                if line.startswith("DELEGATE_QUOTA_EXHAUSTED: "):
+                    reported = line.split(" error=", 1)[-1].strip()[:300]
+        if proc.returncode == 6:
+            raise QuotaExhausted(reported)
+        if proc.returncode != 0:
+            raise ReviewError(f"REVIEW_DELEGATE_FAILED: ai-delegate exited {proc.returncode}", 7)
+        out.seek(0)
+        return out.read().decode("utf-8", "replace")
+
+
+def quota_problem(reviewer: str) -> str:
+    """Return why the reviewer has too little quota for a review, or "" when it has enough or nobody knows.
+
+    The check runs as a subprocess, so that it stays out of the import graph of the protected Stop gate.
+    """
+    cmd = [sys.executable, "-I", "-B", str(BIN / "lib" / "quota.py"), reviewer]
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, timeout=30)
+        data = json.loads(res.stdout)
+        if data["state"] != "exhausted":
+            return ""
+        reset = f", resets at {data['reset_time']}" if data["reset_time"] else ""
+        return f"{data['remaining_fraction']:.1%} of its quota is left{reset}"
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return ""
+
+
+def call_reviewers(
+    spec: Spec, kind: str, task: str, prompt: str, allow_read: list[Path], deny_read: list[Path], reviewers: list[str]
+) -> tuple[str, str]:
+    """Return (output, reviewer) of the first reviewer that has quota. Any other failure ends the review."""
+    exhausted: list[tuple[str, str]] = []
+    for reviewer in reviewers:
+        if len(reviewers) > 1 and reviewer == "gemini" and (problem := quota_problem(reviewer)):
+            exhausted.append((reviewer, problem))
+            continue
+        if exhausted:
+            name, problem = exhausted[-1]
+            print(f"REVIEW_REVIEWER_SWITCHED: {name} -> {reviewer}: {problem}", file=sys.stderr, flush=True)
+        try:
+            return delegate(spec, kind, task, prompt, allow_read, deny_read, reviewer), reviewer
+        except QuotaExhausted as exc:
+            exhausted.append((reviewer, str(exc)))
+    names = "; ".join(f"{name}: {problem}" for name, problem in exhausted)
+    raise ReviewError(f"REVIEW_QUOTA_EXHAUSTED: {names}", 7)
 
 
 def prompt_version(kind: str) -> str:
@@ -830,7 +919,7 @@ def cmd_review(
             raise ReviewError("the Tier line must name exactly one of Tier 2 or Tier 3")
         if spec.status != required_status:
             raise ReviewError(f"{kind} requires Status: {required_status} (found {spec.status or 'none'})")
-        reviewer = resolve_reviewer(spec, reviewer_flag)
+        reviewers = resolve_reviewers(spec, reviewer_flag)
         previous, _ = read_receipt(spec, kind)
         failed = previous.failed_rounds if previous else 0
         if failed >= MAX_FAILED_ROUNDS and not force:
@@ -856,7 +945,7 @@ def cmd_review(
             deny_read = []
         version = prompt_version(kind)
         failure_marker(spec, kind).touch(mode=0o600)  # removed below, once there is a verdict
-        text = delegate(spec, kind, task, prompt, allow_read, deny_read, reviewer)
+        text, reviewer = call_reviewers(spec, kind, task, prompt, allow_read, deny_read, reviewers)
         try:
             data = parse_structured(kind, text, human_only)
         except ReviewError:
@@ -872,6 +961,33 @@ def cmd_review(
         record_verdict(spec, task, verdict)
         sync_review(spec, kind, receipt, version)
         return 0 if passed else 1
+
+
+def cmd_confirm(repo: Repo, slug: str) -> int:
+    """Record that a human accepts a Tier 3 audit by the author's own vendor. The command guard asks the human."""
+    path = Spec.load(repo, slug).state / "audit.json"
+    if not path.is_file():
+        raise ReviewError("there is no audit receipt to confirm")
+    with review_lock(Spec.load(repo, slug), "audit"):
+        spec = Spec.load(repo, slug)
+        if spec.tier != "3":
+            raise ReviewError("only the audit of a Tier 3 spec needs a confirmation")
+        if spec.author_agent not in OPPOSITE:
+            raise ReviewError(f"Author Agent in handoff.md must be one of {', '.join(OPPOSITE)}")
+        receipt, _ = read_receipt(spec, "audit")
+        if receipt is None:
+            raise ReviewError("the audit receipt is corrupt")
+        if receipt.verdict != PASSING["audit"]:
+            raise ReviewError(f"the audit verdict is {receipt.verdict}, not {PASSING['audit']}")
+        if vendor_status(spec, "audit", receipt) == OTHER_VENDOR:
+            raise ReviewError("the audit is from the other vendor and needs no confirmation")
+        if receipt.content_sha256 != content_hash(spec, "audit"):
+            raise ReviewError("the audit receipt is stale; run the audit again")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["same_vendor_confirmed"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        atomic_write(path, (json.dumps(data, indent=2) + "\n").encode())
+    print(f"audit of {slug}: same-vendor {receipt.verdict} by {receipt.reviewer} confirmed")
+    return 0
 
 
 def cmd_status(spec: Spec) -> int:
@@ -903,10 +1019,15 @@ def main(argv: list[str]) -> int:
     audit.add_argument("--evidence", default="", help="Output of verification commands that you ran")
     for command in (challenge, audit):
         command.add_argument("slug")
-        command.add_argument("--reviewer", default="", help="gemini, agy or claude (default: not the Author Agent)")
+        command.add_argument(
+            "--reviewer", default="", help="auto (default: the other vendor, or the own one without quota), gemini, agy or claude"
+        )
         command.add_argument(
             "--force-round", action="store_true", help="One round past the limit; only when the human asks"
         )
+    confirm = sub.add_parser("confirm", help="Accept a Tier 3 audit by the author's own vendor", allow_abbrev=False)
+    confirm.add_argument("slug")
+    confirm.add_argument("--force-same-vendor", action="store_true", required=True, help="Only when the human asks")
     args = parser.parse_args(argv)
     try:
         if args.command == "challenge":
@@ -914,8 +1035,8 @@ def main(argv: list[str]) -> int:
         if args.command == "audit":
             options = (args.force_round, args.reviewer, args.evidence, args.run_verify)
             return cmd_review(args.slug, "audit", "Approved", *options)
-        spec = Spec.load(Repo.find(Path.cwd()), args.slug)
-        return cmd_status(spec)
+        repo = Repo.find(Path.cwd())
+        return cmd_confirm(repo, args.slug) if args.command == "confirm" else cmd_status(Spec.load(repo, args.slug))
     except ReviewError as exc:
         message = str(exc)
         print(message if re.match(r"REVIEW_[A-Z_]+: ", message) else f"REVIEW_ERROR: {message}", file=sys.stderr)
