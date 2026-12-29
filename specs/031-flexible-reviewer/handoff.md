@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T7`
-- **Pending Tasks:** `T8`
+- **Completed Tasks:** `T1`–`T8`
+- **Pending Tasks:** none
 
 ---
 
@@ -35,6 +35,8 @@
 - **`challenge-r2` (`gemini`, `2026-12-29`): `READY`** (0 findings). The Gemini 5-hour quota went from 41 % to 9 % and the weekly one from 50 % to 43 % in 11 minutes, with the same caveat.
 
 - **`T6` script (from `T5`):** `/tmp/claude-1000/s/001295715847/scratchpad/apply_flexible_reviewer.py <checkout root>`, SHA-256 `7cdabf442638b079ee055ab1ccf6a8c1f20e909682d7f9f202ff79cc77070e14`. In a copy of this branch without `.git` it applied 15 edits to `review_runner.py` and 11 to `review_gate.py`, a second run refused, `py_compile` passed, and `test_review_runner.sh` gave `99 passed, 0 failed`, `test_review_gate.sh` `139 passed, 0 failed`. Before `T6` the same suites give 17 and 25 failures. `/tmp` is cleared on reboot.
+
+- **`T8` regression:** the first run failed only in `test_devops_cloud_guardrails.sh`, whose `S15.2` check needs `GLOBAL_RULES.md` and `rules/` without uncommitted changes. After the commit, all 33 entries of the command passed.
 
 ### Parent Evidence (`2026-12-29`)
 
