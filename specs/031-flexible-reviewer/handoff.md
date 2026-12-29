@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/031-flexible-reviewer/spec.md`
 - **Tasks:** `specs/031-flexible-reviewer/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-29`
 
@@ -38,6 +38,11 @@
 
 - **`T8` regression:** the first run failed only in `test_devops_cloud_guardrails.sh`, whose `S15.2` check needs `GLOBAL_RULES.md` and `rules/` without uncommitted changes. After the commit, all 33 entries of the command passed.
 
+- **`audit-r1` (`gemini`, `2026-12-29`): `PASS`** (25 of 25 criteria met, 0 blocking findings). Two suggestions are left for a follow-up, because a code change would make the audit stale:
+  1. `bin/lib/quota.py`: suppress `ProcessLookupError` and `PermissionError` around `os.killpg` after a timeout. The runner already treats a failed quota check as unknown.
+  2. `tests/validate_schemas.py`: `PROMPT_ID_PATTERN` rejects underscores, which `bin/ai-workflow` accepts. No current prompt has one.
+- **Cost of `audit-r1`:** the weekly Gemini quota went from 42.6 % to 35.5 %. Other Gemini use in that time is not excluded.
+
 ### Parent Evidence (`2026-12-29`)
 
 Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
@@ -67,6 +72,7 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | gemini | gemini-4-carbon-high | 6c3e2bf6-e5cc-4559-83dc-017e10d7f78a | - | 2026-12-29 |
 | challenge-r2 | gemini | gemini-4-carbon-high | d7af7fee-3052-4d25-b229-5bfb76ecd2f5 | - | 2026-12-29 |
+| audit-r1 | gemini | gemini-4-carbon-high | 5cb59f92-7dca-45e8-9d60-9b34a3c80089 | - | 2026-12-29 |
 
 ---
 
@@ -76,6 +82,7 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | challenge-r1 | architect/spec-challenge@v4 | - | gemini-4-carbon-high | - | NOT_READY |
 | challenge-r2 | architect/spec-challenge@v4 | - | gemini-4-carbon-high | - | READY |
+| audit-r1 | reviewer/adversarial-diff-review@v6 | - | gemini-4-carbon-high | - | PASS |
 
 ---
 
