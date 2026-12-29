@@ -719,6 +719,7 @@ REQUIRED_ROUTING_TIERS = {"1", "2", "3"}
 REQUIRED_ROLE_CLASSES = {"builder", "verifier", "orchestrator"}
 ALLOWED_ROLE_CLASS_MAP_VALUES = {"builder", "verifier"}
 ALLOWED_ROUTING_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+PROMPT_ID_PATTERN = re.compile(r"[a-z0-9-]+/[a-z0-9-]+")
 CONTEXT_BUDGET_INT_KEYS = (
     "max_global_rule_bytes",
     "max_global_skills_warn",
@@ -778,7 +779,69 @@ def validate_verdict_schemas(policies_dir: Path) -> list[str]:
     return errors
 
 
-def validate_policies(policies_dir: Path) -> int:
+def route_entry_errors(
+    where: str, agent: str, entry: Any, known: dict[str, set[str]], retired_lower: dict[str, set[str]]
+) -> list[str]:
+    """Check one {model, effort} entry of routes or prompt_routes in model-routing.json."""
+    label = f"model-routing.json: {where}"
+    if not isinstance(entry, dict):
+        return [f"{label} must be a JSON object"]
+    errors: list[str] = []
+    extra = set(entry) - {"model", "effort"}
+    if extra:
+        errors.append(f"{label} has unknown keys {sorted(extra)}")
+    model = entry.get("model")
+    if not isinstance(model, str) or not model.strip():
+        errors.append(f"{label}.model must be a non-empty string (got {model!r})")
+    else:
+        if model.lower() in retired_lower.get(agent, set()):
+            errors.append(f"{label}.model '{model}' is in retired_models")
+        if agent in known and model not in known[agent]:
+            errors.append(f"{label}.model '{model}' not in agents.{agent}.known_models")
+    if "effort" not in entry:
+        errors.append(f"{label} missing 'effort' key")
+        return errors
+    effort = entry["effort"]
+    if agent == "gemini":
+        if effort is not None:
+            errors.append(f"{label}.effort must be null (got {effort!r})")
+    elif effort is not None and (not isinstance(effort, str) or effort not in ALLOWED_ROUTING_EFFORTS):
+        errors.append(f"{label}.effort invalid: {effort!r}")
+    return errors
+
+
+def prompt_route_errors(
+    prompt_routes: Any, prompts_dir: Path, known: dict[str, set[str]], retired_lower: dict[str, set[str]]
+) -> list[str]:
+    """Check the optional prompt_routes object: prompt ID, then tier, then agent; tiers and agents may be left out."""
+    root = "model-routing.json: prompt_routes"
+    if not isinstance(prompt_routes, dict) or not prompt_routes:
+        return [f"{root} must be a non-empty JSON object"]
+    errors: list[str] = []
+    for pid, tiers in sorted(prompt_routes.items()):
+        if not PROMPT_ID_PATTERN.fullmatch(pid) or not (prompts_dir / f"{pid}.md").is_file():
+            errors.append(f"{root}['{pid}'] has no prompts/{pid}.md")
+        if not isinstance(tiers, dict) or not tiers:
+            errors.append(f"{root}['{pid}'] must be a non-empty JSON object")
+            continue
+        unknown_tiers = set(tiers) - REQUIRED_ROUTING_TIERS
+        if unknown_tiers:
+            errors.append(f"{root}['{pid}'] unknown tiers {sorted(unknown_tiers)}")
+        for tier in sorted(REQUIRED_ROUTING_TIERS & set(tiers)):
+            agents = tiers[tier]
+            if not isinstance(agents, dict) or not agents:
+                errors.append(f"{root}['{pid}']['{tier}'] must be a non-empty JSON object")
+                continue
+            unknown_agents = set(agents) - REQUIRED_ROUTING_AGENTS
+            if unknown_agents:
+                errors.append(f"{root}['{pid}']['{tier}'] unknown agents {sorted(unknown_agents)}")
+            for agent in sorted(REQUIRED_ROUTING_AGENTS & set(agents)):
+                where = f"prompt_routes['{pid}']['{tier}']['{agent}']"
+                errors.extend(route_entry_errors(where, agent, agents[agent], known, retired_lower))
+    return errors
+
+
+def validate_policies(policies_dir: Path, prompts_dir: Path) -> int:
     errors: list[str] = []
     if not policies_dir.is_dir():
         print(f"FAIL: policies directory not found: {policies_dir}", file=sys.stderr)
@@ -1014,49 +1077,17 @@ def validate_policies(policies_dir: Path) -> int:
                                 f"model-routing.json: routes['{tier}']['{rclass}'] unknown agents {sorted(extra_ra)}"
                             )
                         for aname in sorted(REQUIRED_ROUTING_AGENTS & set(ccfg.keys())):
-                            entry = ccfg[aname]
-                            if not isinstance(entry, dict):
-                                errors.append(
-                                    f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'] must be a JSON object"
+                            errors.extend(
+                                route_entry_errors(
+                                    f"routes['{tier}']['{rclass}']['{aname}']",
+                                    aname, ccfg[aname], known_by_agent, retired_by_agent_lower,
                                 )
-                                continue
-                            extra_ek = set(entry.keys()) - {"model", "effort"}
-                            if extra_ek:
-                                errors.append(
-                                    f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'] has unknown keys {sorted(extra_ek)}"
-                                )
-                            model = entry.get("model")
-                            if not isinstance(model, str) or not model.strip():
-                                errors.append(
-                                    f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].model must be a non-empty string (got {model!r})"
-                                )
-                            else:
-                                if aname in retired_by_agent_lower and model.lower() in retired_by_agent_lower[aname]:
-                                    errors.append(
-                                        f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].model '{model}' is in retired_models"
-                                    )
-                                if aname in known_by_agent and model not in known_by_agent[aname]:
-                                    errors.append(
-                                        f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].model '{model}' not in agents.{aname}.known_models"
-                                    )
-                            if "effort" not in entry:
-                                errors.append(
-                                    f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'] missing 'effort' key"
-                                )
-                            else:
-                                effort = entry["effort"]
-                                if aname == "gemini":
-                                    if effort is not None:
-                                        errors.append(
-                                            f"model-routing.json: routes['{tier}']['{rclass}']['gemini'].effort must be null (got {effort!r})"
-                                        )
-                                else:
-                                    if effort is not None and (
-                                        not isinstance(effort, str) or effort not in ALLOWED_ROUTING_EFFORTS
-                                    ):
-                                        errors.append(
-                                            f"model-routing.json: routes['{tier}']['{rclass}']['{aname}'].effort invalid: {effort!r}"
-                                        )
+                            )
+
+            if "prompt_routes" in mrdata:
+                errors.extend(
+                    prompt_route_errors(mrdata["prompt_routes"], prompts_dir, known_by_agent, retired_by_agent_lower)
+                )
 
     for fname, check in (
         (tool_compat.CONTRACTS_FILE, tool_compat.contract_errors),
@@ -1099,11 +1130,11 @@ def main() -> int:
     plugin_dir = args.plugin_dir or Path(
         os.environ.get("AI_WORKFLOW_PLUGIN_DIR", str(REPO_ROOT / "plugins" / "sdlc-studio"))
     )
+    prompts_dir = args.prompts_dir or Path(
+        os.environ.get("AI_WORKFLOW_PROMPTS_DIR", str(REPO_ROOT / "prompts"))
+    )
     rc = 0
     if run_all or args.prompts:
-        prompts_dir = args.prompts_dir or Path(
-            os.environ.get("AI_WORKFLOW_PROMPTS_DIR", str(REPO_ROOT / "prompts"))
-        )
         rc = max(rc, validate_prompts(prompts_dir))
     if run_all or args.skills:
         rc = max(rc, validate_skills(plugin_dir))
@@ -1136,7 +1167,7 @@ def main() -> int:
         rc = max(rc, validate_packs(packs_dir, REPO_ROOT / "templates", REPO_ROOT / "GLOBAL_RULES.md"))
     if run_all or args.policies:
         policies_dir = Path(os.environ.get("AI_WORKFLOW_POLICIES_DIR", str(REPO_ROOT / "policies")))
-        rc = max(rc, validate_policies(policies_dir))
+        rc = max(rc, validate_policies(policies_dir, prompts_dir))
     return rc
 
 

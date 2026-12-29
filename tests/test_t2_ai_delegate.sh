@@ -747,17 +747,23 @@ s23_expect_route() { # agent prompt_id tier want_model want_effort
 s23_expect_route gemini builder/hotfix-tier1 1 gemini-helium-low ""
 s23_expect_route gemini reviewer/adversarial-diff-review 1 gemini-helium-medium ""
 s23_expect_route gemini builder/tdd-slice 2 gemini-4-neon-medium ""
-s23_expect_route gemini architect/spec-challenge 2 gemini-4-carbon-high ""
+s23_expect_route gemini architect/spec-challenge 1 gemini-helium-medium ""
+s23_expect_route gemini architect/spec-challenge 2 gemini-4-neon-high ""
+s23_expect_route gemini architect/spec-challenge 3 gemini-4-neon-high ""
+s23_expect_route gemini reviewer/adversarial-diff-review 2 gemini-4-carbon-medium ""
 s23_expect_route gemini builder/tdd-slice 3 gemini-4-neon-high ""
 s23_expect_route gemini reviewer/adversarial-diff-review 3 gemini-4-carbon-high ""
 s23_expect_route claude builder/hotfix-tier1 1 haiku low
 s23_expect_route claude reviewer/adversarial-diff-review 1 haiku medium
 s23_expect_route claude builder/tdd-slice 2 sonnet medium
-s23_expect_route claude architect/spec-challenge 2 opus high
+s23_expect_route claude architect/spec-challenge 1 haiku medium
+s23_expect_route claude architect/spec-challenge 2 sonnet high
+s23_expect_route claude architect/spec-challenge 3 sonnet high
+s23_expect_route claude reviewer/adversarial-diff-review 2 opus medium
 s23_expect_route claude builder/tdd-slice 3 opus medium
 s23_expect_route claude reviewer/adversarial-diff-review 3 opus high
 if [ -z "$s23_bad" ]; then
-    pass "S23.2a: --tier 1/2/3 resolves deterministic models & effort for gemini and claude (builder & verifier)"
+    pass "S23.2a/S31.1a/S31.1b: --tier 1/2/3 resolves deterministic models & effort for gemini and claude (builder & verifier)"
 else
     fail "S23.2a: tier routing mismatch:$s23_bad"
 fi
@@ -843,12 +849,13 @@ ln -s "$REPO_ROOT/bin" "$FAKE_ROOT/bin"
 ln -s "$REPO_ROOT/policies/role-permissions.json" "$FAKE_ROOT/policies/role-permissions.json"
 
 s23_c_bad=""
-for mode in missing badjson badver badmodel; do
+for mode in missing badjson badver badmodel badprompt; do
     rm -f "$FAKE_ROOT/policies/model-routing.json"
     case "$mode" in
         badjson) printf '{not json\n' > "$FAKE_ROOT/policies/model-routing.json" ;;
         badver)  jq '.schema_version = 2' "$REPO_ROOT/policies/model-routing.json" > "$FAKE_ROOT/policies/model-routing.json" ;;
         badmodel) jq '.routes["2"].builder.claude.model = 123' "$REPO_ROOT/policies/model-routing.json" > "$FAKE_ROOT/policies/model-routing.json" ;;
+        badprompt) jq '.prompt_routes = {"builder/tdd-slice": {"2": {"claude": {"model": 123}}}}' "$REPO_ROOT/policies/model-routing.json" > "$FAKE_ROOT/policies/model-routing.json" ;;
     esac
     rc=0
     out="$(AI_WORKFLOW_ROOT="$FAKE_ROOT" "$DELEGATE" claude --prompt-id builder/tdd-slice --tier 2 --effort high --dry-run "Probe" 2>"$TMP_BASE/s23.err")" || rc=$?
@@ -866,6 +873,30 @@ rc=0
 err="$(AI_WORKFLOW_ROOT="$FAKE_ROOT" "$DELEGATE" gemini --prompt-id builder/tdd-slice --tier 2 --dry-run "Probe" 2>&1)" || rc=$?
 { [ "$rc" -eq 2 ] && [[ "$err" == *"DELEGATE_ERROR: retired model 'gemini-4-argon-medium'"* ]]; } \
     || s23_c_bad="$s23_c_bad [retired-route rc=$rc err='$err']"
+
+# S31.1b: overrides beat prompt_routes, and a tier or agent that an entry leaves out uses routes
+s31_bad=""
+s31_route() { # s31_route <label> <expected flags> <agent> <args...>
+    local label="$1" want="$2" out rc=0; shift 2
+    out="$(AI_WORKFLOW_ROOT="$FAKE_ROOT" "$DELEGATE" "$@" --prompt-id architect/spec-challenge --dry-run "Probe" 2>&1)" || rc=$?
+    { [ "$rc" -eq 0 ] && [[ "$out" == *"$want"* ]]; } || s31_bad="$s31_bad [$label rc=$rc out='$out']"
+}
+cp "$REPO_ROOT/policies/model-routing.json" "$FAKE_ROOT/policies/model-routing.json"
+s31_route model-override "--model opus" claude --tier 3 --model opus
+s31_route claude-effort "--model sonnet --effort low" claude --tier 3 --effort low
+s31_route gemini-effort "--model gemini-4-neon-low" gemini --tier 3 --effort low
+jq '.prompt_routes = {"architect/spec-challenge": {"3": {"claude": {"model": "sonnet", "effort": "high"}}}}' \
+    "$REPO_ROOT/policies/model-routing.json" > "$FAKE_ROOT/policies/model-routing.json"
+s31_route partial-hit "--model sonnet --effort high" claude --tier 3
+s31_route partial-agent "--model gemini-4-carbon-high" gemini --tier 3
+s31_route partial-tier "--model opus --effort medium" claude --tier 2
+jq 'del(.prompt_routes)' "$REPO_ROOT/policies/model-routing.json" > "$FAKE_ROOT/policies/model-routing.json"
+s31_route absent "--model opus --effort high" claude --tier 3
+if [ -z "$s31_bad" ]; then
+    pass "S31.1b: explicit flags override prompt_routes, and missing tiers or agents use routes"
+else
+    fail "S31.1b: prompt_routes override or fallback failed:$s31_bad"
+fi
 
 TAMPER_POL="$TMP_BASE/tamper-policies"
 mkdir -p "$TAMPER_POL"

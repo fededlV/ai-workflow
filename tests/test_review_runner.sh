@@ -116,14 +116,14 @@ MOCK_SUMMARY="Looks fine" MOCK_VERDICT=READY run challenge demo
 ready_ok() {
     [ "$RC" -eq 0 ] && grep -Fq "Looks fine" <<< "$OUT" \
         && jq -e '.verdict == "READY" and .round == 1 and .failed_rounds == 0 and .prompt == "architect/spec-challenge@v4"' "$STATE/challenge.json" >/dev/null \
-        && tr '\0' '\n' < "$MOCK_ARGV" | grep -A1 -Fx -- --model | grep -Fxq gemini-4-carbon-high \
+        && tr '\0' '\n' < "$MOCK_ARGV" | grep -A1 -Fx -- --model | grep -Fxq gemini-4-neon-high \
         && ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fxq -- --effort \
-        && grep -Eq '^\| challenge-r1 \| gemini \| gemini-4-carbon-high \|' "$HANDOFF" \
-        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v4 \| - \| gemini-4-carbon-high \|.*\| READY \|$' "$HANDOFF" \
+        && grep -Eq '^\| challenge-r1 \| gemini \| gemini-4-neon-high \|' "$HANDOFF" \
+        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v4 \| - \| gemini-4-neon-high \|.*\| READY \|$' "$HANDOFF" \
         && [ "$(grep -c 'Status:.*Draft' "$SPEC")" -eq 1 ] \
         && [ "$(stat -c '%a' "$STATE" 2>/dev/null || stat -f '%Lp' "$STATE")" = 700 ]
 }
-check "S21.3/S23.2a/S29.2c: READY exits 0, routes gemini-4-carbon-high (no --effort), writes receipt & handoff model, leaves Status alone" ready_ok
+check "S21.3/S23.2a/S29.2c/S31.1a: READY exits 0, routes gemini-4-neon-high (no --effort), writes receipt & handoff model, leaves Status alone" ready_ok
 run status demo
 check "S21.6: the new receipt is current" grep -Fxq "challenge: current verdict=READY round=1 failed_rounds=0" <<< "$OUT"
 
@@ -314,6 +314,8 @@ set_field "$SPEC" Tier "Tier 2 (Feature)"
 AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$TMP/tel" MOCK_VERDICT=PASS run audit demo --evidence "$EV" --force-round
 set_field "$SPEC" Tier "Tier 3"
 check "S21.3: ai-delegate receives the spec's tier" test "$(jq -r .tier "$TMP/tel/telemetry.jsonl" | paste -sd,)" = "Tier 3,Tier 2"
+check "S31.1b: a Tier 3 audit runs on Carbon high and a Tier 2 audit on Carbon medium" \
+    test "$(jq -r .model "$TMP/tel/telemetry.jsonl" | paste -sd,)" = "gemini-4-carbon-high,gemini-4-carbon-medium"
 set_field "$SPEC" Status Draft
 MOCK_SUMMARY="MODEL_OUTPUT" MOCK_VERDICT=NOT_READY saving challenge demo --force-round
 challenge_saved() { [ "$RC" -eq 1 ] && saved challenge NOT_READY architect/spec-challenge@v4; }
@@ -402,12 +404,12 @@ rm -f "$STATE/challenge.json"
 MOCK_VERDICT=READY run challenge demo --reviewer claude
 claude_challenge_ok() {
     [ "$RC" -eq 0 ] \
-        && grep -A1 -Fx -- --model "$MOCK_CLAUDE_ARGV" | grep -Fxq opus \
+        && grep -A1 -Fx -- --model "$MOCK_CLAUDE_ARGV" | grep -Fxq sonnet \
         && grep -A1 -Fx -- --effort "$MOCK_CLAUDE_ARGV" | grep -Fxq high \
-        && grep -Eq '^\| challenge-r1 \| claude \| opus \| claude-s \|' "$HANDOFF" \
-        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v4 \| - \| opus \|.*\| READY \|$' "$HANDOFF"
+        && grep -Eq '^\| challenge-r1 \| claude \| sonnet \| claude-s \|' "$HANDOFF" \
+        && grep -Eq '^\| challenge-r1 \| architect/spec-challenge@v4 \| - \| sonnet \|.*\| READY \|$' "$HANDOFF"
 }
-check "S23.2a: Claude challenge passes --model opus --effort high and records opus in handoff.md" claude_challenge_ok
+check "S23.2a/S31.1a: Claude challenge passes --model sonnet --effort high and records sonnet in handoff.md" claude_challenge_ok
 
 set_field "$SPEC" Status Approved
 cp "$TMP/handoff-s22" "$HANDOFF"

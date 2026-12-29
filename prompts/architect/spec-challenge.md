@@ -1,6 +1,6 @@
 ---
 id: architect/spec-challenge
-model_targets: [opus, gemini-4-carbon-high]
+model_targets: [sonnet, gemini-4-neon-high]
 current: v4
 pinned: null
 max_lines: 60

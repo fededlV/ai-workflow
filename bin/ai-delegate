@@ -454,11 +454,12 @@ fi
 
 # Deterministic policy model/effort resolution and retired-model validation (before worktree & handoff side effects).
 # Reads only $AI_WF_ROOT/policies/model-routing.json via isolated python3 -I -B (ignores AI_WORKFLOW_POLICIES_DIR).
-RESOLVED_ROUTING="$(python3 -I -B - "$AI_WF_ROOT/policies/model-routing.json" "$AGENT" "$PROMPT_ROLE" "$TIER_LEVEL" "$MODEL" "$EFFORT" << 'PYEOF'
+RESOLVED_ROUTING="$(python3 -I -B - "$AI_WF_ROOT/policies/model-routing.json" "$AGENT" "$PROMPT_ID" "$TIER_LEVEL" "$MODEL" "$EFFORT" << 'PYEOF'
 import json, re, sys
 from pathlib import Path
 
-pfile, agent, role, tier, req_model, req_effort = sys.argv[1:7]
+pfile, agent, prompt_id, tier, req_model, req_effort = sys.argv[1:7]
+role = prompt_id.split("/", 1)[0]
 FALLBACK_RETIRED = {
     "gemini-4-argon-low",
     "gemini-4-argon-medium",
@@ -469,6 +470,28 @@ FALLBACK_RETIRED = {
     "3.8 flash",
 }
 VALID_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
+
+def entry_error(entry, where):
+    if not isinstance(entry, dict):
+        return f"missing {where}"
+    m, e = entry.get("model"), entry.get("effort")
+    if not isinstance(m, str) or not m.strip():
+        return f"invalid model at {where}"
+    if e is not None and (not isinstance(e, str) or e not in VALID_EFFORTS):
+        return f"invalid effort at {where}"
+    return ""
+
+def prompt_entry(data, prompt_id, tier, agent):
+    """Return (entry, error); entry is None when prompt_routes does not cover this run."""
+    node, where = data.get("prompt_routes", {}), "prompt_routes"
+    for key in (prompt_id, tier, agent):
+        if not isinstance(node, dict):
+            return None, f"{where} is not an object"
+        if key not in node:
+            return None, ""
+        node, where = node[key], f"{where}[{key!r}]"
+    err = entry_error(node, where)
+    return (None, err) if err else (node, "")
 
 def load_policy(path: Path):
     if not path.is_file():
@@ -505,14 +528,9 @@ def load_policy(path: Path):
             if not isinstance(ccfg, dict):
                 return None, f"missing routes[{t!r}][{rc!r}]"
             for a in ("gemini", "claude"):
-                entry = ccfg.get(a)
-                if not isinstance(entry, dict):
-                    return None, f"missing routes[{t!r}][{rc!r}][{a!r}]"
-                m, e = entry.get("model"), entry.get("effort")
-                if not isinstance(m, str) or not m.strip():
-                    return None, f"invalid model at routes[{t!r}][{rc!r}][{a!r}]"
-                if e is not None and (not isinstance(e, str) or e not in VALID_EFFORTS):
-                    return None, f"invalid effort at routes[{t!r}][{rc!r}][{a!r}]"
+                err = entry_error(ccfg.get(a), f"routes[{t!r}][{rc!r}][{a!r}]")
+                if err:
+                    return None, err
     return data, ""
 
 policy, policy_err = load_policy(Path(pfile))
@@ -522,13 +540,18 @@ if policy is not None:
 
 out_model, out_effort = req_model, req_effort
 if not req_model and tier:
+    override = None
+    if policy is not None:
+        override, policy_err = prompt_entry(policy, prompt_id, tier, agent)
+        if policy_err:
+            policy = None
     if policy is None:
         print(f"WARN: MODEL_ROUTING_POLICY_INVALID: {policy_err}", file=sys.stderr)
     elif role not in policy["role_class_map"]:
         print(f"WARN: MODEL_ROUTING_UNMAPPED_ROLE: role '{role}'", file=sys.stderr)
     else:
         rclass = policy["role_class_map"][role]
-        entry = policy["routes"][tier][rclass][agent]
+        entry = override or policy["routes"][tier][rclass][agent]
         rmodel, reffort = entry["model"], entry["effort"]
         if rmodel.lower() in retired:
             print(f"DELEGATE_ERROR: retired model '{rmodel}'", file=sys.stderr)

@@ -147,6 +147,38 @@ assert_policy_fail \
     "$TMP_DIR/effort_gemini" \
     "FAIL: model-routing.json: routes['2']['builder']['gemini'].effort must be null (got 'high')"
 
+# S31.1c: optional prompt_routes (each fixture replaces the whole object)
+PR_LABEL="FAIL: model-routing.json: prompt_routes"
+pr_fail() { # pr_fail <name> <python value of prompt_routes> <expected text after the label>
+    make_policy_fixture "pr_$1" "model-routing.json" "data['prompt_routes'] = $2"
+    assert_policy_fail "S31.1c: prompt_routes rejects $1" "$TMP_DIR/pr_$1" "$PR_LABEL$3"
+}
+pr_pass() { # pr_pass <name> <python statement>
+    make_policy_fixture "pr_$1" "model-routing.json" "$2"
+    if AI_WORKFLOW_POLICIES_DIR="$TMP_DIR/pr_$1" python3 -B "$VALIDATOR" --policies >"$TMP_DIR/out.txt" 2>&1; then
+        pass "S31.1c: $1 stays valid"
+    else
+        fail "S31.1c: $1 rejected: $(cat "$TMP_DIR/out.txt")"
+    fi
+}
+PR_ID="architect/spec-challenge"
+PR_AT="['$PR_ID']['2']"
+pr_fail missing_prompt "{'architect/nope': {'2': {'claude': {'model': 'sonnet', 'effort': 'high'}}}}" "['architect/nope'] has no prompts/architect/nope.md"
+pr_fail escaping_prompt "{'../GLOSSARY': {'2': {'claude': {'model': 'sonnet', 'effort': 'high'}}}}" "['../GLOSSARY'] has no prompts/../GLOSSARY.md"
+pr_fail unknown_tier "{'$PR_ID': {'4': {'claude': {'model': 'sonnet', 'effort': 'high'}}}}" "['$PR_ID'] unknown tiers ['4']"
+pr_fail unknown_agent "{'$PR_ID': {'2': {'gpt': {'model': 'sonnet', 'effort': 'high'}}}}" "$PR_AT unknown agents ['gpt']"
+pr_fail empty_object "{}" " must be a non-empty JSON object"
+pr_fail not_an_object "[]" " must be a non-empty JSON object"
+pr_fail empty_prompt "{'$PR_ID': {}}" "['$PR_ID'] must be a non-empty JSON object"
+pr_fail empty_tier "{'$PR_ID': {'2': {}}}" "$PR_AT must be a non-empty JSON object"
+pr_fail empty_agent "{'$PR_ID': {'2': {'claude': {}}}}" "$PR_AT['claude'].model must be a non-empty string"
+pr_fail retired_model "{'$PR_ID': {'2': {'gemini': {'model': 'gemini-4-argon-high', 'effort': None}}}}" "$PR_AT['gemini'].model 'gemini-4-argon-high' is in retired_models"
+pr_fail unknown_model "{'$PR_ID': {'2': {'claude': {'model': 'claude-unknown-9', 'effort': 'high'}}}}" "$PR_AT['claude'].model 'claude-unknown-9' not in agents.claude.known_models"
+pr_fail claude_effort "{'$PR_ID': {'2': {'claude': {'model': 'sonnet', 'effort': 'turbo'}}}}" "$PR_AT['claude'].effort invalid: 'turbo'"
+pr_fail gemini_effort "{'$PR_ID': {'2': {'gemini': {'model': 'gemini-4-neon-high', 'effort': 'high'}}}}" "$PR_AT['gemini'].effort must be null (got 'high')"
+pr_pass absent_prompt_routes "data.pop('prompt_routes', None)"
+pr_pass partial_prompt_routes "data['prompt_routes'] = {'$PR_ID': {'3': {'claude': {'model': 'sonnet', 'effort': 'high'}}}}"
+
 # (h) context-budgets.json: max_global_mcps_fail < max_global_mcps_warn, non-positive max_skill_lines, boolean max_skill_bytes
 make_policy_fixture "cb_mcps_order" "context-budgets.json" 'data["max_global_mcps_fail"] = 4'
 assert_policy_fail \
@@ -214,7 +246,7 @@ for fname, src, append_line, expected_tok in cases:
         raise AssertionError(f"clean copy of {fname} unexpectedly failed: {clean_errs}")
     text = dst.read_text(encoding="utf-8")
     if fname == "spec-challenge.md":
-        text = text.replace("gemini-4-carbon-high", "gemini-4-argon-high", 1)
+        text = text.replace("gemini-4-neon-high", "gemini-4-argon-high", 1)
     else:
         text = text + append_line
     dst.write_text(text, encoding="utf-8")
@@ -253,7 +285,7 @@ python3 -I -B - "$TMP_PROMPTS_RET/architect/spec-challenge.md" << 'PYEOF'
 import sys
 from pathlib import Path
 p = Path(sys.argv[1])
-p.write_text(p.read_text(encoding="utf-8").replace("gemini-4-carbon-high", "gemini-4-argon-high", 1), encoding="utf-8")
+p.write_text(p.read_text(encoding="utf-8").replace("gemini-4-neon-high", "gemini-4-argon-high", 1), encoding="utf-8")
 PYEOF
 ret_pr_err="$TMP_DIR/ret_pr_err.txt"
 set +e
@@ -498,7 +530,7 @@ expected_routes = {
     },
     "2": {
         "builder":      {"gemini": {"model": "gemini-4-neon-medium",         "effort": None}, "claude": {"model": "sonnet", "effort": "medium"}},
-        "verifier":     {"gemini": {"model": "gemini-4-carbon-high",         "effort": None}, "claude": {"model": "opus",   "effort": "high"}},
+        "verifier":     {"gemini": {"model": "gemini-4-carbon-medium",       "effort": None}, "claude": {"model": "opus",   "effort": "medium"}},
         "orchestrator": {"gemini": {"model": "gemini-pro-orchestrator-neon", "effort": None}, "claude": {"model": "sonnet", "effort": "medium"}},
     },
     "3": {
@@ -509,11 +541,16 @@ expected_routes = {
 }
 if data["routes"] != expected_routes:
     raise AssertionError(f"routes mismatch:\ngot={json.dumps(data['routes'], sort_keys=True)}\nwant={json.dumps(expected_routes, sort_keys=True)}")
+
+challenge = {"gemini": {"model": "gemini-4-neon-high", "effort": None}, "claude": {"model": "sonnet", "effort": "high"}}
+expected_prompt_routes = {"architect/spec-challenge": {"2": challenge, "3": challenge}}
+if data.get("prompt_routes") != expected_prompt_routes:
+    raise AssertionError(f"prompt_routes mismatch: got={data.get('prompt_routes')!r} want={expected_prompt_routes!r}")
 PYEOF
 s29_pol_rc=$?
 set -e
 if [ "$s29_pol_rc" -eq 0 ]; then
-    pass "S29.1a: policies/model-routing.json has exact catalog and all 18 realigned routes"
+    pass "S29.1a/S31.1: policies/model-routing.json has exact catalog, all 18 routes and the challenge prompt_routes"
 else
     fail "S29.1a: policy catalog/route mismatch (rc=$s29_pol_rc, err='$(cat "$s29_pol_err")')"
 fi
@@ -532,7 +569,7 @@ verifier_targets = ["opus", "gemini-4-carbon-high"]
 expected_prompts = {
     "architect/adr-draft.md": verifier_targets,
     "architect/reverse-spec.md": verifier_targets,
-    "architect/spec-challenge.md": verifier_targets,
+    "architect/spec-challenge.md": ["sonnet", "gemini-4-neon-high"],
     "architect/threat-model-stride.md": verifier_targets,
     "builder/hotfix-tier1.md": ["haiku", "gemini-helium-low"],
     "builder/tdd-slice.md": ["sonnet", "opus", "gemini-4-neon-medium", "gemini-4-neon-high"],

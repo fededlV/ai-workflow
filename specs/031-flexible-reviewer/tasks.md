@@ -15,10 +15,10 @@
 - **Risk Tier:** `high (High-Risk Surfaces: policies/**, bin/ai-delegate)`
 - **Target Modules / Files:** `policies/model-routing.json`, `bin/ai-delegate`, `prompts/architect/spec-challenge.md` (`model_targets` only), `tests/validate_schemas.py`, `tests/test_model_routing.sh`, `tests/test_t2_ai_delegate.sh`, `tests/test_review_runner.sh`
 - **Acceptance Criteria:**
-  - [ ] RED first: one case per prompt, tier and agent, one invalid policy per condition of `S31.1c`, and the fallback to `routes` for a tier or agent that is left out.
-  - [ ] Existing assertions that expect Carbon high or Opus high for challenges or Tier 2 audits are updated; those for Tier 3 audits are unchanged.
+  - [x] RED first: one case per prompt, tier and agent, one invalid policy per condition of `S31.1c`, and the fallback to `routes` for a tier or agent that is left out.
+  - [x] Existing assertions that expect Carbon high or Opus high for challenges or Tier 2 audits are updated; those for Tier 3 audits are unchanged.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && bash tests/test_model_routing.sh && bash tests/test_t2_ai_delegate.sh && bash tests/test_review_runner.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T2`: Exit code `6` for a used-up quota
 - **Covers Spec IDs:** `S31.2a`–`S31.2c`

@@ -106,12 +106,12 @@
       },
       "verifier": {
         "gemini": {
-          "model": "gemini-4-carbon-high",
+          "model": "gemini-4-carbon-medium",
           "effort": null
         },
         "claude": {
           "model": "opus",
-          "effort": "high"
+          "effort": "medium"
         }
       },
       "orchestrator": {
@@ -154,6 +154,30 @@
         "claude": {
           "model": "opus",
           "effort": "medium"
+        }
+      }
+    }
+  },
+  "prompt_routes": {
+    "architect/spec-challenge": {
+      "2": {
+        "gemini": {
+          "model": "gemini-4-neon-high",
+          "effort": null
+        },
+        "claude": {
+          "model": "sonnet",
+          "effort": "high"
+        }
+      },
+      "3": {
+        "gemini": {
+          "model": "gemini-4-neon-high",
+          "effort": null
+        },
+        "claude": {
+          "model": "sonnet",
+          "effort": "high"
         }
       }
     }
