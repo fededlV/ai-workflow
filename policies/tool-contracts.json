@@ -26,7 +26,7 @@
     "agy": {
       "min": "1.6.1",
       "tested": "1.6.4",
-      "used_by": ["bin/ai-delegate"],
+      "used_by": ["bin/ai-delegate", "bin/lib/quota.py"],
       "probes": [
         {
           "id": "help",
@@ -40,6 +40,11 @@
             "--json-schema",
             "--conversation"
           ]
+        },
+        {
+          "id": "usage-help",
+          "args": ["usage", "--help"],
+          "contains": ["--json"]
         }
       ]
     },

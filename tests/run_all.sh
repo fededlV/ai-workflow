@@ -110,6 +110,7 @@ bash tests/test_e2e_fixtures.sh
 bash tests/test_model_routing.sh
 bash tests/test_codebase_memory.sh
 bash tests/test_tool_compat.sh
+bash tests/test_quota.sh
 
 echo ""
 echo "ALL SUITES PASSED (T0–T5)"

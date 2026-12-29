@@ -102,6 +102,7 @@ required = {
     ("claude", "--help"): ["--output-format", "--model", "--effort", "--permission-mode", "--resume",
                            "--append-system-prompt[-file]", "--tools", "--strict-mcp-config", "--json-schema"],
     ("agy", "--help"): ["--output-format", "--model", "--effort", "--mode", "--settings", "--json-schema", "--conversation"],
+    ("agy", "usage --help"): ["--json"],
     ("engram", "--help"): ["save <title> <msg>", "search <query>", "mcp [--tools=PROFILE]"],
     ("gentle-ai", "review status --help"): ["--contract", "--agent", "--next-transition"],
     ("gentle-ai", "review stop-hook --help"): ["--agent"],

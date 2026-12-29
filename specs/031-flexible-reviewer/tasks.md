@@ -52,10 +52,10 @@
 - **Risk Tier:** `high (High-Risk Surface: policies/**)`
 - **Target Modules / Files:** `bin/lib/quota.py`, `policies/tool-contracts.json` (a token-free probe of `agy usage --help`; `min` and `tested` unchanged), `tests/test_quota.sh`, `tests/run_all.sh`, `tests/test_tool_compat.sh`
 - **Acceptance Criteria:**
-  - [ ] RED first with a mock `agy`: both sides of `0.05`, the weekly and the 5-hour bucket, a missing `reset_time`, and every condition of `S31.3b`.
-  - [ ] It finds `agy` in the same order as `ai-delegate`, `AI_DELEGATE_AGY_BIN` included.
+  - [x] RED first with a mock `agy`: both sides of `0.05`, the weekly and the 5-hour bucket, a missing `reset_time`, and every condition of `S31.3b`.
+  - [x] It finds `agy` in the same order as `ai-delegate`, `AI_DELEGATE_AGY_BIN` included.
 - **Verification Command:** `bash tests/test_quota.sh && bash tests/test_tool_compat.sh && python3 -B tests/validate_schemas.py`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5`: Runner and gate tests (RED) and scratch edit script
 - **Covers Spec IDs:** `S31.4a`–`S31.4e`, `S31.5c`–`S31.5e`, `S31.6a`–`S31.6c`
