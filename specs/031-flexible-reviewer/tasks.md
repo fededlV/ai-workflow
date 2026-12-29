@@ -78,9 +78,9 @@
 - **Risk Tier:** `high (High-Risk Surfaces: bin/lib/review_runner.py, bin/lib/review_gate.py)`
 - **Target Modules / Files:** `bin/lib/review_runner.py`, `bin/lib/review_gate.py`
 - **Acceptance Criteria:**
-  - [ ] Human runs the script, then the verification command, and commits `feat(review): choose the reviewer and switch on quota`.
+  - [x] Human runs the script, then the verification command, and commits `feat(review): choose the reviewer and switch on quota`.
 - **Verification Command:** `python3 -B -m py_compile bin/lib/review_runner.py bin/lib/review_gate.py && bash tests/test_review_runner.sh && bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T7`: Phase transitions with same-vendor receipts
 - **Covers Spec IDs:** `S31.5a`, `S31.5b`, `S31.5e`
