@@ -429,7 +429,8 @@ for cmd in \
     'ai-workflow review challenge demo --force-round' \
     'ai-workflow review audit demo --evidence /tmp/x --force' \
     'python3 -B bin/lib/review_runner.py challenge demo --force-round' \
-    'git status && ai-workflow review challenge demo --force-r'; do
+    'git status && ai-workflow review challenge demo --force-r' \
+    'ai-workflow review confirm demo --force-same-vendor'; do
     s22_decide ask "$cmd"
 done
 for cmd in \
@@ -455,6 +456,11 @@ for cmd in \
     "git commit -m 'docs: explain sync-links --with-hooks'"; do
     s22_decide allow "$cmd"
 done
+s31_cmd='ai-workflow review confirm demo --force-same-vendor'
+s31_out="$(jq -nc --arg c "$s31_cmd" '{tool_name:"Bash", tool_input:{command:$c}}' | python3 -B "$GUARD" --agent claude)
+$(jq -nc --arg c "$s31_cmd" '{toolCall:{id:"t1", name:"run_command", args:{CommandLine:$c}}}' | python3 -B "$GUARD" --agent antigravity)"
+[ "$(grep -c HUMAN_AUTH_REQUIRED <<< "$s31_out")" -eq 2 ] && pass "S31.5d: confirming a same-vendor audit needs the human in both agents" \
+    || fail "S31.5d: confirm is not reported as HUMAN_AUTH_REQUIRED ($s31_out)"
 [ "$S22_OK" -eq 1 ] && pass "S22.5a: hook installation and forced review rounds ask the human; reviews and dry runs do not"
 
 # S22.3b: an allowed edit of a spec file records its session as the owner

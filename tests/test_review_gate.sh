@@ -138,7 +138,7 @@ for phase in Build Verify Complete; do
     gate
     case "$phase" in
         Build) check "S22.3b: Build does not block a session that does not own the spec" silent ;;
-        Verify) check "S21.7/S26.6a: Verify blocks with the audit command" blocks "ai-workflow review audit demo --run-verify --reviewer gemini"
+        Verify) check "S21.7/S26.6a: Verify blocks with the audit command" blocks "ai-workflow review audit demo --run-verify --reviewer auto"
                 check "S26.6a: the Verify reason names the fallback" blocks "add or use \`--evidence <file>\`"
                 check "S21.7: the Verify reason keeps evidence outside the repository" blocks "mktemp" ;;
         Complete) check "S21.7: Complete without any audit blocks" blocks "Verify" ;;
@@ -393,10 +393,12 @@ RC=0
 OUT="$(printf '{"cwd":"%s"}' "$R" | python3 -B "$GATE" --agent=antigravity 2>/dev/null)" || RC=$?
 check "S22.2a: --agent=<name> is accepted" continues "challenge two"
 
-gate; check "S22.2b: without an author, Claude asks Gemini" blocks "ai-workflow review challenge two --reviewer gemini"
-gate_ag; check "S22.2b: without an author, Antigravity asks Claude" continues "ai-workflow review challenge two --reviewer claude"
+neutral() { ! jq -r '.reason // ""' <<< "$OUT" | grep -Eiq 'gemini|claude|antigravity|agy|vendor'; } # the reason names no vendor
+gate; check "S31.6a: without an author, Claude asks for --reviewer auto" blocks "ai-workflow review challenge two --reviewer auto"
+gate_ag; check "S31.6a: so does Antigravity" continues "ai-workflow review challenge two --reviewer auto"
+check "S31.6a: the challenge reason names no vendor" neutral
 AI_WORKFLOW_REVIEWER=gemini gate_ag
-check "S22.2b: the command names the reviewer even when the environment overrides it" continues "--reviewer claude"
+check "S31.6a: the environment does not change the command" continues "--reviewer auto"
 
 ag_bad=""
 ag_quiet() { allowed || ag_bad="$ag_bad [$1: rc=$RC $OUT]"; }
@@ -418,15 +420,15 @@ allowed || ws_ok=0
 check "S22.2b: the repository comes from cwd or the first workspace path" test "$ws_ok" -eq 1
 
 author_bad=""
-for pair in claude:gemini antigravity:claude; do
-    author two "${pair%%:*}"
-    gate; blocks "--reviewer ${pair##*:}" || author_bad="$author_bad [${pair%%:*} in Claude]"
-    gate_ag; continues "--reviewer ${pair##*:}" || author_bad="$author_bad [${pair%%:*} in Antigravity]"
+for name in claude antigravity; do
+    author two "$name"
+    gate; blocks "--reviewer auto" || author_bad="$author_bad [$name in Claude]"
+    gate_ag; continues "--reviewer auto" || author_bad="$author_bad [$name in Antigravity]"
 done
-check "S22.2b: the author decides the reviewer in both agents${author_bad}" test -z "$author_bad"
+check "S31.6a: both agents ask for --reviewer auto, whoever the author is${author_bad}" test -z "$author_bad"
 MOCK_VERDICT=READY review challenge two --reviewer gemini
 author two antigravity
-gate; check "S22.2b: a same-vendor receipt is not accepted" blocks "--reviewer claude"
+gate; check "S31.6b: a same-vendor READY is accepted without a warning" test "$RC:$OUT:$ERR" = "0::"
 MOCK_VERDICT=READY review challenge two --reviewer claude
 ready_ok=1
 gate; silent || ready_ok=0
@@ -444,8 +446,9 @@ rm .git/ai-workflow/reviews/two/session-owner.json
 set_field specs/two/spec.md Status Approved
 set_field specs/two/handoff.md "Current Phase" Verify
 author two antigravity
-gate; check "S22.1c: the Verify reason names the expected reviewer" blocks "no Claude audit"
-gate; check "S22.2b: the Verify reason includes --reviewer" blocks "ai-workflow review audit two --run-verify --reviewer claude"
+gate; check "S31.6a: the Verify reason asks for an audit" blocks "have no audit"
+check "S31.6a: the Verify reason names no vendor" neutral
+gate; check "S31.6a: the Verify reason includes --reviewer auto" blocks "ai-workflow review audit two --run-verify --reviewer auto"
 complete_bad=""
 for pair in claude:gemini antigravity:claude; do
     author two "${pair%%:*}"
@@ -453,7 +456,7 @@ for pair in claude:gemini antigravity:claude; do
     rm -rf .git/ai-workflow
     set_field specs/two/handoff.md "Current Phase" Complete
     sed -i '/^| audit-r/d' specs/two/handoff.md
-    gate; blocks "its $(sed 's/./\U&/' <<< "${pair##*:}") audit has not passed" || complete_bad="$complete_bad [unverified ${pair##*:}: $OUT]"
+    gate; { blocks "its audit has not passed" && neutral; } || complete_bad="$complete_bad [unverified ${pair##*:}: $OUT]"
     MOCK_VERDICT=PASS AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer "${pair##*:}"
     for state in receipt clone; do
         [ "$state" = receipt ] || rm -rf .git/ai-workflow
@@ -468,6 +471,33 @@ MOCK_VERDICT=PASS AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" -
 gate_ag
 claude_closure() { allowed && grep -Fq "Completed spec two; Claude audit PASS." "$ENGRAM_CALLS"; }
 check "S22.1c: Antigravity saves the closure and attributes it to the reviewer" claude_closure
+
+# --- S31.6b: an own-vendor audit of a Tier 3 spec waits for the human ---
+author two claude
+MOCK_VERDICT=PASS AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer claude
+rm -f .git/ai-workflow/reviews/two/closure.saved
+: > "$ENGRAM_CALLS"
+unconfirmed() { # one warning that names the command, and no closure
+    [ "$(grep -c WARN <<< "$ERR")" -eq 1 ] && grep -Fq "ai-workflow review confirm two --force-same-vendor" <<< "$ERR" \
+        && [ ! -s "$ENGRAM_CALLS" ] && [ ! -e .git/ai-workflow/reviews/two/closure.saved ]
+}
+wait_bad=""
+for phase in Verify Complete; do
+    set_field specs/two/handoff.md "Current Phase" "$phase"
+    gate; { silent && unconfirmed; } || wait_bad="$wait_bad [$phase in Claude: $OUT $ERR]"
+    gate_ag; { allowed && unconfirmed; } || wait_bad="$wait_bad [$phase in Antigravity: $OUT $ERR]"
+done
+check "S31.6b: an unconfirmed own-vendor audit warns once, does not block and saves no closure${wait_bad}" test -z "$wait_bad"
+"$AI_WF" review confirm two --force-same-vendor >/dev/null 2>&1 || true
+gate; check "S31.6b: after the confirmation the closure is saved without a warning" \
+    test "$RC:$OUT:$ERR:$(grep -c 'Completed spec two; Claude audit PASS' "$ENGRAM_CALLS")" = "0:::1"
+set_field specs/two/spec.md Tier "Tier 2"
+set_field specs/two/handoff.md "Current Phase" Verify
+MOCK_VERDICT=PASS AI_WORKFLOW_ENGRAM=off review audit two --evidence "$TMP/ev" --reviewer claude
+gate; check "S31.6b: an own-vendor Tier 2 audit needs no confirmation" test "$RC:$OUT:$ERR" = "0::"
+set_field specs/two/spec.md Tier "Tier 3"
+set_field specs/two/handoff.md "Current Phase" Complete
+author two antigravity
 touch .ai-workflow.yml
 : > "$T"; call Bash "$commit_cmd"
 gate_ag "$(jq -cn --arg t "$T" '{transcript_path:$t,conversationId:"ag1"}')"
@@ -555,6 +585,8 @@ sed -i '0,/\[ \] pending/s//[x] done/' "$BT"
 turn own1; check "S22.3b: a finished task is progress" blocks "pending tasks: T2. "
 sed -i 's/\[ \] pending/[x] done/' "$BT"
 turn own1; check "S22.3/S26.6a: finishing the tasks leads to Verify" blocks "ai-workflow spec phase bld Verify"
+check "S31.6a: the end of the build asks for --reviewer auto" blocks "--reviewer auto"
+check "S31.6a: and names no vendor" neutral
 turn own1; check "S22.3b: the move to Verify is requested once" silent
 touch -d '40 days ago' "$GS/old.json" 2>/dev/null || touch -t 202001010000 "$GS/old.json"
 git commit -q --allow-empty -m more
@@ -575,8 +607,10 @@ turn own1; check "S22.3b: the first stop asks for the challenge" blocks "ai-work
 run_state() { jq -e --argjson n "$1" --arg k "loop:$2:" '.count == $n and (.last_fp | startswith($k))' "$GS/$(sha own1).json" >/dev/null; }
 check "S22.3b: the request is stored with a count of 1" run_state 1 challenge-run
 go_on own1; check "S22.3b: the same request without progress lets the agent stop" silent
-MOCK_VERDICT=NOT_READY review challenge loop
+MOCK_VERDICT=NOT_READY review challenge loop --reviewer claude # S31.6c: from the author's own vendor
 go_on own1; check "S22.3: NOT_READY asks the owner for fixes in the same turn" blocks "returned NOT_READY (failed round 1 of 3)"
+check "S31.6a: the fixes are reviewed with --reviewer auto" blocks "--reviewer auto"
+check "S31.6a: the request for fixes names no vendor" neutral
 check "S22.3: the request for challenge fixes keeps approval human" blocks "Do not change Status"
 check "S22.3: the request for fixes allows a pause" blocks "If the user asked you to pause"
 check "S22.3b: the second request of the turn is counted" run_state 2 challenge-fix
@@ -596,6 +630,8 @@ printf 'change\n' >> app.txt
 turn own1; check "S22.3: Verify asks for the audit" blocks "ai-workflow review audit loop"
 MOCK_VERDICT=FAIL review audit loop --evidence "$TMP/ev"
 go_on own1; check "S22.3: FAIL asks the owner for fixes in the same turn" blocks "returned FAIL (failed round 1 of 3)"
+check "S31.6a: the audit fixes are reviewed with --reviewer auto" blocks "--reviewer auto"
+check "S31.6a: the request for audit fixes names no vendor" neutral
 turn other; check "S22.3b: audit fixes are not asked from another session" silent
 printf 'fix\n' >> app.txt
 go_on own1; check "S22.3: fixed code asks for another audit in the same turn" blocks "ai-workflow review audit loop"

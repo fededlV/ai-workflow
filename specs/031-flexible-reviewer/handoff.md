@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T4`
-- **Pending Tasks:** `T5`–`T8`
+- **Completed Tasks:** `T1`–`T5`
+- **Pending Tasks:** `T6` (human), `T7`, `T8`
 
 ---
 
@@ -33,6 +33,8 @@
   7. (Minor) Unmeasured CLI facts: now measured, except the values of a real Claude limit error (`A1`, `A4`, `A5`).
 - **Cost of `challenge-r1`:** the Gemini 5-hour quota went from 78 % to 41 % and the weekly one from 59 % to 51 % in 13 minutes. Other Gemini use in that time is not excluded.
 - **`challenge-r2` (`gemini`, `2026-12-29`): `READY`** (0 findings). The Gemini 5-hour quota went from 41 % to 9 % and the weekly one from 50 % to 43 % in 11 minutes, with the same caveat.
+
+- **`T6` script (from `T5`):** `/tmp/claude-1000/s/001295715847/scratchpad/apply_flexible_reviewer.py <checkout root>`, SHA-256 `7cdabf442638b079ee055ab1ccf6a8c1f20e909682d7f9f202ff79cc77070e14`. In a copy of this branch without `.git` it applied 15 edits to `review_runner.py` and 11 to `review_gate.py`, a second run refused, `py_compile` passed, and `test_review_runner.sh` gave `99 passed, 0 failed`, `test_review_gate.sh` `139 passed, 0 failed`. Before `T6` the same suites give 17 and 25 failures. `/tmp` is cleared on reboot.
 
 ### Parent Evidence (`2026-12-29`)
 

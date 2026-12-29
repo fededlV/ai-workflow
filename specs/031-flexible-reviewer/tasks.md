@@ -64,12 +64,12 @@
 - **Risk Tier:** `high (High-Risk Surfaces: bin/lib/review_runner.py, bin/lib/review_gate.py)`
 - **Target Modules / Files:** `tests/test_review_runner.sh`, `tests/test_review_gate.sh`, `tests/test_hooks.sh` (committed RED); scratch script `apply_flexible_reviewer.py` in the session scratchpad (path recorded in `handoff.md`)
 - **Acceptance Criteria:**
-  - [ ] RED cases for each criterion; `S31.5d` and `S31.5e` are regression guards. The `S22.2b` assertions that reject a same-vendor receipt or name a vendor are updated.
-  - [ ] One function in `review_runner.py` classifies a passing receipt as other vendor, own vendor, or own vendor that needs confirmation; the gate and `spec_tools.py` share it and act on it as `S31.5` and `S31.6` say.
-  - [ ] The script refuses to run unless each of its edits matches exactly once.
-  - [ ] In a disposable copy of the repository without `.git`, the script applies, `py_compile` passes, and both suites are GREEN.
+  - [x] RED cases for each criterion; `S31.5d` and `S31.5e` are regression guards. The `S22.2b` assertions that reject a same-vendor receipt or name a vendor are updated.
+  - [x] One function in `review_runner.py` classifies a passing receipt as other vendor, own vendor, or own vendor that needs confirmation; the gate and `spec_tools.py` share it and act on it as `S31.5` and `S31.6` say.
+  - [x] The script refuses to run unless each of its edits matches exactly once.
+  - [x] In a disposable copy of the repository without `.git`, the script applies, `py_compile` passes, and both suites are GREEN.
 - **Verification Command:** `bash tests/test_hooks.sh && bash tests/test_review_runner.sh && bash tests/test_review_gate.sh` (the last two are RED until `T6`)
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T6`: Apply the scratch script
 - **Covers Spec IDs:** `S31.4a`–`S31.4e`, `S31.5c`, `S31.5e`, `S31.6a`–`S31.6c`

@@ -97,9 +97,11 @@ MOCK
 chmod +x "$TMP/verdict"
 cat > "$TMP/agy" << 'MOCK'
 #!/usr/bin/env bash
+if [ "$1" = usage ]; then echo call >> "$MOCK_CALLS.usage"; printf '%s\n' "${MOCK_USAGE:-}"; exit 0; fi
 echo call >> "$MOCK_CALLS"
 printf '%s\0' "$@" > "$MOCK_ARGV"
 [ -n "${MOCK_SLEEP:-}" ] && sleep "$MOCK_SLEEP"
+[ -n "${MOCK_QUOTA:-}" ] && { printf '{"conversation_id":"c","status":"ERROR","response":"","error":"Individual quota reached. Resets in 2h4m41s."}\n'; exit 3; }
 [ -n "${MOCK_FAIL:-}" ] && { printf '{"conversation_id":"c","status":"ERROR","response":""}\n'; exit 0; }
 jq -cn --argjson v "$("${0%/*}/verdict")" '{conversation_id:"conv-x",status:"SUCCESS",response:"REVIEW_VERDICT: PASS",structured_output:$v}'
 MOCK
@@ -340,6 +342,7 @@ cat > "$TMP/claude" << 'MOCK'
 #!/usr/bin/env bash
 echo call >> "$MOCK_CLAUDE_CALLS"
 printf '%s\n' "$@" > "$MOCK_CLAUDE_ARGV"
+[ -n "${MOCK_CLAUDE_QUOTA:-}" ] && { printf '{"session_id":"claude-q","is_error":true,"api_error_status":429,"result":"hit your 5-hour limit, resets 2:30am"}\n'; exit 1; }
 jq -cn --argjson v "$("${0%/*}/verdict")" '{session_id:"claude-s",is_error:false,permission_denials:[],result:"",structured_output:$v}'
 MOCK
 chmod +x "$TMP/claude"
@@ -388,7 +391,87 @@ for placeholder in "" "-" "<claude | antigravity>"; do
 done
 AI_WORKFLOW_HOST_AGENT=claude pick "host claude" gemini -
 AI_WORKFLOW_HOST_AGENT=gpt pick "host invalid" error -
-check "S22.1a: the first source with a value selects the reviewer${pick_bad}" test -z "$pick_bad"
+pick "flag auto, author claude" gemini claude --reviewer auto
+pick "flag auto, author antigravity" claude antigravity --reviewer auto
+pick "flag auto, author invalid" error robot --reviewer auto
+AI_WORKFLOW_REVIEWER=claude pick "flag auto before env" gemini claude --reviewer auto
+AI_WORKFLOW_REVIEWER=auto pick "env auto, author antigravity" claude antigravity
+AI_WORKFLOW_REVIEWER=auto AI_WORKFLOW_HOST_AGENT=antigravity pick "env auto, host antigravity" claude -
+AI_WORKFLOW_REVIEWER=auto pick "env auto, no author or host" gemini -
+check "S22.1a/S31.4a: the first source with a value selects the reviewer${pick_bad}" test -z "$pick_bad"
+
+# --- S31.4: auto switches to the other reviewer when a quota is used up ---
+usage_of() { printf '{"command":{"data":{"groups":[{"buckets":[{"id":"gemini-5h","remaining_fraction":%s,"reset_time":"2026-12-29T16:22:33Z"}]}]}}}' "$1"; }
+SPENT="$(usage_of 0.01)" PLENTY="$(usage_of 0.9)"
+lines() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi; }
+auto() { # auto <author> <review args...> ; sets GOT="<rc> <gemini calls>/<claude calls>/<quota checks> <switch lines>"
+    cp "$TMP/handoff-s22" "$HANDOFF"
+    set_field "$HANDOFF" "Author Agent" "$1"
+    shift
+    rm -f "${MOCK_CALLS:?}" "${MOCK_CALLS:?}.usage" "${MOCK_CLAUDE_CALLS:?}" "${MOCK_CLAUDE_ARGV:?}" "${STATE:?}/challenge.unavailable"
+    run "$@"
+    GOT="$RC $(lines "$MOCK_CALLS")/$(lines "$MOCK_CLAUDE_CALLS")/$(lines "$MOCK_CALLS.usage") $(grep -c '^REVIEW_REVIEWER_SWITCHED:' <<< "$ERR" || true)"
+}
+fresh() { rm -f "${STATE:?}/challenge.json"; auto "$@"; }
+switched() { grep -Eq "^REVIEW_REVIEWER_SWITCHED: .*$1.*$2.*$3" <<< "$ERR"; } # <from> <to> <reset time>
+rows() { grep -Ec "^\| challenge-r1 \|" "$HANDOFF"; }
+receipt_of() { jq -r '"\(.reviewer) \(.verdict) \(.round) \(.failed_rounds)"' "$STATE/challenge.json" 2>/dev/null || echo none; }
+
+MOCK_USAGE="$SPENT" fresh claude challenge demo
+by_check() { [ "$GOT" = "0 0/1/1 1" ] && switched gemini claude 2026-12-29T16:22:33Z && [ "$(receipt_of)" = "claude READY 1 0" ] && [ "$(rows)" -eq 2 ]; }
+check "S31.4b: an exhausted Gemini is not called, and Claude reviews instead" by_check
+MOCK_USAGE="$PLENTY" fresh claude challenge demo --reviewer auto
+check "S31.4b: an available Gemini is called after one check (got $GOT)" test "$GOT" = "0 1/0/1 0"
+MOCK_USAGE="junk" fresh claude challenge demo
+check "S31.4b: an unknown quota does not switch (got $GOT)" test "$GOT" = "0 1/0/1 0"
+MOCK_USAGE="$SPENT" fresh antigravity challenge demo
+check "S31.4b: no quota check when Claude is the next reviewer (got $GOT)" test "$GOT" = "0 0/1/0 0"
+receipt challenge x NOT_READY 3
+MOCK_USAGE="$SPENT" auto claude challenge demo
+check "S31.4b: no quota check past the round limit (got $GOT)" test "$GOT" = "9 0/0/0 0"
+
+MOCK_QUOTA=1 MOCK_USAGE="$PLENTY" fresh claude challenge demo
+by_failure() {
+    [ "$GOT" = "0 1/1/1 1" ] && switched gemini claude "2h4m41s" && [ "$(receipt_of)" = "claude READY 1 0" ] \
+        && grep -Fq "Spec-Challenge attempt 1 of" "$MOCK_CLAUDE_ARGV" && tr '\0' '\n' < "$MOCK_ARGV" | grep -Fq "Spec-Challenge attempt 1 of"
+}
+check "S31.4c: a review that ends without quota switches once, with the same attempt" by_failure
+verdict_row() {
+    grep -Eq '^\| challenge-r1 \| architect.*\| gemini-4-neon-high \| - \| - \|$' "$HANDOFF" \
+        && grep -Eq '^\| challenge-r1 \| architect.*\| sonnet \| - \| READY \|$' "$HANDOFF" && [ "$(rows)" -eq 4 ]
+}
+check "S31.4e: the verdict goes to the row of the reviewer that gave it" verdict_row
+MOCK_CLAUDE_QUOTA=1 MOCK_USAGE="$PLENTY" fresh antigravity challenge demo
+from_claude() { [ "$GOT" = "0 1/1/1 1" ] && switched claude gemini "2:30am" && [ "$(receipt_of)" = "gemini READY 1 0" ]; }
+check "S31.4c: Claude without quota switches to Gemini after its check" from_claude
+MOCK_FAIL=1 fresh claude challenge demo
+other_failure() { [ "$GOT" = "7 1/0/1 0" ] && grep -Fq "REVIEW_DELEGATE_FAILED" <<< "$ERR"; }
+check "S31.4c: any other failure does not switch" other_failure
+
+exhausted() { # exhausted <want GOT> <reviewer>... ; the previous receipt stays, and the gate pauses
+    [ "$GOT" = "$1" ] || { echo "got $GOT" >&2; return 1; }
+    shift
+    local line name
+    line="$(grep '^REVIEW_QUOTA_EXHAUSTED: ' <<< "$ERR")" || return 1
+    for name in gemini claude; do
+        if [[ " $* " == *" $name "* ]]; then [[ "$line" == *"$name"* ]] || return 1; else [[ "$line" != *"$name"* ]] || return 1; fi
+    done
+    cmp -s "$TMP/receipt-s31" "$STATE/challenge.json" && [ -e "$STATE/challenge.unavailable" ]
+}
+receipt challenge x NOT_READY 1 && cp "$STATE/challenge.json" "$TMP/receipt-s31"
+MOCK_QUOTA=1 MOCK_CLAUDE_QUOTA=1 auto claude challenge demo
+check "S31.4d: auto without quota at both vendors exits 7 and names both" exhausted "7 1/1/1 1" gemini claude
+MOCK_CLAUDE_QUOTA=1 MOCK_USAGE="$SPENT" auto claude challenge demo
+check "S31.4d: also when the quota check excluded Gemini" exhausted "7 0/1/1 1" gemini claude
+MOCK_CLAUDE_QUOTA=1 MOCK_USAGE="$SPENT" auto antigravity challenge demo
+check "S31.4c: an exhausted alternative is not called and no switch is reported" exhausted "7 0/1/1 0" gemini claude
+for name in gemini agy; do
+    MOCK_QUOTA=1 MOCK_USAGE="$SPENT" auto claude challenge demo --reviewer "$name"
+    check "S31.4d: an explicit $name is called without a quota check and never replaced" exhausted "7 1/0/0 0" gemini
+done
+MOCK_CLAUDE_QUOTA=1 AI_WORKFLOW_REVIEWER=claude auto claude challenge demo
+check "S31.4d: an explicit claude is never replaced" exhausted "7 0/1/0 0" claude
+rm -f "${STATE:?}/challenge.json" "${STATE:?}/challenge.unavailable"
 
 rm -f "$MOCK_CALLS" "$MOCK_CLAUDE_CALLS"
 abbrev_ok=1
@@ -440,6 +523,50 @@ jq '.reviewer = "gpt"' "$TMP/old.json" > "$STATE/audit.json"
 run status demo
 check "S22.1c: receipts without a reviewer are Gemini's, and unknown reviewers are invalid" \
     test "$old_reviewer:$(grep -c '^audit: invalid' <<< "$OUT")" = gemini:1
+
+# --- S31.5c / S31.5e: a human confirms an audit by the author's own vendor ---
+cp "$TMP/handoff-s22" "$HANDOFF"
+set_field "$HANDOFF" "Author Agent" claude
+own_audit() { MOCK_VERDICT="$1" run audit demo --evidence "$EV" --reviewer "$2" --force-round; cp "$STATE/audit.json" "$TMP/own.json"; }
+confirm() { run confirm demo --force-same-vendor; }
+own_audit PASS claude
+jq '.note = "kept"' "$TMP/own.json" > "$STATE/audit.json" && cp "$STATE/audit.json" "$TMP/own.json"
+confirm_bad=""
+refused() { # refused <label> <text> ; exit 2 with a reason, and an unchanged receipt
+    { [ "$RC" -eq 2 ] && grep -Fq -- "$2" <<< "$ERR" && cmp -s "$TMP/own.json" "$STATE/audit.json"; } || confirm_bad="$confirm_bad [$1 rc=$RC $ERR]"
+}
+run confirm demo; refused "no flag" "--force-same-vendor"
+run confirm demo --force-same; refused "abbreviated flag" "--force-same"
+for value in - robot; do set_field "$HANDOFF" "Author Agent" "$value"; confirm; refused "author $value" "Author Agent"; done
+set_field "$HANDOFF" "Author Agent" antigravity; confirm; refused "other vendor" "other vendor"
+set_field "$HANDOFF" "Author Agent" claude
+printf 'late\n' >> app.txt; confirm; refused "stale" "stale"; sed -i '$d' app.txt
+mv "$STATE/audit.json" "$TMP/moved.json"; confirm
+{ [ "$RC" -eq 2 ] && [ ! -e "$STATE/audit.json" ]; } || confirm_bad="$confirm_bad [missing rc=$RC]"
+mv "$TMP/moved.json" "$STATE/audit.json"
+confirm
+confirmed_ok() {
+    [ "$RC" -eq 0 ] && jq -e '.same_vendor_confirmed | test("^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$")' "$STATE/audit.json" >/dev/null \
+        && [ "$(jq -S 'del(.same_vendor_confirmed)' "$STATE/audit.json")" = "$(jq -S . "$TMP/own.json")" ]
+}
+check "S31.5c: confirm adds the UTC time and keeps every other field" confirmed_ok
+run status demo
+check "S31.5e: a confirmed receipt stays current" grep -Eq '^audit: current verdict=PASS ' <<< "$OUT"
+corrupt_bad=""
+for value in '""' null 5 true; do
+    jq ".same_vendor_confirmed = $value" "$TMP/own.json" > "$STATE/audit.json"
+    run status demo
+    grep -q '^audit: invalid' <<< "$OUT" || corrupt_bad="$corrupt_bad [$value]"
+done
+check "S31.5e: a confirmation that is not a non-empty string is corrupt${corrupt_bad}" test -z "$corrupt_bad"
+cp "$TMP/own.json" "$STATE/audit.json"; confirm
+own_audit PASS claude
+new_audit_ok() { [ "$RC" -eq 0 ] && jq -e 'has("same_vendor_confirmed") | not' "$STATE/audit.json" >/dev/null; }
+check "S31.5c: a new audit has no confirmation" new_audit_ok
+own_audit FAIL claude; confirm; refused "FAIL" "FAIL"
+set_field "$SPEC" Tier "Tier 2 (Feature)"; own_audit PASS claude; confirm; refused "Tier 2" "Tier 3"
+set_field "$SPEC" Tier "Tier 3"
+check "S31.5c: confirm refuses anything but a current own-vendor PASS of a Tier 3 spec${confirm_bad}" test -z "$confirm_bad"
 git checkout -q -- "$HANDOFF"
 
 git stash -qu && set_field "$SPEC" "Baseline Commit" HEAD && git commit -qam rebase
@@ -690,10 +817,10 @@ git add -A && git commit -qm spec
 printf 'change\n' >> app.txt
 approve() { set_field "$SPEC" Status Approved; set_field "$SPEC" "Approved By" human; set_field "$SPEC" "Approval Date" 2026-12-21; }
 mode_of() { python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$1"; }
-no_calls() { [ ! -e "$MOCK_CALLS" ] && [ ! -e "$MOCK_CLAUDE_CALLS" ]; }
+no_calls() { [ ! -e "$MOCK_CALLS" ] && [ ! -e "$MOCK_CALLS.usage" ] && [ ! -e "$MOCK_CLAUDE_CALLS" ]; }
 no_attempt() { no_calls && [ ! -e "$STATE/challenge.unavailable" ] && [ ! -e "$STATE/audit.unavailable" ] && cmp -s "$TMP/h26" "$HANDOFF"; }
 cp "$HANDOFF" "$TMP/h26"
-rm -f "$MOCK_CALLS" "$MOCK_CLAUDE_CALLS"
+rm -f "$MOCK_CALLS" "$MOCK_CALLS.usage" "$MOCK_CLAUDE_CALLS"
 
 # --- S26.2a: lint gate ---
 lint_refused() {
@@ -821,7 +948,7 @@ agents() { # agents ; stdin is AGENTS.md at a new Baseline Commit, while the wor
     set_field "$SPEC" "Baseline Commit" "$(git rev-parse HEAD)"
     printf '## Commands\n\n- **Test (All):** `echo worktree >> %s`\n' "$RAN" > AGENTS.md
     cp "$HANDOFF" "$TMP/h26"
-    rm -rf "$STATE" "$RAN" "$MOCK_CALLS" "$MOCK_CLAUDE_CALLS"
+    rm -rf "$STATE" "$RAN" "$MOCK_CALLS" "$MOCK_CALLS.usage" "$MOCK_CLAUDE_CALLS"
 }
 bullets() { printf '# Rules\n\n## Commands\n\n'; while [ $# -gt 0 ]; do printf -- '- **%s:** `%s`\n' "$1" "$2"; shift 2; done; printf '\n## Next\n\n- **Test (All):** `echo next >> %s`\n' "$RAN"; }
 audit_it() { MOCK_CRITERIA="$BOTH" MOCK_VERDICT=PASS PATH="$TMP/tools:$PATH" run audit demo "$@"; }
