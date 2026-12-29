@@ -27,11 +27,11 @@
 - **Risk Tier:** `high (High-Risk Surface: bin/ai-delegate)`
 - **Target Modules / Files:** `bin/ai-delegate`, `tests/test_t2_ai_delegate.sh`, `tests/test_ai_delegate_schema.sh`
 - **Acceptance Criteria:**
-  - [ ] RED first, with mock agents that return the errors of spec `A2` and `A3`, in plan, edit and schema mode.
-  - [ ] Regression guards for `S31.2c`: a review that discusses quotas, a `500` error and an empty response.
-  - [ ] `ai-delegate --help` documents exit code `6`.
+  - [x] RED first, with mock agents that return the errors of spec `A2` and `A3`, in plan, edit and schema mode.
+  - [x] Regression guards for `S31.2c`: a review that discusses quotas, a `500` error and an empty response.
+  - [x] `ai-delegate --help` documents exit code `6`.
 - **Verification Command:** `bash -n bin/ai-delegate && bash tests/test_t2_ai_delegate.sh && bash tests/test_ai_delegate_schema.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3`: Token use in telemetry and metrics
 - **Covers Spec IDs:** `S31.7a`, `S31.7b`

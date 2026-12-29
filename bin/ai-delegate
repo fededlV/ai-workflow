@@ -61,6 +61,7 @@ EXIT CODES:
   0  Success
   2  Usage, invalid --json-schema, untrusted-input, retired-model, or unsupported policy-effort error
   5  Missing handoff.md for --spec
+  6  The agent has no quota left (DELEGATE_QUOTA_EXHAUSTED)
   7  Delegated CLI failed, returned no response or no structured output, or could not read a file (DELEGATE_STATUS_ERROR)
   8  Git worktree conflict
 EOF
@@ -846,6 +847,21 @@ EXTRACTED_STATUS="$(printf '%s' "$RAW_OUT" | jq -r '.status // empty' 2>/dev/nul
 EXTRACTED_ERROR="$(printf '%s' "$RAW_OUT" | jq -r 'if .error == null or .error == "" then "none" elif (.error | type) == "string" then .error else (.error | tojson) end' 2>/dev/null | tr '\r\n' '  ' | tr -d '\000-\037' || true)"
 EXTRACTED_ERROR="${EXTRACTED_ERROR:-none}"
 
+# The reported error, on one line, when the envelope says that the agent's quota is used up; otherwise empty.
+QUOTA_ERROR="$(printf '%s' "$RAW_OUT" | jq -rs --arg agent "$AGENT" '
+    def one_line: gsub("[[:cntrl:][:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");
+    if length != 1 or (.[0] | type) != "object" then empty else .[0]
+        | if $agent == "claude" then
+              (if (.result | type) == "string" then .result else "" end) as $text
+              | select(.is_error == true and (.api_error_status == 429 or ($text | test("hit your[^\\n]*limit"; "i"))))
+              | ($text | one_line) | if . == "" then "status 429" else . end
+          else
+              (if (.error | type) == "string" then .error else (.error // "" | tojson) end) as $text
+              | select(.status != "SUCCESS" and ($text | test("quota reached|RESOURCE_EXHAUSTED"; "i")))
+              | ($text | one_line)
+          end
+    end' 2>/dev/null || true)"
+
 # In plan mode, a SUCCESS envelope without a response, or with a denied file read, is not a completed review.
 # Edit mode is excluded: its changes are already applied, so a retryable failure would repeat them.
 if [ "$EXTRACTED_STATUS" = "SUCCESS" ] && [ "$RESOLVED_ROLE_MODE" = "plan" ]; then
@@ -903,7 +919,13 @@ if [ -n "$JSON_SCHEMA" ]; then
 fi
 
 STATUS_FAILED=0
-if [ -n "$EXTRACTED_STATUS" ] && [ "$EXTRACTED_STATUS" != "SUCCESS" ]; then
+if [ -n "$QUOTA_ERROR" ]; then
+    # Takes precedence over the other failures, so that a caller can switch to another agent.
+    STATUS_FAILED=1
+    EXTRACTED_TEXT=""
+    CLI_RC=6
+    printf 'DELEGATE_QUOTA_EXHAUSTED: agent=%s error=%s\n' "$AGENT" "$QUOTA_ERROR" >&2
+elif [ -n "$EXTRACTED_STATUS" ] && [ "$EXTRACTED_STATUS" != "SUCCESS" ]; then
     STATUS_FAILED=1
     printf 'DELEGATE_STATUS_ERROR: status=%s error=%s\n' "$EXTRACTED_STATUS" "$EXTRACTED_ERROR" >&2
     if [ "$CLI_RC" -eq 0 ]; then

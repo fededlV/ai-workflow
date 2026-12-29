@@ -722,6 +722,67 @@ else
     fail "S22.1b: an unrelated claude result changed:$c22_bad"
 fi
 
+# --- S31.2: a used-up quota exits 6; every other failure keeps its exit code ---
+q31_bad=""
+q31_run() { # q31_run <agent> <prompt-id> <cli exit code> <stdout> ; sets Q31_RC and Q31_OUT, stderr in q31.err
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" %q\nexit %s\n' "$4" "$3" > "$MOCK_BIN/mock-q31"
+    chmod +x "$MOCK_BIN/mock-q31"
+    Q31_RC=0
+    Q31_OUT="$(AI_DELEGATE_CLAUDE_BIN="$MOCK_BIN/mock-q31" AI_DELEGATE_AGY_BIN="$MOCK_BIN/mock-q31" \
+        "$DELEGATE" "$1" --prompt-id "$2" "P" 2>"$TMP_BASE/q31.err")" || Q31_RC=$?
+}
+q31_quota() { # q31_quota <agent> <reported error> <stdout> ; plan and edit mode, whatever the CLI's exit code is
+    local pid cli_rc
+    for pid in architect/spec-challenge builder/tdd-slice; do
+        for cli_rc in 0 3; do
+            q31_run "$1" "$pid" "$cli_rc" "$3"
+            if [ "$Q31_RC" -ne 6 ] || [ -n "$Q31_OUT" ] || grep -Fq DELEGATE_STATUS_ERROR "$TMP_BASE/q31.err" \
+                || [ "$(grep "^DELEGATE_QUOTA_EXHAUSTED:" "$TMP_BASE/q31.err")" != "DELEGATE_QUOTA_EXHAUSTED: agent=$1 error=$2" ]; then
+                q31_bad="$q31_bad [$1 $pid cli=$cli_rc rc=$Q31_RC out='$Q31_OUT' err='$(cat "$TMP_BASE/q31.err")']"
+            fi
+        done
+    done
+}
+q31_same() { # q31_same <agent> <prompt-id> <cli exit code> <want exit code> <want stdout> <stdout>
+    q31_run "$1" "$2" "$3" "$6"
+    if [ "$Q31_RC" -ne "$4" ] || [ "$Q31_OUT" != "$5" ] || grep -Fq DELEGATE_QUOTA_EXHAUSTED "$TMP_BASE/q31.err"; then
+        q31_bad="$q31_bad [$1 $2 cli=$3 rc=$Q31_RC out='$Q31_OUT' err='$(cat "$TMP_BASE/q31.err")']"
+    fi
+}
+q31_report() { if [ -z "$q31_bad" ]; then pass "$1"; else fail "$1:$q31_bad"; fi; q31_bad=""; }
+Q31_AGY='Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h4m41s.'
+Q31_CLAUDE="You've hit your 5-hour limit · resets 2:30am"
+q31_quota gemini "$Q31_AGY" "{\"conversation_id\":\"q\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"$Q31_AGY\"}"
+q31_quota gemini "model resource_exhausted now" '{"conversation_id":"q","status":"ERROR","response":"partial","error":"model\nresource_exhausted\r\n now"}'
+q31_quota gemini '{"code":429,"status":"RESOURCE_EXHAUSTED"}' '{"conversation_id":"q","status":"FAILED","error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}'
+q31_report "S31.2a: a used-up agy quota exits 6 with one line and empty stdout in plan and edit mode"
+
+q31_quota claude "$Q31_CLAUDE" "{\"session_id\":\"q\",\"is_error\":true,\"api_error_status\":429,\"result\":\"$Q31_CLAUDE\"}"
+q31_quota claude "$Q31_CLAUDE" "{\"session_id\":\"q\",\"is_error\":true,\"api_error_status\":null,\"result\":\"$Q31_CLAUDE\"}"
+q31_quota claude "YOU HIT YOUR WEEKLY LIMIT" '{"session_id":"q","is_error":true,"result":"YOU HIT YOUR WEEKLY LIMIT"}'
+q31_quota claude "Too many requests" '{"session_id":"q","is_error":true,"api_error_status":429,"result":"Too many requests"}'
+q31_quota claude "status 429" '{"session_id":"q","is_error":true,"api_error_status":429,"result":" \n"}'
+q31_quota claude "status 429" '{"session_id":"q","is_error":true,"api_error_status":429}'
+q31_report "S31.2b: a used-up claude limit exits 6 by status or by text"
+
+Q31_TALK="RESOURCE_EXHAUSTED: quota reached, you hit your limit"
+for q31_pid in architect/spec-challenge builder/tdd-slice; do
+    q31_same gemini "$q31_pid" 0 0 "$Q31_TALK" "{\"conversation_id\":\"q\",\"status\":\"SUCCESS\",\"response\":\"$Q31_TALK\"}"
+    q31_same claude "$q31_pid" 0 0 "$Q31_TALK" "{\"session_id\":\"q\",\"is_error\":false,\"api_error_status\":null,\"result\":\"$Q31_TALK\"}"
+done
+q31_same gemini architect/spec-challenge 0 7 "" '{"conversation_id":"q","status":"SUCCESS","response":"","error":"quota reached"}'
+q31_same gemini architect/spec-challenge 3 3 "$Q31_TALK" "{\"conversation_id\":\"q\",\"status\":\"ERROR\",\"response\":\"$Q31_TALK\",\"error\":\"boom\"}"
+q31_same claude architect/spec-challenge 1 7 "" '{"session_id":"q","is_error":true,"api_error_status":500,"result":"API Error: 500"}'
+q31_same claude architect/spec-challenge 1 7 "" '{"session_id":"q","is_error":true,"result":"You hit your\nother limit"}'
+q31_same claude architect/spec-challenge 1 7 "" "You've hit your 5-hour limit"
+q31_same claude architect/spec-challenge 0 7 "" '{"session_id":"q","is_error":false,"result":""}'
+q31_report "S31.2c: answers about quotas, a 500 error, raw text and empty responses keep their result"
+if "$DELEGATE" --help | grep -Eq '^  6  .*DELEGATE_QUOTA_EXHAUSTED'; then
+    pass "S31.2: --help documents exit code 6"
+else
+    fail "S31.2: --help does not document exit code 6"
+fi
+
 # --- S23.2a/b/c: Policy-driven model/effort resolution & retired-model fail-fast ---
 s23_run() { # s23_run <args...> ; sets S23_RC, S23_OUT, S23_ERR
     S23_RC=0

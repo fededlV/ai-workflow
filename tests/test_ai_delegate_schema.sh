@@ -86,6 +86,19 @@ rejects gemini READ_DENIED "{\"conversation_id\":\"s\",\"status\":\"SUCCESS\",\"
 rejects gemini ERROR "{\"conversation_id\":\"s\",\"status\":\"ERROR\",\"response\":\"x\",\"structured_output\":$SO}"
 rejects gemini CANCELLED '{"conversation_id":"s","status":"CANCELLED","response":"x"}'
 
+# --- S31.2: a used-up quota takes precedence over the schema checks ---
+quota() { # quota <agent> <envelope>
+    MOCK_OUT="$2" MOCK_RC=3 review "$1"
+    check "S31.2: $1 without quota exits 6 with --json-schema" \
+        test "$RC:$OUT:$(grep -c "^DELEGATE_QUOTA_EXHAUSTED: agent=$1 " "$TMP/err"):$(grep -c "^DELEGATE_STATUS_ERROR" "$TMP/err")" = "6::1:0"
+    check "S31.2: telemetry records exit code 6 for $1" \
+        test "$(tail -n 1 "$HOME/.local/state/ai-workflow/telemetry.jsonl" | jq -r .exit_code)" = 6
+}
+quota gemini "{\"conversation_id\":\"s\",\"status\":\"ERROR\",\"error\":\"Individual quota reached.\",\"structured_output\":$SO}"
+quota claude '{"session_id":"s","is_error":true,"api_error_status":429,"result":"x"}'
+MOCK_OUT='{"conversation_id":"s","status":"SUCCESS","response":"x","structured_output":{"summary":"quota reached"}}' review gemini
+check "S31.2c: a structured verdict about quotas succeeds" test "$RC:$OUT" = '0:{"summary":"quota reached"}'
+
 # --- schema file validation happens before any side effect ---
 printf '{bad' > bad.json
 printf '[{"type":"object"}]' > array.json
