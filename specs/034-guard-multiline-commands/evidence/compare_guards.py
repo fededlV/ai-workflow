@@ -39,6 +39,7 @@ SAMPLES = [
 SINGLE = [
     CLOUD, "bash -m install.sh --with-hooks", "echo x >| hooks/pre-tool-guard.py", "echo x >& hooks/pre-tool-guard.py",
     "rm ';' hooks/pre-tool-guard.py", "ai-workflow sync-links 2>&1 --with-hooks", "env -C hooks rm pre-tool-guard.py",
+    "echo 'tofu apply' | xargs env -S", "echo 'tofu apply' | xargs -I{} env -S '{}'", f"echo '{CLOUD}' | xargs env -S",
     "echo x | tee \\\n hooks/pre-tool-guard.py", "kubectl \\\n  delete pod x", "claude \\\n --yolo", "tofu plan 2>&1 |\n tee out",
 ]
 

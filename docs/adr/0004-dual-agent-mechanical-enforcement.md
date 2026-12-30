@@ -56,7 +56,7 @@ Implement a **4-layer defense-in-depth enforcement stack** backed by **shared, a
 - **Purpose of the guard:** it stops an agent that makes a mistake or forgets a rule. It is not a sandbox against someone who hides a command on purpose.
 - **How the guard reads a command now** (`hooks/pre-tool-guard.py`):
   1. `logical_lines` reads the text once, character by character. It joins lines that end in a backslash, leaves out comments, and separates heredoc bodies. A quote in a body does not affect the text after it. A `<<` inside `((...))` starts no heredoc.
-  2. Each line is split into simple commands at every unquoted `;`, `|`, `&`, `(` and `)`. Heredoc bodies, `$(...)`, the text of `sh -c` and the text of `env -S` are read in the same way. A body is checked in the place of its line, so that `cd` keeps its order. Below six levels of nesting the text is only split into pieces, and none of it is left out.
+  2. Each line is split into simple commands at every unquoted `;`, `|`, `&`, `(` and `)`. Heredoc bodies, `$(...)`, the text of `sh -c` and the text of `env -S` are read in the same way. A body is checked in the place of its line. A `cd` in a body or in a child shell does not move the commands after it, so a path is checked against every directory that the command names, not only the last one. Below six levels of nesting the text is only split into pieces, and none of it is left out.
   3. Shell keywords and wrappers (`env`, `sudo`, `timeout` and similar, also with a path) are skipped to find the program.
   4. When a quote is not closed, the guard checks each piece of the unreadable part and also the whole command.
   5. After an error, the guard denies if a raw pattern matches and asks the human otherwise. After 3 s it asks the human, because the hook timeout of 5 s would end it without a decision.
@@ -64,9 +64,11 @@ Implement a **4-layer defense-in-depth enforcement stack** backed by **shared, a
   - `stdbuf` or `setsid` before `git push`; `sudo --user <name>`; `xargs --max-args <n>`; `su -c`; `find -exec`.
   - Grouped or rare options: `env -iu <name>`, `env -iS`, `env -iC`, `env -a <name>`, `exec -ca <name>`.
   - `env -C <directory>` before a command that names a protected file relative to that directory.
-  - A redirection with `>|` or `>&` to a protected path, a quoted operator as an argument (`rm ';' <protected path>`), and an option after `2>&1`.
+  - A redirection with `>|` or `>&` to a protected path, a quoted operator as an argument (`rm ';' <protected path>`), an option after `2>&1`, and a redirection before the command (`2>&1 git push`).
+  - `bash` that finds a gated program by its name as a script, as in `bash <<EOF git push`.
+  - A `#` after a space in quotes that are nested in `"$(...)"`, as in `echo "$(echo "a # b")"; <command>`.
   - A command inside double quotes in a `$(...)` that contains another `$(...)` or any parentheses, such as a heredoc with a message like `fix(hooks): x`.
   - A command between two `git commit -m "$(cat <<'EOF' ...)"` whose messages have one unpaired `"` each.
   - Aliases, variables that hold a command, and scripts written to a file and then run.
 - **Alternatives rejected:** a full shell parser, because the guard would need a dependency; and more raw patterns over the whole text, because they also match quoted text and are slow on long lines.
-- **Tradeoff:** text in a heredoc that looks like a gated command is checked, also after an empty line. Agents write such files with the file tool instead.
+- **Tradeoff:** text in a heredoc that looks like a gated command is checked, also after an empty line. Agents write such files with the file tool instead. A command that visits a protected directory and later changes a file with a protected name in another directory is denied too.

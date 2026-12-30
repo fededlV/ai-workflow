@@ -95,6 +95,15 @@ SINGLE = {
         # The body of a heredoc runs in the directory of its line, whatever comes later.
         ("cd hooks\nbash <<EOF\nrm pre-tool-guard.py\nEOF\ncd ..", GATED["G4"][1]),
         ("cd hooks && bash <<'EOF'\nrm pre-tool-guard.py\nEOF\ncd ..\necho don't", GATED["G4"][1]),
+        # A cd in a heredoc body or in a child shell does not move the commands after it.
+        ("cd hooks\ncat > f <<'EOF'\nx\n\ncd ..\nEOF\nrm pre-tool-guard.py", GATED["G4"][1]),
+        ("cd hooks\nbash -euc 'cd .. && ls'\nrm pre-tool-guard.py", GATED["G4"][1]),
+        ("cd hooks; dash -c 'cd /tmp'; rm pre-tool-guard.py", GATED["G4"][1]),
+        ("cd ~/.gemini; bash -c 'cd /tmp'; cd config; rm hooks.json", GATED["G4"][1]),
+        ("cd /repo\ncd hooks\nrm pre-tool-guard.py; echo $'don\\'t'\n# it's done", GATED["G4"][1]),
+        ("true\ncd .. echo x > hooks/pre-tool-guard.py", GATED["G4"][1]),
+        ("cd hooks > hooks/pre-tool-guard.py", GATED["G4"][1]),
+        ("cd /repo && rm pre-tool-guard.py", ALLOW),
     ],
     "S34.2a": [(f"true # {PUSH}", ALLOW)],
     "S34.2c": [

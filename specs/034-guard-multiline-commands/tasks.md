@@ -100,3 +100,38 @@
   - [x] The verification command of `T4` and the comparison of `S34.4d` exit `0` on the committed guard, and the output is saved for `audit-r2`.
 - **Verification Command:** the command of `T4`
 - **Status:** `[x] done`
+
+### `T8`: Fix the findings of `audit-r2` (tests and script)
+- **Covers Spec IDs:** `S34.1c`, `S34.4d`
+- **Dependencies:** `T7`
+- **Route:** `worker` *(protected path: tests and a script outside the repository)*
+- **Risk Tier:** `high (High-Risk Surface: hooks/**)`
+- **Target Modules / Files:** `tests/guard_multiline.py`, `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `specs/034-guard-multiline-commands/evidence/`, script
+- **Acceptance Criteria:**
+  - [x] Every regression that `audit-r2` reports has a case that fails on `9b07af6`. The form that is not a regression is in the open forms of the ADR.
+  - [x] In a clone, the script applies once, and the verification command of `T9` passes.
+  - [x] Random commands run in bash with stubs, and none that reaches a gated command goes from stopped to `allow`.
+- **Verification Command:** the command of `T9`, in the clone
+- **Status:** `[x] done`
+
+### `T9`: Apply the script of `T8`
+- **Covers Spec IDs:** `S34.1c`, `S34.4d`
+- **Dependencies:** `T8`
+- **Route:** `human-only` (`hooks/pre-tool-guard.py` self-protection)
+- **Risk Tier:** `high (High-Risk Surface: hooks/**)`
+- **Target Modules / Files:** `hooks/pre-tool-guard.py`
+- **Acceptance Criteria:**
+  - [ ] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): check paths against every directory of a command`.
+- **Verification Command:** `(export HOME="$(mktemp -d)" AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off; ./bin/ai-workflow sync-links >/dev/null && for t in infra_pack smart_bootstrap e2e_fixtures hooks devops_cloud_guardrails; do bash tests/test_$t.sh || exit 1; done)`
+- **Status:** `[ ] pending`
+
+### `T10`: Repeat the offline regression
+- **Covers Spec IDs:** `S34.4a`, `S34.4d`
+- **Dependencies:** `T9`
+- **Route:** `worker`
+- **Risk Tier:** `medium`
+- **Target Modules / Files:** `specs/034-guard-multiline-commands/handoff.md`
+- **Acceptance Criteria:**
+  - [ ] The verification command of `T4` and the comparison of `S34.4d` exit `0` on the committed guard, and the output is saved for `audit-r3`.
+- **Verification Command:** the command of `T4`
+- **Status:** `[ ] blocked` (waits for `T9`)

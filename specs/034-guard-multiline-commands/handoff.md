@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/034-guard-multiline-commands/spec.md`
 - **Tasks:** `specs/034-guard-multiline-commands/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Build`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-30`
 
@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T7`
-- **Pending Tasks:** none. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Completed Tasks:** `T1`–`T8`
+- **Pending Tasks:** `T9` (human), then `T10` and `audit-r3`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -82,6 +82,16 @@
 
 - **`T6` and `T7` (`2026-12-30`):** the human applied and committed the fix in `9b07af6`; the file is identical to the output of the script in a clone. The regression at that commit exits `0`: 34 suites and `verify_budgets.py`, each in a throwaway `HOME`. The comparison of `S34.4d` exits `0`: 1,231 commands, 483 stricter, 6 weaker and accepted, 0 not accepted.
 
+- **`audit-r2` (`claude`, `2026-12-30`): `FAIL`** (`security` passes; every criterion is met; the general auditor reports one Blocking regression). Decisions:
+  1. (Blocking, and `security`) A `cd` in a heredoc body or in a child shell changed the directory of later commands. Fixed: a path is checked against every directory that the command names. This is stricter, and the ADR says so.
+  2. (NonBlocking) The fallback for an unreadable line repeated the first `cd`. The same fix covers it.
+  3. (NonBlocking) `xargs env -S` lost the `xargs` marker. Fixed.
+  4. (NonBlocking) A `#` in quotes nested in `"$(...)"` hides the rest of the line. The baseline does the same; the form is now in the open forms of the ADR.
+- **Found while checking `T8`:** the guard did not look at a redirection on a `cd` command, so `cd` with its output sent to a protected file was allowed. The baseline has this gap on one line, and some multi-line forms went from `deny` to `allow`. The note above on the random comparison counted those as harmless, and that was wrong. Redirections are now checked before `cd`.
+- **`T9` script (from `T8`):** `/home/fede/.config/ai-workflow-worktrees/apply_guard_dirs.py <checkout root>`, SHA-256 `fa47bdea5fc0a41cbc153613f809f8b2158a93556bd74e9f4d3462b5beeeb0c7`. In a clone it applied once and refused the second time. There, `test_hooks.sh` `25 passed`, `test_infra_pack.sh` `3 passed`, `test_smart_bootstrap.sh` `16 passed`, `test_e2e_fixtures.sh` `26 passed`, `test_devops_cloud_guardrails.sh` exit `0`. The comparison of `S34.4d`: 1,242 commands, 486 stricter, 6 weaker and accepted, 0 not accepted.
+- **Comparison with bash (`evidence/oracle_guards.py <baseline>.py <new>.py <seed>`, `2026-12-30`):** bash runs random commands in a temporary directory, where the gated programs are stubs. With seeds 1 to 3, 33,656 commands ran and 8,597 reached a gated command. None of these went from stopped to `allow`; 1,071 went from `allow` to stopped; 60 are allowed by both guards. The 36 that the script prints use two open forms of the ADR: a redirection before the command, and `bash` with the name of a gated program as its script. The programs of `G5` and `G6` are not in this comparison.
+- **Accepted:** `eval` with a redirection or with `bash -x` before a gated command, split by a joined line, goes from `ask` to `allow`. The same command on one line is `allow` on the baseline, which is the reference of `S34.4d`.
+
 ### Parent Evidence (`2026-12-30`)
 
 Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
@@ -150,6 +160,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | challenge-r5 | claude | sonnet | 1b7bb119-0f21-4855-a45f-c36597dbc6d4 | - | 2026-12-30 |
 | audit-r1-security | claude | opus | 1c0766df-9f1f-446f-aacd-2ce83b3e0d52 | - | 2026-12-30 |
 | audit-r1 | claude | opus | c10c5a80-7d4a-4db5-89fe-7f5cd337bc0b | - | 2026-12-30 |
+| audit-r2-security | claude | opus | 318ccd81-3105-4533-a8ee-2fc614e7063c | - | 2026-12-30 |
+| audit-r2 | claude | opus | 0036696f-52f8-4118-a939-888aa15ec4f8 | - | 2026-12-30 |
 
 ---
 
@@ -164,6 +176,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | challenge-r5 | architect/spec-challenge@v4 | - | sonnet | - | READY |
 | audit-r1-security | reviewer/security-audit@v2 | - | opus | - | FAIL |
 | audit-r1 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
+| audit-r2-security | reviewer/security-audit@v2 | - | opus | - | PASS |
+| audit-r2 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
 
 ---
 
