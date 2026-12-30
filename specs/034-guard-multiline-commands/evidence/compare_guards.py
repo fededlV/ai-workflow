@@ -2,7 +2,7 @@
 """S34.4d: compare the decisions of two versions of the guard. The guard only reads the commands; nothing runs them.
 
 Usage: compare_guards.py <baseline guard> <new guard>. Get the baseline with
-git show 26a2132:hooks/pre-tool-guard.py > <file>
+git show 26a2132:hooks/pre-tool-guard.py > <file>.py (Python imports it, so it needs the suffix)
 Exits 1 if a decision is weaker and its reference command does not explain it.
 """
 

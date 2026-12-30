@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`, `T2`
-- **Pending Tasks:** `T3` (human), then `T4`
+- **Completed Tasks:** `T1`–`T4`
+- **Pending Tasks:** none. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -67,6 +67,9 @@
 - **`T3` script (from `T2`):** `/home/fede/.config/ai-workflow-worktrees/apply_guard.py <checkout root>`, SHA-256 `5a2e9e6f78ce62fd44f5d867647349081d9ee66f5354f5900c1c73d6fe1eea18`. A reboot deleted the first copy in `/tmp`; this one has the same SHA-256. In a clone of this branch it edited both files, and a second run refused. In that clone, each suite in its own throwaway `HOME` after `sync-links`: `test_hooks.sh` `25 passed, 0 failed`; `test_infra_pack.sh` `3 passed`; `test_smart_bootstrap.sh` `16 passed`; `test_e2e_fixtures.sh` `26 passed`; `test_review_runner.sh` `99 passed`; `test_review_specialists.sh` `45 passed`; `test_review_gate.sh` `140 passed`; `test_devops_cloud_guardrails.sh` exit `0`.
 - **`S34.4d` (`2026-12-30`):** `evidence/compare_guards.py` on 1,187 commands: 468 stricter, 6 weaker and accepted, 0 weaker and not accepted. `evidence/suite-commands.jsonl` has the 245 different commands that the three suites of `S34.4a` sent to the guard at `dc2fefa`. The accepted ones: four with a keyword or `env -u` before `echo` or `grep`, and two `--dry-run` options on the next line.
 - **`S34.4e` (`2026-12-30`), one at a time, in seconds:** heredoc of short lines 0.83; `<<A` 0.27; heredoc inside heredoc 0.20; open quote with separators 1.01, with line breaks 1.01; `$(` 1.09; backticks 2.17; empty lines 1.44; comment lines 0.56; tool name repeated 3.07, by the time limit.
+
+- **`T3` (`2026-12-30`):** applied and committed by the human in `5416f08`. Both files are identical to the output of the script in a clone.
+- **`T4` regression (`2026-12-30`):** exit `0` at `fa15e80`, 34 suites and `verify_budgets.py`, each in a throwaway `HOME`; later commits change only this directory. The comparison of `S34.4d` on the committed guard gives the same result as in `T2`. On a busy machine three more kinds of `S34.4e` reached the time limit and gave `ask` in less than 3.2 s, which the criterion allows. `test_t0_rdd_env.sh` is left for the human after the merge.
 
 ### Parent Evidence (`2026-12-30`)
 

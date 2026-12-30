@@ -48,10 +48,10 @@
 - **Risk Tier:** `high (High-Risk Surface: hooks/**, bin/lib/review_runner.py)`
 - **Target Modules / Files:** `hooks/pre-tool-guard.py`, `bin/lib/review_runner.py`
 - **Acceptance Criteria:**
-  - [ ] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): read multi-line commands as the shell does`.
-  - [ ] If the verification fails, the human runs `git restore hooks/pre-tool-guard.py bin/lib/review_runner.py`, and the work goes back to `T2`.
+  - [x] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): read multi-line commands as the shell does`.
+  - [x] If the verification fails, the human runs `git restore hooks/pre-tool-guard.py bin/lib/review_runner.py`, and the work goes back to `T2`.
 - **Verification Command:** `(export HOME="$(mktemp -d)" AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off; ./bin/ai-workflow sync-links >/dev/null && for t in infra_pack smart_bootstrap e2e_fixtures review_runner review_specialists review_gate hooks devops_cloud_guardrails; do bash tests/test_$t.sh || exit 1; done)`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T4`: Documentation and offline regression
 - **Covers Spec IDs:** `S34.4a`, `S34.4d`, `S34.6a`
@@ -60,8 +60,8 @@
 - **Risk Tier:** `medium`
 - **Target Modules / Files:** `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `docs/enforcement-matrix.md`, `CHANGELOG.md`
 - **Acceptance Criteria:**
-  - [ ] The verification command exits `0`: every suite except `test_t0_rdd_env.sh`, each in its own throwaway `HOME`, four at a time. `test_hooks.sh` and `test_devops_cloud_guardrails.sh` measure latency, so they run last and alone. It runs after the commit, and the output is saved outside the repository for the audit.
-  - [ ] The comparison of `S34.4d` runs again on the committed guard, and its output is added to the audit evidence.
-  - [ ] No live `sync-links` or `install.sh` is run.
+  - [x] The verification command exits `0`: every suite except `test_t0_rdd_env.sh`, each in its own throwaway `HOME`, four at a time. `test_hooks.sh` and `test_devops_cloud_guardrails.sh` measure latency, so they run last and alone. It runs after the commit, and the output is saved outside the repository for the audit.
+  - [x] The comparison of `S34.4d` runs again on the committed guard, and its output is added to the audit evidence.
+  - [x] No live `sync-links` or `install.sh` is run.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && R='H=$(mktemp -d); L=$(mktemp); export HOME=$H AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off PYTHONDONTWRITEBYTECODE=1; r=0; ./bin/ai-workflow sync-links >/dev/null || r=1; case {} in *.py) python3 -B {} ;; *) bash {} ;; esac >$L 2>&1 || r=1; tail -n 2 $L; echo "{} rc=$r log=$L"; rm -rf "$H"; exit $r' && ls tests/test_*.sh tests/verify_budgets.py | grep -vE 'test_(t0_rdd_env|hooks|devops_cloud_guardrails)' | xargs -P 4 -I{} bash -c "$R" && printf '%s\n' tests/test_hooks.sh tests/test_devops_cloud_guardrails.sh | xargs -P 1 -I{} bash -c "$R"`
-- **Status:** `[ ] blocked` (waits for `T3`)
+- **Status:** `[x] done`
