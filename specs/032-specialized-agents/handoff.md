@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T3`, `T5`
-- **Pending Tasks:** `T4` (human-only, next), `T6` (needs `T4`), `T7`
+- **Completed Tasks:** `T1`–`T5`
+- **Pending Tasks:** `T6` (the human decides whether to finish the Gemini replay), `T7`
 
 ---
 
@@ -42,6 +42,10 @@
 - **Cost of the three rounds:** the weekly Gemini quota went from 34.6 % to 30.3 %.
 
 - **`T4` script (from `T3`):** `/tmp/claude-1000/s/179413413374/scratchpad/apply_specialists.py <checkout root>`, SHA-256 `90a48a374a4cb270439516feb900b154b12642b6835d47999e5703a269339deb`. In a copy of this branch without `.git` it applied 21 edits, a second run refused, and `py_compile` passed. In that copy: `test_review_runner.sh` `99 passed, 0 failed`, `test_review_specialists.sh` `43 passed, 0 failed`, `test_review_gate.sh` `140 passed, 0 failed`. Before `T4`, `test_review_specialists.sh` gives `2 passed, 41 failed`. `/tmp` is cleared on reboot.
+
+- **`T4` (`2026-12-30`):** applied and committed by the human in `2efd6eb`. The file is identical to the tested copy.
+- **`T6` replay (`2026-12-30`):** results in `docs/adr/0014-specialized-reviewers.md`. Neither vendor found `D1`-`D4` at `medium`, so `policies/model-routing.json` does not change. Gemini stopped after case 021, at 20.8 % of its weekly quota (reset `2027-01-03`).
+- **Finding outside this spec:** in `hooks/pre-tool-guard.py`, `split_shell_segments_checked` keeps line breaks as tokens. A backslash before a line break, `&&` before a line break, or a blank line therefore separates a command from its options or joins two commands, and `check_human_gate_segment` does not see the gated command. Found by the Claude replay of 022; the code of that function is unchanged today. The file is protected, so it needs its own spec and a human.
 
 ### Parent Evidence (`2026-12-29`)
 

@@ -53,9 +53,9 @@
 - **Risk Tier:** `high (High-Risk Surface: bin/lib/review_runner.py)`
 - **Target Modules / Files:** `bin/lib/review_runner.py`
 - **Acceptance Criteria:**
-  - [ ] Human runs the script, then the verification command, and commits `feat(review): add specialist auditors and adjudication`.
+  - [x] Human runs the script, then the verification command, and commits `feat(review): add specialist auditors and adjudication`.
 - **Verification Command:** `python3 -B -m py_compile bin/lib/review_runner.py && bash tests/test_review_runner.sh && bash tests/test_review_specialists.sh && bash tests/test_review_gate.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T5`: Builder skills and `sdlc-software-design`
 - **Covers Spec IDs:** `S32.5a`–`S32.5c`
