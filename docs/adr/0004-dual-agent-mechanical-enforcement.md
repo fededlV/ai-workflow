@@ -55,8 +55,8 @@ Implement a **4-layer defense-in-depth enforcement stack** backed by **shared, a
 - **Problem:** the guard read line breaks, comments and heredocs differently from the shell. Gated commands after `&&` and a line break, after a comment line or after a heredoc with an apostrophe got `allow`, also `git push` and the deletion of the guard.
 - **Purpose of the guard:** it stops an agent that makes a mistake or forgets a rule. It is not a sandbox against someone who hides a command on purpose.
 - **How the guard reads a command now** (`hooks/pre-tool-guard.py`):
-  1. `logical_lines` reads the text once, character by character. It joins lines that end in a backslash, leaves out comments, and separates heredoc bodies. A quote in a body does not affect the text after it.
-  2. Each line is split into simple commands at every unquoted `;`, `|`, `&`, `(` and `)`. Heredoc bodies, `$(...)`, the text of `sh -c` and the text of `env -S` are read in the same way.
+  1. `logical_lines` reads the text once, character by character. It joins lines that end in a backslash, leaves out comments, and separates heredoc bodies. A quote in a body does not affect the text after it. A `<<` inside `((...))` starts no heredoc.
+  2. Each line is split into simple commands at every unquoted `;`, `|`, `&`, `(` and `)`. Heredoc bodies, `$(...)`, the text of `sh -c` and the text of `env -S` are read in the same way. A body is checked in the place of its line, so that `cd` keeps its order. Below six levels of nesting the text is only split into pieces, and none of it is left out.
   3. Shell keywords and wrappers (`env`, `sudo`, `timeout` and similar, also with a path) are skipped to find the program.
   4. When a quote is not closed, the guard checks each piece of the unreadable part and also the whole command.
   5. After an error, the guard denies if a raw pattern matches and asks the human otherwise. After 3 s it asks the human, because the hook timeout of 5 s would end it without a decision.

@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import signal
 import subprocess
 import sys
 import time
@@ -58,6 +59,9 @@ FORMS = {
             for tail in ("", "\necho it's", "\necho 'x'")
         ),
         "cat <<< x\n@", "echo $((1<<2))\n@", "((x<<2))\n@",
+        "echo $((1<<2)) a\n" * 9 + "@", "((x<<2))\n" * 9 + "@", "echo $((1<<2)); cat <<EOF\ndon't\nEOF\n@",
+        "((echo a); cat <<EOF\ndon't\nEOF\n)\n@\necho 'x'",
+        "".join(f"cat <<E{i}\n" for i in range(9)) + "@",
         "echo $'don\\'t'; @; echo 'x'", "echo $'don\\'t'\n@\necho 'x'",
     ],
     "S34.2c": [
@@ -75,7 +79,8 @@ FORMS = {
     "S34.3c": [
         *(f"{shell} {options} '@'" for shell in ("sh", "bash", "zsh", "dash", "ksh", "fish")
           for options in ("-c", "-euc", "-c -e", "-c --")),
-        "bash -O extglob -c '@'", "bash -eo pipefail -c '@'",
+        "bash -O extglob -c '@'", "bash -eo pipefail -c '@'", "zsh -ofunctionargzero -c '@'",
+        "eval " * 9 + "@",
         "bash -c 'true &&\n@'", "dash -c 'true # note\n@'", "bash -c 'cat <<EOF\n5\"\nEOF\n@'",
     ],
 }
@@ -85,7 +90,12 @@ SINGLE = {
         ("git pu\\\nsh origin main", ASK), ('git "pu\\\nsh" origin main', ASK), ("git\\\npush origin main", ALLOW),
         ("echo x > \\\nhooks/pre-tool-guard.py", GATED["G4"][1]), ("echo x > \\\n  hooks/pre-tool-guard.py", GATED["G4"][1]),
     ],
-    "S34.1c": [("cd hooks &&\nrm pre-tool-guard.py", GATED["G4"][1])],
+    "S34.1c": [
+        ("cd hooks &&\nrm pre-tool-guard.py", GATED["G4"][1]),
+        # The body of a heredoc runs in the directory of its line, whatever comes later.
+        ("cd hooks\nbash <<EOF\nrm pre-tool-guard.py\nEOF\ncd ..", GATED["G4"][1]),
+        ("cd hooks && bash <<'EOF'\nrm pre-tool-guard.py\nEOF\ncd ..\necho don't", GATED["G4"][1]),
+    ],
     "S34.2a": [(f"true # {PUSH}", ALLOW)],
     "S34.2c": [
         (MESSAGE.replace("@", f"fix: x\n{PUSH}"), ASK), (MESSAGE.replace("@", f"fix: x\n\n{PUSH}"), ASK),
@@ -225,7 +235,7 @@ def check_cases(guard_path: str, guard: ModuleType) -> dict[str, list[str]]:
 
 def check_errors(guard: ModuleType) -> list[str]:
     bad = []
-    for command in [*FRAGMENTS, *(text[:end] for text in long_test_commands() for end in range(0, len(text), 3))]:
+    for command in [*FRAGMENTS, *(text[:end] for text in long_test_commands() for end in range(len(text) + 1))]:
         try:
             guard.evaluate_command(command)
         except Exception as exc:
@@ -281,18 +291,39 @@ def check_time(guard_path: str) -> list[str]:
         return [job.result() for job in jobs if job.result()]
 
 
-def check_timer_cancelled(guard: ModuleType) -> list[str]:
-    import signal
-
+def check_timer(guard: ModuleType) -> list[str]:
+    bad = []
     call(guard, "claude", "true")
-    return ["the timer still runs after main"] if signal.getitimer(signal.ITIMER_REAL)[0] else []
+    if signal.getitimer(signal.ITIMER_REAL)[0]:
+        bad.append("the timer still runs after main")
+    # The signal arrives at the last moment: when the check is done and the guard cancels the timer
+    cancel = signal.setitimer
+
+    def late(which: int, seconds: float) -> object:
+        if seconds == 0 and not fired:
+            fired.append(True)
+            signal.raise_signal(signal.SIGALRM)
+        return cancel(which, seconds)
+
+    fired: list[bool] = []
+    signal.setitimer = late
+    try:
+        got = call(guard, "claude", "true")[0]
+    except BaseException as exc:
+        got = f"raised {type(exc).__name__}"
+    finally:
+        signal.setitimer = cancel
+        cancel(signal.ITIMER_REAL, 0)
+    if not fired or got not in ("allow", "ask"):
+        bad.append(f"a signal while the timer is cancelled: got {got}")
+    return bad
 
 
 def main(argv: list[str]) -> int:
     guard = load(argv[0])
     failures = check_cases(argv[0], guard)
     failures["S34.4c"] = check_errors(guard)
-    failures["S34.4e"] = check_time(argv[0]) + check_timer_cancelled(guard)
+    failures["S34.4e"] = check_time(argv[0]) + check_timer(guard)
     for criterion, bad in sorted(failures.items()):
         if bad:
             print(f"FAIL: {criterion}: {len(bad)} wrong results, such as: " + " | ".join(bad[:3]))

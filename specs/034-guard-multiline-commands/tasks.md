@@ -65,3 +65,38 @@
   - [x] No live `sync-links` or `install.sh` is run.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && R='H=$(mktemp -d); L=$(mktemp); export HOME=$H AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off PYTHONDONTWRITEBYTECODE=1; r=0; ./bin/ai-workflow sync-links >/dev/null || r=1; case {} in *.py) python3 -B {} ;; *) bash {} ;; esac >$L 2>&1 || r=1; tail -n 2 $L; echo "{} rc=$r log=$L"; rm -rf "$H"; exit $r' && ls tests/test_*.sh tests/verify_budgets.py | grep -vE 'test_(t0_rdd_env|hooks|devops_cloud_guardrails)' | xargs -P 4 -I{} bash -c "$R" && printf '%s\n' tests/test_hooks.sh tests/test_devops_cloud_guardrails.sh | xargs -P 1 -I{} bash -c "$R"`
 - **Status:** `[x] done`
+
+### `T5`: Fix the findings of `audit-r1` (tests and script)
+- **Covers Spec IDs:** `S34.1c`, `S34.2b`, `S34.3c`, `S34.4c`, `S34.4d`, `S34.4e`
+- **Dependencies:** `T4`
+- **Route:** `worker` *(protected path: tests and a script outside the repository)*
+- **Risk Tier:** `high (High-Risk Surface: hooks/**)`
+- **Target Modules / Files:** `tests/guard_multiline.py`, `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `specs/034-guard-multiline-commands/evidence/fuzz_guards.py`, script
+- **Acceptance Criteria:**
+  - [x] Every finding of `audit-r1` has a case that fails on `5416f08`.
+  - [x] In a clone, the script applies once, and the verification command of `T6` passes.
+  - [x] Random commands are compared with the baseline guard, and every weaker decision is explained in `handoff.md`.
+- **Verification Command:** the command of `T6`, in the clone
+- **Status:** `[x] done`
+
+### `T6`: Apply the script of `T5`
+- **Covers Spec IDs:** `S34.1c`, `S34.2b`, `S34.3c`, `S34.4c`, `S34.4d`, `S34.4e`
+- **Dependencies:** `T5`
+- **Route:** `human-only` (`hooks/pre-tool-guard.py` self-protection)
+- **Risk Tier:** `high (High-Risk Surface: hooks/**)`
+- **Target Modules / Files:** `hooks/pre-tool-guard.py`
+- **Acceptance Criteria:**
+  - [ ] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): keep heredoc bodies in order and never drop nested text`.
+- **Verification Command:** `(export HOME="$(mktemp -d)" AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off; ./bin/ai-workflow sync-links >/dev/null && for t in infra_pack smart_bootstrap e2e_fixtures hooks devops_cloud_guardrails; do bash tests/test_$t.sh || exit 1; done)`
+- **Status:** `[ ] pending`
+
+### `T7`: Repeat the offline regression
+- **Covers Spec IDs:** `S34.4a`, `S34.4d`
+- **Dependencies:** `T6`
+- **Route:** `worker`
+- **Risk Tier:** `medium`
+- **Target Modules / Files:** `specs/034-guard-multiline-commands/handoff.md`
+- **Acceptance Criteria:**
+  - [ ] The verification command of `T4` and the comparison of `S34.4d` exit `0` on the committed guard, and the output is saved for `audit-r2`.
+- **Verification Command:** the command of `T4`
+- **Status:** `[ ] blocked` (waits for `T6`)

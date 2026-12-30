@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/034-guard-multiline-commands/spec.md`
 - **Tasks:** `specs/034-guard-multiline-commands/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Build`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-30`
 
@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T4`
-- **Pending Tasks:** none. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Completed Tasks:** `T1`–`T5`
+- **Pending Tasks:** `T6` (human), then `T7` and `audit-r2`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -70,6 +70,15 @@
 
 - **`T3` (`2026-12-30`):** applied and committed by the human in `5416f08`. Both files are identical to the output of the script in a clone.
 - **`T4` regression (`2026-12-30`):** exit `0` at `fa15e80`, 34 suites and `verify_budgets.py`, each in a throwaway `HOME`; later commits change only this directory. The comparison of `S34.4d` on the committed guard gives the same result as in `T2`. On a busy machine three more kinds of `S34.4e` reached the time limit and gave `ask` in less than 3.2 s, which the criterion allows. `test_t0_rdd_env.sh` is left for the human after the merge.
+
+- **`audit-r1` (`claude`, `2026-12-30`): `FAIL`** (`S34.2b` unmet; the general auditor and `security` report the same two defects). All findings were accepted, and each has a case that fails on `5416f08`:
+  1. (Blocking) A `cd` after a heredoc changed the directory in which its body was checked. Bodies are now checked in the place of their line.
+  2. (Blocking) Seven lines with `<<` in an arithmetic expression, or seven nested heredocs, passed the nesting limit, and the rest was dropped. `((...))` starts no heredoc, and text below the limit is checked in pieces.
+  3. (NonBlocking) `zsh -o<name> -c`: both the text that the options name and the text after a plain `-c` are checked.
+  4. (NonBlocking) The test of `S34.4c` now runs every prefix.
+  5. (NonBlocking) A signal while the timer is cancelled gives `ask`.
+- **`T6` script (from `T5`):** `/home/fede/.config/ai-workflow-worktrees/apply_guard_fix.py <checkout root>`, SHA-256 `c945211299fdbefb0aa059b953da9c2e11729d17e16d3ef5f725b6a9f86dba9c`. In a clone it applied once and refused the second time. There, `test_hooks.sh` `25 passed`, `test_infra_pack.sh` `3 passed`, `test_smart_bootstrap.sh` `16 passed`, `test_review_runner.sh` `99 passed`, `test_devops_cloud_guardrails.sh` exit `0`, `test_e2e_fixtures.sh` `26 passed` when it runs alone (next to other suites and unrelated work it passed its limit of 30 s). The comparison of `S34.4d`: 1,231 commands, 483 stricter, 6 weaker and accepted, 0 not accepted.
+- **Random comparison (`evidence/fuzz_guards.py <baseline>.py <new>.py <seed>`, `2026-12-30`):** 140,523 random commands with seeds 11 to 14 gave 167 weaker decisions. In 155 the gated text is an argument of `echo`, `cat`, `grep` or `cd`. The other 12 were read one by one: the gated text is in a comment or in quotes, or a `cd` really changed the directory of `rm pre-tool-guard.py`, or it follows `2>&1`, an open form of section 6.
 
 ### Parent Evidence (`2026-12-30`)
 
@@ -137,6 +146,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | challenge-r3 | claude | sonnet | 5833dd4b-aae0-4c56-a276-49505eb6fd0e | - | 2026-12-30 |
 | challenge-r4 | claude | sonnet | 40ca651e-ff5b-4acc-a48f-a7b4c5148dec | - | 2026-12-30 |
 | challenge-r5 | claude | sonnet | 1b7bb119-0f21-4855-a45f-c36597dbc6d4 | - | 2026-12-30 |
+| audit-r1-security | claude | opus | 1c0766df-9f1f-446f-aacd-2ce83b3e0d52 | - | 2026-12-30 |
+| audit-r1 | claude | opus | c10c5a80-7d4a-4db5-89fe-7f5cd337bc0b | - | 2026-12-30 |
 
 ---
 
@@ -149,6 +160,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | challenge-r3 | architect/spec-challenge@v4 | - | sonnet | - | READY |
 | challenge-r4 | architect/spec-challenge@v4 | - | sonnet | - | NOT_READY |
 | challenge-r5 | architect/spec-challenge@v4 | - | sonnet | - | READY |
+| audit-r1-security | reviewer/security-audit@v2 | - | opus | - | FAIL |
+| audit-r1 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
 
 ---
 
