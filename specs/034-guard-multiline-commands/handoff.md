@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T5`
-- **Pending Tasks:** `T6` (human), then `T7` and `audit-r2`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Completed Tasks:** `T1`–`T7`
+- **Pending Tasks:** none. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -79,6 +79,8 @@
   5. (NonBlocking) A signal while the timer is cancelled gives `ask`.
 - **`T6` script (from `T5`):** `/home/fede/.config/ai-workflow-worktrees/apply_guard_fix.py <checkout root>`, SHA-256 `c945211299fdbefb0aa059b953da9c2e11729d17e16d3ef5f725b6a9f86dba9c`. In a clone it applied once and refused the second time. There, `test_hooks.sh` `25 passed`, `test_infra_pack.sh` `3 passed`, `test_smart_bootstrap.sh` `16 passed`, `test_review_runner.sh` `99 passed`, `test_devops_cloud_guardrails.sh` exit `0`, `test_e2e_fixtures.sh` `26 passed` when it runs alone (next to other suites and unrelated work it passed its limit of 30 s). The comparison of `S34.4d`: 1,231 commands, 483 stricter, 6 weaker and accepted, 0 not accepted.
 - **Random comparison (`evidence/fuzz_guards.py <baseline>.py <new>.py <seed>`, `2026-12-30`):** 140,523 random commands with seeds 11 to 14 gave 167 weaker decisions. In 155 the gated text is an argument of `echo`, `cat`, `grep` or `cd`. The other 12 were read one by one: the gated text is in a comment or in quotes, or a `cd` really changed the directory of `rm pre-tool-guard.py`, or it follows `2>&1`, an open form of section 6.
+
+- **`T6` and `T7` (`2026-12-30`):** the human applied and committed the fix in `9b07af6`; the file is identical to the output of the script in a clone. The regression at that commit exits `0`: 34 suites and `verify_budgets.py`, each in a throwaway `HOME`. The comparison of `S34.4d` exits `0`: 1,231 commands, 483 stricter, 6 weaker and accepted, 0 not accepted.
 
 ### Parent Evidence (`2026-12-30`)
 
