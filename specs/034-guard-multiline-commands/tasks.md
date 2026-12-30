@@ -32,14 +32,14 @@
 - **Skills:** `sdlc-software-design`
 - **Target Modules / Files:** scratch script; `specs/034-guard-multiline-commands/handoff.md`; `specs/034-guard-multiline-commands/evidence/` (list and comparison script)
 - **Acceptance Criteria:**
-  - [ ] The script takes the checkout root, checks that each text it replaces occurs exactly once, and changes nothing if any check fails. A second run refuses.
-  - [ ] The reading of lines, comments, heredocs and quotes is one function that `split_shell_segments_checked` calls. The rules that decide do not change.
-  - [ ] In a scratch `git clone` of the branch, the script applies, and the verification command of `T3` passes. The clone has a `.git`, which `S15.2` needs.
-  - [ ] `handoff.md` records the time of each kind of `S34.4e`. Without repeated tool names, each one ends before the time limit on the development machine.
-  - [ ] The comparison of `S34.4d` runs against `git show 26a2132:hooks/pre-tool-guard.py`, with the list and the script in `evidence/`. The script takes the cases of this spec from the table of `T1`. If the commit would pass 400 lines, the list gets its own commit. `handoff.md` records the number of commands and every weaker decision.
-  - [ ] `handoff.md` records the absolute path and the SHA-256 of the script, and the results.
+  - [x] The script takes the checkout root, checks that each text it replaces occurs exactly once, and changes nothing if any check fails. A second run refuses.
+  - [x] The reading of lines, comments, heredocs and quotes is one function that `split_shell_segments_checked` calls. The rules that decide do not change.
+  - [x] In a scratch `git clone` of the branch, the script applies, and the verification command of `T3` passes. The clone has a `.git`, which `S15.2` needs.
+  - [x] `handoff.md` records the time of each kind of `S34.4e`. Without repeated tool names, each one ends before the time limit on the development machine.
+  - [x] The comparison of `S34.4d` runs against `git show 26a2132:hooks/pre-tool-guard.py`, with the list and the script in `evidence/`. The script takes the cases of this spec from the table of `T1`. If the commit would pass 400 lines, the list gets its own commit. `handoff.md` records the number of commands and every weaker decision.
+  - [x] `handoff.md` records the absolute path and the SHA-256 of the script, and the results.
 - **Verification Command:** the command of `T3`, in the scratch copy
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3`: Apply the scratch script
 - **Covers Spec IDs:** `S34.1a`–`S34.1c`, `S34.2a`–`S34.2d`, `S34.3a`–`S34.3c`, `S34.4a`–`S34.4e`, `S34.5a`
@@ -64,4 +64,4 @@
   - [ ] The comparison of `S34.4d` runs again on the committed guard, and its output is added to the audit evidence.
   - [ ] No live `sync-links` or `install.sh` is run.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && R='H=$(mktemp -d); L=$(mktemp); export HOME=$H AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off PYTHONDONTWRITEBYTECODE=1; r=0; ./bin/ai-workflow sync-links >/dev/null || r=1; case {} in *.py) python3 -B {} ;; *) bash {} ;; esac >$L 2>&1 || r=1; tail -n 2 $L; echo "{} rc=$r log=$L"; rm -rf "$H"; exit $r' && ls tests/test_*.sh tests/verify_budgets.py | grep -vE 'test_(t0_rdd_env|hooks|devops_cloud_guardrails)' | xargs -P 4 -I{} bash -c "$R" && printf '%s\n' tests/test_hooks.sh tests/test_devops_cloud_guardrails.sh | xargs -P 1 -I{} bash -c "$R"`
-- **Status:** `[ ] pending`
+- **Status:** `[ ] blocked` (waits for `T3`)
