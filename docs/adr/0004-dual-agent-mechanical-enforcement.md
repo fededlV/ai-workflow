@@ -49,3 +49,24 @@ Implement a **4-layer defense-in-depth enforcement stack** backed by **shared, a
 
 - **Change:** Removed the AI `Co-Authored-By` trailer rejection from `hooks/commit-guard.sh` (`commit-msg`) and the corresponding prose clauses in `GLOBAL_RULES.md`, `rules/*`, `templates/AGENTS.md`, `sdlc-tdd-builder/SKILL.md`, and `docs/enforcement-matrix.md`.
 - **Retained:** `commit-guard.sh` continues to enforce Conventional Commits (with `Merge`, `Revert`, `fixup!`, and `squash!` exemptions) and the `<= 400` authored changed lines `pre-commit` cap.
+
+## Amendment (`2026-12-30` — `specs/034-guard-multiline-commands`)
+
+- **Problem:** the guard read line breaks, comments and heredocs differently from the shell. Gated commands after `&&` and a line break, after a comment line or after a heredoc with an apostrophe got `allow`, also `git push` and the deletion of the guard.
+- **Purpose of the guard:** it stops an agent that makes a mistake or forgets a rule. It is not a sandbox against someone who hides a command on purpose.
+- **How the guard reads a command now** (`hooks/pre-tool-guard.py`):
+  1. `logical_lines` reads the text once, character by character. It joins lines that end in a backslash, leaves out comments, and separates heredoc bodies. A quote in a body does not affect the text after it.
+  2. Each line is split into simple commands at every unquoted `;`, `|`, `&`, `(` and `)`. Heredoc bodies, `$(...)`, the text of `sh -c` and the text of `env -S` are read in the same way.
+  3. Shell keywords and wrappers (`env`, `sudo`, `timeout` and similar, also with a path) are skipped to find the program.
+  4. When a quote is not closed, the guard checks each piece of the unreadable part and also the whole command.
+  5. After an error, the guard denies if a raw pattern matches and asks the human otherwise. After 3 s it asks the human, because the hook timeout of 5 s would end it without a decision.
+- **Forms that stay open** (`allow` for some gated commands):
+  - `stdbuf` or `setsid` before `git push`; `sudo --user <name>`; `xargs --max-args <n>`; `su -c`; `find -exec`.
+  - Grouped or rare options: `env -iu <name>`, `env -iS`, `env -iC`, `env -a <name>`, `exec -ca <name>`.
+  - `env -C <directory>` before a command that names a protected file relative to that directory.
+  - A redirection with `>|` or `>&` to a protected path, a quoted operator as an argument (`rm ';' <protected path>`), and an option after `2>&1`.
+  - A command inside double quotes in a `$(...)` that contains another `$(...)` or any parentheses, such as a heredoc with a message like `fix(hooks): x`.
+  - A command between two `git commit -m "$(cat <<'EOF' ...)"` whose messages have one unpaired `"` each.
+  - Aliases, variables that hold a command, and scripts written to a file and then run.
+- **Alternatives rejected:** a full shell parser, because the guard would need a dependency; and more raw patterns over the whole text, because they also match quoted text and are slow on long lines.
+- **Tradeoff:** text in a heredoc that looks like a gated command is checked, also after an empty line. Agents write such files with the file tool instead.

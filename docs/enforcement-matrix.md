@@ -21,3 +21,5 @@ Maps every clause in `GLOBAL_RULES.md` to its enforcement layer per **ADR 0004**
 | Slice `<= 400` authored changed lines | — | **FAIL** (`pre-commit`) | PR size check | Backup |
 | Secret hygiene (no committed literals) | `permissions.deny` | `specs/006` (`gitleaks`) | `specs/006` Stage 1 | Backup |
 | SOLID, YAGNI, Resume Test, behavioral test quality | — | — | — | **Prose + Verifier** |
+
+`pre-tool-guard.py` stops mistakes and forgotten rules; it is not a sandbox. The amendment of [ADR 0004](adr/0004-dual-agent-mechanical-enforcement.md) for `specs/034-guard-multiline-commands` describes how it reads multi-line commands and lists the forms that it does not recognize.

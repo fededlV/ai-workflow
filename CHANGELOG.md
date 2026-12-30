@@ -49,6 +49,10 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
   - `ai-delegate --allow-read` lets `gemini` in `plan` mode read exact files in `<git-common-dir>/ai-workflow/`.
 
 ### Fixed
+- **Multi-line commands in the tool guard (`specs/034`):**
+  - `hooks/pre-tool-guard.py` reads joined lines, comments, heredocs and unclosed quotes as the shell does. Gated commands get the same decision on one line and over several lines, after shell keywords, and behind `env -u`, `env -S`, `exec -a`, `sh -euc` and wrappers with a path.
+  - The guard asks the human after an error, or after 3 s, instead of ending without a decision.
+  - A review report has one `REVIEW_VERDICT:` line also when a reviewer writes the marker with more colons.
 - **Gemini reviews that ended without a verdict (`specs/030`):** `agy` cancels a headless run when the reviewer requests something that is neither allowed nor denied. `ai-delegate` now denies MCP calls and everything in `.git` except the granted files, so such a request returns an error and the review continues. `--deny-read <path>` withholds one more file, and the runner uses it when there is no blast-radius file. `reviewer/adversarial-diff-review` is now `v6`, and `compat --live` fails when `agy` stops returning these denials.
 - **Failed Engram saves counted as saved (`specs/028`):** the `Stop` gate treated any save attempt as a save, so a refused `mem_save` or a failed `ai-workflow memory save` silenced the reminder. A save now counts only when its result reports success, and the gate reminds when the last successful commit was issued after the last successful save.
 - **False `CBM-HEALTH` warning (`specs/027`):** doctor reported a healthy `codebase-memory-mcp` as unhealthy while an agent session kept its daemon open. It now reads `config --help` instead of `config list`.
