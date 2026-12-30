@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spec 003, 021 and 022 verification suite: dual-agent PreToolUse guard, commit-guard, ci-spec-gate, latency, and hook sync.
+# Spec 003, 021, 022 and 034 verification suite: dual-agent PreToolUse guard, commit-guard, ci-spec-gate, latency, and hook sync.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -516,6 +516,18 @@ rm -rf "$S22_REPO/.git/ai-workflow" && : > "$S22_REPO/.git/ai-workflow"
 s22_edit claude Edit "$S22_REPO/specs/demo/tasks.md" x 2>/dev/null
 [ "$S22_DEC" = allow ] || s22_fail "S22.3b: an unwritable state denied the edit"
 [ "$S22_OK" -eq 1 ] && pass "S22.3b: allowed spec edits record the owner session; workers, other files, denied edits and errors do not"
+
+# S34.1-S34.4: gated commands over several lines and behind wrappers (tests/guard_multiline.py has the table of cases)
+s34_out="$(python3 -B "$REPO_ROOT/tests/guard_multiline.py" "$GUARD" 2>&1)" || true
+s34_seen=0
+while IFS= read -r line; do
+    case "$line" in
+        "PASS: "*) pass "${line#PASS: }"; s34_seen=$((s34_seen + 1)) ;;
+        "FAIL: "*) fail "${line#FAIL: }"; s34_seen=$((s34_seen + 1)) ;;
+        *) printf '%s\n' "$line" ;;
+    esac
+done <<< "$s34_out"
+[ "$s34_seen" -eq 14 ] || fail "S34: expected a result for 14 criteria, got $s34_seen"
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

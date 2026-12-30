@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `None`
-- **Pending Tasks:** `T1`–`T4`
+- **Completed Tasks:** `T1`
+- **Pending Tasks:** `T2`–`T4`
 
 ---
 
@@ -61,6 +61,8 @@
   2. `T1`, `S34.2c`: quoted text inside a heredoc body stays quoted, as in the shell. With `don't` before the line and `won't` after it, `G3` is inside a quoted string and gives `allow`. The rule for a line "alone" is for lines outside such quotes. A test records this case.
   3. `T2`, `S34.4d`: the reference command also leaves out the wrapper of `S34.3b`, such as `env -u FOO` before `grep -- --yolo f`. The list leaves out the injected errors of `S34.4c` and the inputs of `S34.4e`.
   4. `T4`: the ADR amendment also lists `env -iS`, `env -iC` and `exec -ca` as open forms.
+
+- **`T1` (`2026-12-30`):** the table of cases is in a new file, `tests/guard_multiline.py`, which `tests/test_hooks.sh` runs, so that the comparison of `S34.4d` can import it. On the baseline `test_hooks.sh` gives `12 passed, 13 failed` and `test_review_specialists.sh` `43 passed, 2 failed`: every criterion of `S34.1`–`S34.3`, `S34.4c`, `S34.4e` and `S34.5a`, and the `if grep` case of `S34.4b`.
 
 ### Parent Evidence (`2026-12-30`)
 

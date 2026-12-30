@@ -16,13 +16,13 @@
 - **Skills:** `sdlc-testing-strategy`
 - **Target Modules / Files:** `tests/test_hooks.sh`, `tests/test_review_specialists.sh`
 - **Acceptance Criteria:**
-  - [ ] The cases come from a table of `G` commands and forms, so that every form of `S34.1`–`S34.3` runs with every `G` command, in both payloads. The reason code is checked too.
-  - [ ] The cases share one Python process that imports the guard and calls its `main` with each payload; at least one case per criterion runs the hook as a process, as the agents do.
-  - [ ] Each group of `S34.1`–`S34.3` and `S34.5a` fails on the baseline because of the wrong decision or report. `S34.4a` and `S34.4b` already pass, except the `if grep` case, which is denied today and is an exception of `S34.4d`. Some places of `S34.1a` also pass already, such as the last word of `G3`.
-  - [ ] The error of `S34.4c` is produced by replacing a function of the imported guard with one that raises. The test fails on the baseline, because no decision is printed.
-  - [ ] `G5` and `G6` are written out only in the test files and in `evidence/`, with the file tool, never in a shell command that the agent runs.
+  - [x] The cases come from a table of `G` commands and forms, so that every form of `S34.1`–`S34.3` runs with every `G` command, in both payloads. The reason code is checked too.
+  - [x] The cases share one Python process that imports the guard and calls its `main` with each payload; at least one case per criterion runs the hook as a process, as the agents do.
+  - [x] Each group of `S34.1`–`S34.3` and `S34.5a` fails on the baseline because of the wrong decision or report. `S34.4a` and `S34.4b` already pass, except the `if grep` case, which is denied today and is an exception of `S34.4d`. Some places of `S34.1a` also pass already, such as the last word of `G3`.
+  - [x] The error of `S34.4c` is produced by replacing a function of the imported guard with one that raises. The test fails on the baseline, because no decision is printed.
+  - [x] `G5` and `G6` are written out only in the test files and in `evidence/`, with the file tool, never in a shell command that the agent runs.
 - **Verification Command:** `bash tests/test_hooks.sh; bash tests/test_review_specialists.sh` (RED until `T3`)
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T2`: Scratch edit script
 - **Covers Spec IDs:** `S34.1a`–`S34.1c`, `S34.2a`–`S34.2d`, `S34.3a`–`S34.3c`, `S34.4a`–`S34.4e`, `S34.5a`
