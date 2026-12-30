@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T6`
-- **Pending Tasks:** `T7`
+- **Completed Tasks:** `T1`–`T7`
+- **Pending Tasks:** none; the audit is next
 
 ---
 
@@ -45,6 +45,7 @@
 
 - **`T4` (`2026-12-30`):** applied and committed by the human in `2efd6eb`. The file is identical to the tested copy.
 - **`T6` replay (`2026-12-30`):** results in `docs/adr/0014-specialized-reviewers.md`. Neither vendor found `D1`-`D4` at `medium`, so `policies/model-routing.json` does not change. Gemini stopped after case 021, at 20.8 % of its weekly quota (reset `2027-01-03`), and the human decided on `2026-12-30` not to run the other two cases.
+- **`T7` regression (`2026-12-30`):** exit `0` at `c854edf`, 34 suites and `verify_budgets.py`, each in a throwaway `HOME`. `test_t0_rdd_env.sh` is left for the human after the merge.
 - **Finding outside this spec:** in `hooks/pre-tool-guard.py`, `split_shell_segments_checked` keeps line breaks as tokens. A backslash before a line break, `&&` before a line break, or a blank line therefore separates a command from its options or joins two commands, and `check_human_gate_segment` does not see the gated command. Found by the Claude replay of 022; the code of that function is unchanged today. The file is protected, so it needs its own spec and a human.
 
 ### Parent Evidence (`2026-12-29`)

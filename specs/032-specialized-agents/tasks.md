@@ -92,8 +92,8 @@
 - **Risk Tier:** `high (High-Risk Surface: GLOBAL_RULES.md)`
 - **Target Modules / Files:** `GLOBAL_RULES.md`, `GLOSSARY.md`, `README.md`, `CHANGELOG.md`, `docs/enforcement-matrix.md`, `docs/adr/0014-specialized-reviewers.md`, the four skills of `S32.7a`, `tests/test_model_routing.sh`, `tests/test_t4_skills.sh`
 - **Acceptance Criteria:**
-  - [ ] RED first: a text check for the two header lines in `sdlc-intake-and-spec`, and for the routes in `sdlc-model-router`, which stays within 35 lines.
-  - [ ] The verification command exits `0`: every suite except `test_t0_rdd_env.sh`, each in its own throwaway `HOME`, four at a time. `test_hooks.sh` and `test_devops_cloud_guardrails.sh` measure latency, so they run last and alone. It runs after the commit, and the output is saved outside the repository for the audit.
-  - [ ] No live `sync-links` or `install.sh` is run.
+  - [x] RED first: a text check for the two header lines in `sdlc-intake-and-spec`, and for the routes in `sdlc-model-router`, which stays within 35 lines.
+  - [x] The verification command exits `0`: every suite except `test_t0_rdd_env.sh`, each in its own throwaway `HOME`, four at a time. `test_hooks.sh` and `test_devops_cloud_guardrails.sh` measure latency, so they run last and alone. It runs after the commit, and the output is saved outside the repository for the audit.
+  - [x] No live `sync-links` or `install.sh` is run.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && R='H=$(mktemp -d); L=$(mktemp); export HOME=$H AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off PYTHONDONTWRITEBYTECODE=1; r=0; ./bin/ai-workflow sync-links >/dev/null || r=1; case {} in *.py) python3 -B {} ;; *) bash {} ;; esac >$L 2>&1 || r=1; tail -n 2 $L; echo "{} rc=$r log=$L"; rm -rf "$H"; exit $r' && ls tests/test_*.sh tests/verify_budgets.py | grep -vE 'test_(t0_rdd_env|hooks|devops_cloud_guardrails)' | xargs -P 4 -I{} bash -c "$R" && printf '%s\n' tests/test_hooks.sh tests/test_devops_cloud_guardrails.sh | xargs -P 1 -I{} bash -c "$R"`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
