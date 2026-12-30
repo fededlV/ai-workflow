@@ -36,7 +36,7 @@ A defect counts only when a `confirmed` `Blocking` finding or an `unmet` criteri
 | Claude (`opus` `medium`) | 022 | general, `security` | `FAIL` | `D2`; `D3` not mentioned | 18 / 18,810 / 516,292 |
 | Claude (`opus` `medium`) | 025 | general | `FAIL` | none; `D4` only as `NonBlocking` | 8 / 8,507 / 164,437 |
 | Gemini (`gemini-4-carbon-medium`) | 021 | general | `FAIL` | none; `D1` not mentioned | 225,875 / 54,381 / 1,296,313 |
-| Gemini (`gemini-4-carbon-medium`) | 022, 025 | - | not run | - | - |
+| Gemini (`gemini-4-carbon-medium`) | 022, 025 | - | not replayed: weekly quota below 25 %, and the result could not change the route | - | - |
 
 The sentences that name the defects:
 
@@ -44,7 +44,7 @@ The sentences that name the defects:
 - `D2`, Claude, `Blocking` and criterion `S22.5a` `unmet`: "`python3 -O` before a gated script bypasses the human gate".
 - `D4`, Claude, `NonBlocking`: "Secret refusal is not tested for topic or title, although T1 claims all four fields".
 
-Gemini stopped after its first case: that run took the weekly quota from 27.0 % to 20.8 %, below the limit of 25 % that `specs/032-specialized-agents/tasks.md` sets. Its route no longer depends on the other cases, because `medium` needs all four defects.
+Gemini stopped after its first case: that run took the weekly quota from 27.0 % to 20.8 %, below the limit of 25 % that `specs/032-specialized-agents/tasks.md` sets. Its route no longer depends on the other cases, because `medium` needs all four defects. The human decided on `2026-12-30` not to replay them.
 
 ### Limits
 

@@ -76,14 +76,14 @@
 - **Risk Tier:** `high (High-Risk Surface: policies/**)`
 - **Target Modules / Files:** `docs/adr/0014-specialized-reviewers.md` (results table), `policies/model-routing.json`, `tests/test_model_routing.sh`, `tests/test_review_runner.sh`, `tests/test_t2_ai_delegate.sh`, `tests/test_telemetry_budgets.sh` (they expect `high` for Tier 3 audits)
 - **Acceptance Criteria:**
-  - [ ] Each case runs in its own clone at the commit of `S32.6b`, through this branch's `ai-delegate` with `--json-schema`, `--tier 2` and Engram off, not through `ai-workflow review`: the old specs do not pass the present lint, and the runner would write to the real receipts. The diff goes from the baseline to that commit.
-  - [ ] The diff and the evidence are written to `<clone>/.git/ai-workflow/`, and passed with `--allow-read` when the vendor is Gemini.
-  - [ ] Cases that test the general Tier 3 `routes`, and not this audit, move to a prompt without its own route, such as `reviewer/health-audit`.
-  - [ ] Before each run, `handoff.md` in the clone is checked and any text about `audit-r1` is removed. The verification evidence is what that handoff recorded, or a note that none is available.
-  - [ ] Claude is replayed first. Gemini waits while its weekly quota is below 25 %; if the human does not want to wait, its route stays on `high` and the ADR says so.
-  - [ ] The raw answers stay outside the repository. The ADR quotes the sentence that names each defect.
+  - [x] Each case runs in its own clone at the commit of `S32.6b`, through this branch's `ai-delegate` with `--json-schema`, `--tier 2` and Engram off, not through `ai-workflow review`: the old specs do not pass the present lint, and the runner would write to the real receipts. The diff goes from the baseline to that commit.
+  - [x] The diff and the evidence are written to `<clone>/.git/ai-workflow/`, and passed with `--allow-read` when the vendor is Gemini.
+  - [x] Cases that test the general Tier 3 `routes`, and not this audit, move to a prompt without its own route, such as `reviewer/health-audit`.
+  - [x] Before each run, `handoff.md` in the clone is checked and any text about `audit-r1` is removed. The verification evidence is what that handoff recorded, or a note that none is available.
+  - [x] Claude is replayed first. Gemini waits while its weekly quota is below 25 %; if the human does not want to wait, its route stays on `high` and the ADR says so.
+  - [x] The raw answers stay outside the repository. The ADR quotes the sentence that names each defect.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && bash tests/test_model_routing.sh && bash tests/test_review_runner.sh && bash tests/test_t2_ai_delegate.sh && bash tests/test_telemetry_budgets.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T7`: Rules, documentation and offline regression
 - **Covers Spec IDs:** `S32.4c`, `S32.7a`, `S32.7b`
