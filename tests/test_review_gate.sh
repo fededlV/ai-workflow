@@ -35,7 +35,7 @@ jq -cn --arg v "${MOCK_VERDICT:-}" --arg s "${MOCK_SUMMARY:-Looks fine}" --argjs
     (if $v == "NOT_READY" or $v == "FAIL" then [{severity:"Blocking",title:"Broken",detail:"It\n  fails",refs:["app.txt:1"]}] else [] end) as $f
     | if $v == "" then null
       elif $v == "READY" or $v == "NOT_READY" then {verdict:$v,summary:$s,findings:$f}
-      else {verdict:$v,summary:$s,criteria:$c,findings:$f} end'
+      else {verdict:$v,summary:$s,criteria:$c,findings:[$f[] + {certainty:"confirmed"}]} end'
 MOCK
 cat > "$TMP/bin/agy" << 'MOCK'
 #!/usr/bin/env bash

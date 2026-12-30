@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "verdict": { "type": "string", "enum": ["PASS", "FAIL"] },
+    "summary": { "type": "string" },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "severity": { "type": "string", "enum": ["Blocking", "NonBlocking"] },
+          "certainty": { "type": "string", "enum": ["confirmed", "unsure"] },
+          "title": { "type": "string" },
+          "detail": { "type": "string" },
+          "refs": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["severity", "certainty", "title", "detail", "refs"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["verdict", "summary", "findings"],
+  "additionalProperties": false
+}

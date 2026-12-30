@@ -732,7 +732,9 @@ CONTEXT_BUDGET_INT_KEYS = (
 )
 
 
-VERDICT_SCHEMAS = ("review-verdict-challenge.schema.json", "review-verdict-audit.schema.json")
+VERDICT_SCHEMAS = tuple(
+    f"review-verdict-{kind}.schema.json" for kind in ("challenge", "audit", "specialist", "adjudication")
+)
 SCHEMA_KEYWORDS = {  # the only keywords both reviewer CLIs are known to honor (Spec 026 A1)
     "object": {"type", "properties", "required", "additionalProperties"},
     "array": {"type", "items"},

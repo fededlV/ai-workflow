@@ -1,0 +1,20 @@
+{
+  "type": "object",
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "decision": { "type": "string", "enum": ["confirmed", "rejected"] },
+          "evidence": { "type": "string" }
+        },
+        "required": ["id", "decision", "evidence"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["decisions"],
+  "additionalProperties": false
+}

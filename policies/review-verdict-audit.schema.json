@@ -22,11 +22,12 @@
         "type": "object",
         "properties": {
           "severity": { "type": "string", "enum": ["Blocking", "NonBlocking"] },
+          "certainty": { "type": "string", "enum": ["confirmed", "unsure"] },
           "title": { "type": "string" },
           "detail": { "type": "string" },
           "refs": { "type": "array", "items": { "type": "string" } }
         },
-        "required": ["severity", "title", "detail", "refs"],
+        "required": ["severity", "certainty", "title", "detail", "refs"],
         "additionalProperties": false
       }
     }

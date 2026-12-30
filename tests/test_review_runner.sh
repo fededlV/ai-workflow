@@ -92,7 +92,7 @@ jq -cn --arg v "${MOCK_VERDICT:-}" --arg s "${MOCK_SUMMARY:-Looks fine}" --argjs
     (if $v == "NOT_READY" or $v == "FAIL" then [{severity:"Blocking",title:"Broken",detail:"It\n  fails",refs:["app.txt:1"]}] else [] end) as $f
     | if $v == "" then null
       elif $v == "READY" or $v == "NOT_READY" then {verdict:$v,summary:$s,findings:$f}
-      else {verdict:$v,summary:$s,criteria:$c,findings:$f} end'
+      else {verdict:$v,summary:$s,criteria:$c,findings:[$f[] + {certainty:"confirmed"}]} end'
 MOCK
 chmod +x "$TMP/verdict"
 cat > "$TMP/agy" << 'MOCK'
@@ -218,7 +218,7 @@ audit_ok() {
         && ! tr '\0' '\n' < "$MOCK_ARGV" | grep -Fxq -- --effort \
         && grep -Eq '^\| audit-r1 \| gemini \| gemini-4-carbon-high \|' "$TMP/handoff-audit-g" \
         && tr '\0' '\n' < "$MOCK_ARGV" | grep -Fq "\"read_file($PATCH)\",\"read_file($STATE/audit-r1.evidence)\"" \
-        && jq -e '.verdict == "PASS" and .prompt == "reviewer/adversarial-diff-review@v6"' "$STATE/audit.json" >/dev/null
+        && jq -e '.verdict == "PASS" and .prompt == "reviewer/adversarial-diff-review@v7"' "$STATE/audit.json" >/dev/null
 }
 check "S21.4/S23.2a/S29.2c: audit routes gemini-4-carbon-high (no --effort), records model in handoff, and sends readable diff files" audit_ok
 check "S21.4d: the user's index, working tree and object store are unchanged" test "$index_before$objects_before" = "$index_after$(git count-objects)"
@@ -309,7 +309,7 @@ saved() { # saved <kind> <verdict> <prompt version>
         && ! grep -Eq "MODEL_OUTPUT|diff --git|uncommitted|You are" "$ENGRAM_CALLS"
 }
 MOCK_SUMMARY="MODEL_OUTPUT" MOCK_VERDICT=PASS saving audit demo --evidence "$EV" --force-round
-audit_saved() { [ "$RC" -eq 0 ] && saved audit PASS reviewer/adversarial-diff-review@v6; }
+audit_saved() { [ "$RC" -eq 0 ] && saved audit PASS reviewer/adversarial-diff-review@v7; }
 check "S21.8: an audit saves verdict, attempt, prompt and commit, without diff, prompt or model output" audit_saved
 AI_WORKFLOW_TELEMETRY=on AI_WORKFLOW_STATE_DIR="$TMP/tel" MOCK_VERDICT=PASS run audit demo --evidence "$EV" --force-round
 set_field "$SPEC" Tier "Tier 2 (Feature)"
@@ -894,6 +894,8 @@ check "S26.3c: an audit prints one line per criterion" rendered_audit
 F_BLOCK='{"severity":"Blocking","title":"t","detail":"d","refs":[]}'
 F_MINOR='{"severity":"Minor","title":"t","detail":"d","refs":[]}'
 F_NON='{"severity":"NonBlocking","title":"t","detail":"d","refs":[]}'
+A_BLOCK='{"severity":"Blocking","certainty":"unsure","title":"t","detail":"d","refs":[]}'
+A_NON='{"severity":"NonBlocking","certainty":"confirmed","title":"t","detail":"d","refs":[]}'
 met() { printf '{"id":"%s","status":"%s","evidence":"e"}' "$1" "$2"; }
 verdict_bad=""
 rejected() { # rejected <kind> <text expected in the reason> <reviewer output>
@@ -923,8 +925,10 @@ rejected challenge "READY with a Blocking finding" "$(challenge READY "$F_BLOCK"
 rejected challenge "NOT_READY without a Blocking finding" "$(challenge NOT_READY "$F_MINOR")"
 rejected audit '$.criteria is missing' '{"verdict":"PASS","summary":"s","findings":[]}'
 rejected audit "unmet criteria: S1.1" "$(audit PASS "$(met S1.1 unmet),$(met S1.2 human_only)" '')"
-rejected audit "PASS with a Blocking finding" "$(audit PASS "$OK2" "$F_BLOCK")"
-rejected audit "FAIL without a Blocking finding" "$(audit FAIL "$OK2" "$F_NON")"
+rejected audit "PASS with a Blocking finding" "$(audit PASS "$OK2" "$A_BLOCK")"
+rejected audit "FAIL without a Blocking finding" "$(audit FAIL "$OK2" "$A_NON")"
+rejected audit '$.findings[0].certainty is missing' "$(audit FAIL "$OK2" "$F_BLOCK")"
+rejected audit '$.findings[0].certainty must be one of confirmed, unsure' "$(audit FAIL "$OK2" "${A_BLOCK/unsure/maybe}")"
 rejected audit "do not assess S1.2" "$(audit PASS "$(met S1.1 met)" '')"
 rejected audit "unknown ID 'S9'" "$(audit PASS "$OK2,$(met S9 met)" '')"
 rejected audit "S1.1 more than once" "$(audit PASS "$OK2,$(met S1.1 met)" '')"
