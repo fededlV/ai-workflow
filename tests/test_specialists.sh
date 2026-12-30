@@ -149,6 +149,28 @@ else
     fail "S32.1b: a name that is not UTF-8 (rc=$RC out='$OUT')"
 fi
 
+# --- S32.2a: the part of the diff for a specialist ---
+cut_out() { RC=0; python3 -I -B "$TOOL/bin/lib/specialists.py" extract --patch "$PATCH" <<< "$1" > "$TMP/part" 2>"$TMP/err" || RC=$?; }
+add_files a.txt $'hooks/b\xff' hooks/c.sh z.txt; rm app.txt; make_patch
+select_for
+# Python, because jq replaces the bytes that are not UTF-8.
+cut_out "$(python3 -c 'import json, sys; print(json.dumps(json.loads(sys.argv[1])["selected"][0]["paths"]))' "$OUT")"
+if [ "$RC" -eq 0 ] && [ "$(grep -ac '^diff --git' "$TMP/part")" -eq 2 ] && python3 -c 'import sys
+part, whole = (open(name, "rb").read() for name in sys.argv[1:])
+sys.exit(not part.startswith(b"diff --git ") or part + b"diff --git a/specs/demo/spec.md" not in whole)' "$TMP/part" "$PATCH"; then
+    pass "S32.2a: extract prints the complete sections of the paths, byte by byte"
+else
+    fail "S32.2a: extract (rc=$RC err='$(cat "$TMP/err")')"
+fi
+for input in '["nope"]' '["z.txt","nope"]' '[]' '{}' '[1]' 'x'; do
+    cut_out "$input"
+    if [ "$RC" -eq 2 ] && [ ! -s "$TMP/part" ] && [ "$(wc -l < "$TMP/err")" -eq 1 ]; then
+        pass "S32.2a: extract refuses $input"
+    else
+        fail "S32.2a: extract must refuse $input (rc=$RC err='$(cat "$TMP/err")')"
+    fi
+done
+
 # --- S32.1c: arguments and diff ---
 add_files hooks/a.sh; make_patch
 refused "S32.1c: an unknown ID" --also nope

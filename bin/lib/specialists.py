@@ -107,15 +107,28 @@ def header_path(line: bytes) -> bytes:
     return old[2:]
 
 
-def changed_paths(diff: bytes) -> list[str]:
-    """Return each changed path once, in diff order. Bytes that are not UTF-8 become surrogate escapes."""
-    paths: dict[str, None] = {}
-    for number, line in enumerate(diff.removesuffix(b"\n").split(b"\n"), 1):
-        if line.startswith(HEADER):
-            paths[header_path(line).decode("utf-8", "surrogateescape")] = None
-        elif not paths or not SECTION_LINE.match(line):
-            raise SpecialistsError(f"line {number} of the diff does not belong to a file section")
-    return list(paths)
+def file_sections(diff: bytes) -> list[tuple[str, bytes]]:
+    """Split a diff into (path, section). Bytes of a path that are not UTF-8 become surrogate escapes."""
+    before, *chunks = re.split(rb"^(?=diff --git )", diff, flags=re.MULTILINE)
+    if before or not chunks:
+        raise SpecialistsError("the diff does not start with a file section")
+    sections = []
+    for chunk in chunks:
+        header, *lines = chunk.removesuffix(b"\n").split(b"\n")
+        path = header_path(header).decode("utf-8", "surrogateescape")
+        if not all(SECTION_LINE.match(line) for line in lines):
+            raise SpecialistsError(f"the section of {path!r} has a line that is not part of a diff")
+        sections.append((path, chunk))
+    return sections
+
+
+def extract(sections: list[tuple[str, bytes]], wanted: Any) -> bytes:
+    """Return the complete sections of the wanted paths, in diff order."""
+    if not isinstance(wanted, list) or not wanted or not all(isinstance(path, str) for path in wanted):
+        raise SpecialistsError("stdin must be a non-empty JSON list of paths")
+    if missing := set(wanted) - {path for path, _ in sections}:
+        raise SpecialistsError(f"the diff has no section for {min(missing)!r}")
+    return b"".join(section for path, section in sections if path in wanted)
 
 
 def select(paths: list[str], also: list[str], specialists: list[dict[str, Any]]) -> dict[str, Any]:
@@ -138,18 +151,24 @@ class Parser(argparse.ArgumentParser):
 def main(argv: list[str]) -> int:
     parser = Parser(prog="specialists.py", description=__doc__, allow_abbrev=False)
     sub = parser.add_subparsers(dest="command", required=True)
-    command = sub.add_parser("select", help="Print the specialists for a diff as one JSON object", allow_abbrev=False)
-    command.add_argument("--patch", type=Path, required=True, help="Diff made by `ai-workflow review audit`")
-    command.add_argument("--also", metavar="ID[,ID]", help="Specialists to include with the complete diff")
+    choose = sub.add_parser("select", help="Print the specialists for a diff as one JSON object", allow_abbrev=False)
+    cut = sub.add_parser("extract", help="Print the sections of the paths in the JSON list on stdin", allow_abbrev=False)
+    for command in (choose, cut):
+        command.add_argument("--patch", type=Path, required=True, help="Diff made by `ai-workflow review audit`")
+    choose.add_argument("--also", metavar="ID[,ID]", help="Specialists to include with the complete diff")
     try:
         args = parser.parse_args(argv)
-        specialists = load_policy()
-        also = [] if args.also is None else parse_ids(args.also, specialists)
-        result = select(changed_paths(args.patch.read_bytes()), also, specialists)
-    except (SpecialistsError, OSError) as exc:
+        if args.command == "extract":
+            output = extract(file_sections(args.patch.read_bytes()), json.load(sys.stdin))
+        else:
+            specialists = load_policy()
+            also = [] if args.also is None else parse_ids(args.also, specialists)
+            paths = list(dict.fromkeys(path for path, _ in file_sections(args.patch.read_bytes())))
+            output = json.dumps(select(paths, also, specialists)).encode() + b"\n"
+    except (SpecialistsError, OSError, ValueError) as exc:
         print("ERROR: " + " ".join(str(exc).split()), file=sys.stderr)
         return 2
-    print(json.dumps(result))
+    sys.stdout.buffer.write(output)
     return 0
 
 
