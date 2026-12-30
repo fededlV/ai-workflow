@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "specialists": [
+    {
+      "id": "security",
+      "prompt": "reviewer/security-audit",
+      "paths": ["*auth/*", "*login*", "*permission*", "*secret*", "*credential*", "*crypto*", "*guard*", "hooks/*", "policies/*"]
+    },
+    {
+      "id": "data",
+      "prompt": "reviewer/data-migration-review",
+      "paths": [
+        "*migrations/*", "*.sql", "*schema.prisma",
+        "docs/db-migration-plan.md", "docs/backup-restore-drill.md", "docs/data-privacy-matrix.md"
+      ]
+    },
+    {
+      "id": "iac",
+      "prompt": "reviewer/cloud-iac-audit",
+      "paths": ["*.tf", "*.tfvars", "*.tofu", "*k8s/*", "*helm/*", "infra/*", "*/infra/*"]
+    },
+    {
+      "id": "devops",
+      "prompt": "reviewer/devops-container-review",
+      "paths": [
+        "*dockerfile*", "*.dockerignore", "*compose*.yml", "*compose*.yaml", ".github/workflows/*", "*/.github/workflows/*",
+        "*.gitlab-ci.yml", ".devcontainer/*", "*/.devcontainer/*"
+      ]
+    },
+    {
+      "id": "perf",
+      "prompt": "reviewer/perf-sre-review",
+      "paths": ["perf/*", "*/perf/*", "docs/sre/*", "*lighthouserc*", "*k6*"]
+    }
+  ]
+}

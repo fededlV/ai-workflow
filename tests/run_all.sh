@@ -111,6 +111,7 @@ bash tests/test_model_routing.sh
 bash tests/test_codebase_memory.sh
 bash tests/test_tool_compat.sh
 bash tests/test_quota.sh
+bash tests/test_specialists.sh
 
 echo ""
 echo "ALL SUITES PASSED (T0–T5)"
