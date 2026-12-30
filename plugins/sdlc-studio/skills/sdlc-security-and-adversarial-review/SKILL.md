@@ -19,6 +19,7 @@ Reviewers MUST NEVER modify repository files or run mutating shell commands:
 1. The **Parent / Builder Agent** executes all test suites, linters, and verification probes beforehand.
 2. The Parent hands the verifier: (a) full `specs/<change>/spec.md` (`S#`), (b) baseline commit and `git diff`, and (c) exact observed command outputs.
 3. The verifier returns a `PASS`/`FAIL` verdict per `S#` plus blocking defects vs non-blocking observations.
+4. `ai-workflow review audit` adds up to two specialists by the path rules of `policies/review-specialists.json`. Mark a finding `confirmed` only when the files show a concrete failure, and `unsure` otherwise.
 
 ## 3. Security & DevSecOps Audit Focus
 

@@ -21,6 +21,7 @@ Classify every task using the repository's `AGENTS.md` (`## High-Risk Surfaces`)
 | **Tier 3** | Touches any `## High-Risk Surfaces` entry | Flagship spec + Spec-Challenge + `Status: Approved` | Mandatory `adversarial-verifier` audit |
 
 - **Reviewer Choice:** Spec-Challenges and audits prefer the vendor that is not the author. With `--reviewer auto` (the default), a vendor with no quota is replaced by the other one. A same-vendor Tier 3 audit counts only after the human confirms it (`ai-workflow review confirm <slug> --force-same-vendor`).
+- **Audit Depth:** An audit has one general auditor and up to two specialists, chosen by changed paths or named in the spec. Doubtful blocking findings get a second look at `high` effort before they count.
 - **Inline Default (Tier 1):** Execute fixes of `<= 100` lines inline when scope is clear, risk is contained, and work is resumable from the request plus `git diff`.
 - **Orchestrator Mode (Tier 2/3):** Once a spec is approved, coordinate its `tasks.md` with the `sdlc-orchestrator` skill: isolated workers, compact reports, local commits without pauses between tasks, and stops only at human gates.
 - **Risk Closure:** Close every code change with `Risk: none` or `Risk: <axis> (<reason>)` across irreversible data, security, shared contracts, concurrency, delivery/env, or untested paths; any named axis triggers independent verification.

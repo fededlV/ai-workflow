@@ -21,7 +21,8 @@ Inspect the repository's `AGENTS.md` (`## High-Risk Surfaces`) and classify the 
 3. Slice `tasks.md` bottom-up into reviewable vertical commits (`<= 400` authored changed lines each) with explicit verification commands and risk tiers.
 4. Record architectural tradeoffs in `docs/adr/NNNN-<slug>.md` using `architect/adr-draft`.
 5. **Spec-Challenge (Tier 3):** Set `Author Agent` in `handoff.md` to the agent that writes the spec (`claude` or `antigravity`). When the draft is complete, run `ai-workflow spec lint <slug>` until it prints `LINT_OK`, move the phase with `ai-workflow spec phase <slug> Challenge`, and run `ai-workflow review challenge <slug> --reviewer auto`. Address the findings and re-run it in the same turn until `READY`; after 3 failed rounds, ask the human.
-6. **Approval Stop Gate:** Leave `Status: Draft` until the human explicitly approves; never self-approve a specification. After approval, run `ai-workflow spec phase <slug> Build` and build with `sdlc-orchestrator`.
+6. **Review Depth (optional header lines of `spec.md`):** Set `Review Effort: high` for a new architecture, authentication or permissions, an irreversible data migration, a breaking public contract, concurrency, money, or the root cause of a serious incident. Name one or two IDs in `Review Specialists` when the paths do not show the domain.
+7. **Approval Stop Gate:** Leave `Status: Draft` until the human explicitly approves; never self-approve a specification. After approval, run `ai-workflow spec phase <slug> Build` and build with `sdlc-orchestrator`.
 
 ## 3. Brownfield Entry-Mode Routing
 

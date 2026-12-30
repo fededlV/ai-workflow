@@ -667,6 +667,9 @@ for token in ("(`Gemini 4 Carbon` `medium` / `Opus 5.6` `medium`)", "(`Gemini 4 
               "`Gemini 4 Neon` `high` / `Sonnet 5.6` `high`"):
     if token not in text[skills[0]]:
         errors.append(f"{skills[0]}: missing {token!r}")
+for token in ("review-specialists.json", "reviewer/finding-adjudication", "Specialists run on `Gemini 4 Carbon` `medium` / `Opus 5.6` `medium`"):  # S32.7a
+    if token not in text[skills[0]]:
+        errors.append(f"{skills[0]}: missing {token!r}")
 adr = root / "docs/adr/0013-flexible-reviewer.md"
 adr_text = adr.read_text(encoding="utf-8") if adr.is_file() else ""
 for token in ("ADR 0008", "## Decision", "## Alternatives Considered", "independence"):

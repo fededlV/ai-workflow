@@ -12,6 +12,7 @@ Maps every clause in `GLOBAL_RULES.md` to its enforcement layer per **ADR 0004**
 | Tier 2/3 High-Risk edits require `Status: Approved` spec | **WARN → DENY** (`pre-tool-guard.py`) | — | **FAIL** (`ci-spec-gate.py`) | Backup |
 | Human authorization to install hooks or force a review round | **ASK** (`pre-tool-guard.py`) | — | — | Backup |
 | Tier 3 Spec-Challenge and audit; Tier 2 audit (specs with `Review Gate: auto`) | **BLOCK STOP** in Claude Code and Antigravity (`review_gate.py`, `Stop` hook, fail-open) | — | — | Other specs |
+| Specialist auditors for sensitive paths, at most two per audit | `ai-workflow review audit` selects them (`specialists.py`, `policies/review-specialists.json`); `spec lint` checks the names in the spec (`SL15`) | — | — | Other domains |
 | Human confirmation of a Tier 3 audit by the author's own vendor | **ASK** for `review confirm --force-same-vendor` (`pre-tool-guard.py`); `spec phase <slug> Complete` refuses without it | — | — | Backup |
 | Continuous build of approved tasks, and fixes after `NOT_READY` or `FAIL` (`Review Gate: auto`) | **BLOCK STOP** for the session that owns the spec, at most 8 times per turn (`review_gate.py`) | — | — | Other sessions and specs |
 | Reviewers are read-only | `ai-delegate` `plan` mode: no shell for `gemini`; only `Read`, `Grep`, `Glob` for `claude` | — | — | Backup |

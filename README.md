@@ -109,6 +109,8 @@ Supported modules (16): `ci`, `docker`, `devcontainer`, `sre`, `docs`, `api-cont
   - `Complete`: requires an audit with `PASS`.
   - No reviewer is called while `spec lint` or a verification command fails (exit `8`). Each command may run for `AI_WORKFLOW_VERIFY_TIMEOUT` seconds (default `1800`).
   - The reviewer is the vendor that is not the `Author Agent` in `handoff.md`, or the author's own vendor when the first has no quota (`--reviewer auto`, the default). A Tier 3 audit by the author's own vendor cannot close the spec until you run `ai-workflow review confirm <slug> --force-same-vendor`.
+  - An audit runs up to two specialists (`security`, `data`, `iac`, `devops`, `perf`) before the general auditor, chosen by the changed paths (`policies/review-specialists.json`). Doubtful blocking findings get one more call at `high` effort, so an audit makes at most four calls.
+  - Two optional header lines in `spec.md` change this: `- **Review Specialists:** <id>[, <id>]` names specialists, and `- **Review Effort:** high` raises the effort of the general auditor.
   - Build and fix requests go only to the session that last edited the spec files. A turn ends when nothing changed, after 8 continuations, or after 3 failed rounds, and you can always ask the agent to pause.
   - Reviews send the spec and its diff to the reviewer (Gemini or Claude) after a secret scan. Human approval is never automated. Set `Review Gate: manual` to opt a spec out, or set `AI_WORKFLOW_REVIEW_GATE=off` to disable the hook.
 - **Automatic Engram saves:** Each review verdict and each completed spec is saved to the repository's Engram project. Claude is also reminded once per session when it commits without saving anything. Set `AI_WORKFLOW_ENGRAM=off` to disable both.

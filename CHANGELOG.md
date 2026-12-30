@@ -4,6 +4,12 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ## [Unreleased]
 ### Added
+- **Specialized agents (`specs/032`):**
+  - `ai-workflow review audit` runs up to two specialists before the general auditor, selected by path from `policies/review-specialists.json`, and merges the results. Receipts record each part and its reviewer.
+  - Findings state their `certainty`. Blocking findings marked `unsure` go to `reviewer/finding-adjudication` at `high` effort; if that call fails, they stand (`REVIEW_ADJUDICATION_FAILED`).
+  - Optional spec header lines `Review Specialists` and `Review Effort: high`, checked by `spec lint` (`SL15`).
+  - `sdlc-software-design` skill, and an optional `Skills` line in tasks that builders load before they write code.
+  - ADR 0014 records the replay of past audits. Tier 3 general audits stay at `high` effort.
 - **Flexible reviewer (`specs/031`):**
   - `ai-workflow review challenge|audit --reviewer auto`, now the default, prefers the vendor that is not the author and switches to the author's vendor when the first has no quota. A named reviewer is never replaced.
   - `spec phase` accepts same-vendor receipts with a `NOTE:` line. A Tier 3 audit by the author's vendor needs `ai-workflow review confirm <slug> --force-same-vendor`, which the tool guard leaves to the human.

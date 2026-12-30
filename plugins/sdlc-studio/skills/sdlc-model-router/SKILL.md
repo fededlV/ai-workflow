@@ -17,6 +17,7 @@ Use this skill to select builder, verifier, and orchestrator models by tier and 
 
 - `architect/spec-challenge` has its own route in Tiers 2 and 3: `Gemini 4 Neon` `high` / `Sonnet 5.6` `high` (`prompt_routes`).
 - `ai-workflow review` picks the vendor that is not the author first. `--reviewer auto` (default) moves to the author's vendor when the first has no quota; a named reviewer is never replaced.
+- Specialists run on `Gemini 4 Carbon` `medium` / `Opus 5.6` `medium` in both tiers; `policies/review-specialists.json` picks at most two by path. `reviewer/finding-adjudication` runs at `high`, only for doubtful blocking findings.
 - A same-vendor Tier 3 audit needs the human to run `ai-workflow review confirm <slug> --force-same-vendor`.
 - `Gemini 4 Carbon` supports `low`, `medium`, and `high` (no `xhigh`); passing `--effort xhigh` on a Carbon route exits `2`.
 

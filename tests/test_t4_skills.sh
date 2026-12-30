@@ -157,5 +157,20 @@ says "S32.5a: the task template has the optional line" "templates/specs/_templat
 says "S32.5a: the orchestrator passes the skills and keeps its rules" "plugins/sdlc-studio/skills/sdlc-orchestrator/SKILL.md" \
     "\`Skills\` line" "one builder per task" "Run tasks in parallel only when they share no files and no dependency"
 
+# S32.4c / S32.7a: the rules describe specialists, adjudication and the two header lines
+SK="plugins/sdlc-studio/skills"
+says "S32.4c: intake says when to ask for high effort or a specialist" "$SK/sdlc-intake-and-spec/SKILL.md" "\`Review Effort: high\`" \
+    "new architecture" "authentication or permissions" "irreversible data migration" "public contract" "concurrency" "money" "root cause" \
+    "\`Review Specialists\`" "paths do not show"
+says "S32.7a: the orchestrator explains the parts of an audit" "$SK/sdlc-orchestrator/SKILL.md" "specialist" "REVIEW_ADJUDICATION_FAILED"
+says "S32.7a: the security skill names the specialists" "$SK/sdlc-security-and-adversarial-review/SKILL.md" "review-specialists.json" "\`unsure\`"
+says "S32.7a: the global rules mention specialists" GLOBAL_RULES.md "specialist" "\`high\` effort"
+says "S32.7a: the glossary defines the new terms" GLOSSARY.md "**Specialist Reviewer:**" "**Finding Adjudication:**" "\`SL01\`–\`SL15\`"
+says "S32.7a: the README documents the header lines" README.md "Review Specialists" "Review Effort"
+says "S32.7a: the changelog has the change" CHANGELOG.md "\`specs/032\`" "sdlc-software-design"
+says "S32.7a: the enforcement matrix has the selection" docs/enforcement-matrix.md "specialists.py"
+says "S32.7b: ADR 0014 has the decision, alternatives, results and limits" docs/adr/0014-specialized-reviewers.md \
+    "## Decision" "## Alternatives Considered" "## Replay of Past Audits" "### Limits" "not replayed"
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
