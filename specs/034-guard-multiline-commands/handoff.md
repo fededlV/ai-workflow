@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/034-guard-multiline-commands/spec.md`
 - **Tasks:** `specs/034-guard-multiline-commands/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-30`
 
