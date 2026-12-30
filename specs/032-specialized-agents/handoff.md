@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/032-specialized-agents/spec.md`
 - **Tasks:** `specs/032-specialized-agents/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-29`
 
@@ -12,7 +12,7 @@
 
 - **Spec Status:** `Approved`
 - **Completed Tasks:** `T1`–`T7`
-- **Pending Tasks:** none; the audit is next
+- **Pending Tasks:** none. After the merge, the human runs `sync-links` and `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -46,6 +46,7 @@
 - **`T4` (`2026-12-30`):** applied and committed by the human in `2efd6eb`. The file is identical to the tested copy.
 - **`T6` replay (`2026-12-30`):** results in `docs/adr/0014-specialized-reviewers.md`. Neither vendor found `D1`-`D4` at `medium`, so `policies/model-routing.json` does not change. Gemini stopped after case 021, at 20.8 % of its weekly quota (reset `2027-01-03`), and the human decided on `2026-12-30` not to run the other two cases.
 - **`T7` regression (`2026-12-30`):** exit `0` at `c854edf`, 34 suites and `verify_budgets.py`, each in a throwaway `HOME`. `test_t0_rdd_env.sh` is left for the human after the merge.
+- **`audit-r1` (`gemini`, `2026-12-30`): `PASS`**, all 27 criteria met, 0 blocking, 1 non-blocking, with the `security` specialist and the general auditor. Accepted without a change: `render_report` in `bin/lib/review_runner.py` replaces the verdict marker in one pass, so repeated colons can leave a second marker in the printed text. The exit code and the receipt are not affected, and the file is protected. The weekly Gemini quota went from 21.3 % to 13.7 %.
 - **Finding outside this spec:** in `hooks/pre-tool-guard.py`, `split_shell_segments_checked` keeps line breaks as tokens. A backslash before a line break, `&&` before a line break, or a blank line therefore separates a command from its options or joins two commands, and `check_human_gate_segment` does not see the gated command. Found by the Claude replay of 022; the code of that function is unchanged today. The file is protected, so it needs its own spec and a human.
 
 ### Parent Evidence (`2026-12-29`)
@@ -69,6 +70,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | challenge-r1 | gemini | gemini-4-neon-high | 7a92dfb4-b1f0-4391-9600-855480be69e6 | - | 2026-12-29 |
 | challenge-r2 | gemini | gemini-4-neon-high | 55e1fa54-9c87-499e-8850-19452479efcd | - | 2026-12-29 |
 | challenge-r3 | gemini | gemini-4-neon-high | f5e24466-5585-4c1c-a496-60b66ea4cd41 | - | 2026-12-29 |
+| audit-r1-security | gemini | gemini-4-carbon-medium | 613d4621-5573-45bd-8fda-c5cb0bdfe502 | - | 2026-12-30 |
+| audit-r1 | gemini | gemini-4-carbon-high | 9158455b-72e3-4228-a943-5b548ebab860 | - | 2026-12-30 |
 
 ---
 
@@ -79,6 +82,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | challenge-r1 | architect/spec-challenge@v4 | - | gemini-4-neon-high | - | NOT_READY |
 | challenge-r2 | architect/spec-challenge@v4 | - | gemini-4-neon-high | - | NOT_READY |
 | challenge-r3 | architect/spec-challenge@v4 | - | gemini-4-neon-high | - | READY |
+| audit-r1-security | reviewer/security-audit@v2 | - | gemini-4-carbon-medium | - | PASS |
+| audit-r1 | reviewer/adversarial-diff-review@v7 | - | gemini-4-carbon-high | - | PASS |
 
 ---
 
