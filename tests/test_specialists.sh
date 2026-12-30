@@ -166,5 +166,65 @@ rm "$PATCH"; bad_patch "a missing diff"
 sed -i '1s| b/| c/|' "$PATCH"; bad_patch "a header without the b/ prefix"
 sed -i '1s|b/hooks/a|b/hooks/b|' "$PATCH"; bad_patch "a header with two different names"
 
+# --- S32.1c and S32.1d: policy ---
+POL="$TMP/policies"
+validate() { RC=0; OUT="$(AI_WORKFLOW_POLICIES_DIR="$POL" python3 -B "$REPO_ROOT/tests/validate_schemas.py" --policies 2>&1)" || RC=$?; }
+mkdir "$POL"
+cp "$REPO_ROOT"/policies/*.json "$POL/"
+validate
+if [ "$RC" -eq 0 ]; then pass "S32.1d: the policies of the repository are valid"; else fail "S32.1d: valid policies (out='$OUT')"; fi
+rejects() { # rejects <label> <text that names the entry or key>
+    validate
+    if [ "$RC" -eq 1 ] && grep -F 'FAIL: review-specialists.json: ' <<< "$OUT" | grep -Fq -- "$2"; then
+        pass "S32.1d: validate_schemas.py rejects $1"
+    else
+        fail "S32.1d: validate_schemas.py must reject $1 (rc=$RC out='$OUT')"
+    fi
+}
+bad_policy() { # bad_policy <label> <jq edit> <text that names the entry or key>
+    jq "$2" "$REPO_ROOT/policies/review-specialists.json" | tee "$POLICY" > "$POL/review-specialists.json"
+    refused "S32.1c: a policy with $1"
+    rejects "$1" "$3"
+}
+bad_policy "a missing root key" 'del(.schema_version)' schema_version
+bad_policy "no specialists key" 'del(.specialists)' specialists
+bad_policy "an unknown root key" '.extra = 1' extra
+bad_policy "a list as root" '[.]' object
+bad_policy "another schema_version" '.schema_version = 2' schema_version
+bad_policy "a boolean schema_version" '.schema_version = true' schema_version
+bad_policy "specialists that are not a list" '.specialists = {}' specialists
+bad_policy "an entry that is not an object" '.specialists[1] = "data"' 'specialists[1]'
+bad_policy "an entry without paths" 'del(.specialists[1].paths)' paths
+bad_policy "an entry with an unknown key" '.specialists[1].extra = 1' extra
+bad_policy "a repeated id" '.specialists[1].id = "security"' security
+for id in Data 1data data_x general adjudication ""; do
+    bad_policy "the id '$id'" ".specialists[1].id = \"$id\"" 'specialists[1].id'
+done
+bad_policy "an id with a final newline" '.specialists[1].id = "data\n"' 'specialists[1].id'
+bad_policy "a numeric id" '.specialists[1].id = 1' 'specialists[1].id'
+for prompt in reviewer/../builder/tdd-slice builder/tdd-slice reviewer/ security-audit; do
+    bad_policy "the prompt '$prompt'" ".specialists[1].prompt = \"$prompt\"" 'specialists[1].prompt'
+done
+bad_policy "a prompt that is not text" '.specialists[1].prompt = null' 'specialists[1].prompt'
+bad_policy "empty paths" '.specialists[1].paths = []' 'specialists[1].paths'
+bad_policy "paths that are text" '.specialists[1].paths = "*.sql"' 'specialists[1].paths'
+bad_policy "an empty path" '.specialists[1].paths = ["a", ""]' 'specialists[1].paths'
+bad_policy "a path that is not text" '.specialists[1].paths = [1]' 'specialists[1].paths'
+echo '{' | tee "$POLICY" > "$POL/review-specialists.json"
+refused "S32.1c: a policy that is not JSON"
+rejects "a file that is not JSON" JSON
+rm "$POLICY" "$POL/review-specialists.json"
+refused "S32.1c: a missing policy"
+rejects "a missing file" 'cannot be read'
+
+jq '.specialists[1].prompt = "reviewer/no-such-prompt"' "$REPO_ROOT/policies/review-specialists.json" |
+    tee "$POLICY" > "$POL/review-specialists.json"
+rejects "a prompt without a file" 'specialists[1].prompt'
+check "S32.1d: the script does not look for the prompt file" "$IDS == [[\"security\"],[]]"
+jq '.specialists = []' "$REPO_ROOT/policies/review-specialists.json" | tee "$POLICY" > "$POL/review-specialists.json"
+check "S32.1c: an empty list selects nothing" '. == {"selected": [], "skipped": []}'
+validate
+if [ "$RC" -eq 0 ]; then pass "S32.1c: an empty list is a valid policy"; else fail "S32.1c: empty list (out='$OUT')"; fi
+
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

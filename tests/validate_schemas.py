@@ -15,6 +15,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "bin" / "lib"))
+import specialists  # noqa: E402
 import tool_compat  # noqa: E402
 
 ALLOWED_PLUGIN_KEYS = {
@@ -779,6 +780,21 @@ def validate_verdict_schemas(policies_dir: Path) -> list[str]:
     return errors
 
 
+def validate_specialists(policies_dir: Path, prompts_dir: Path) -> list[str]:
+    """Apply the rules of specialists.py, and check that each prompt has a file."""
+    name = specialists.POLICY.name
+    try:
+        data = json.loads((policies_dir / name).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"{name}: cannot be read as JSON ({exc})"]
+    errors = specialists.policy_errors(data) or [
+        f"specialists[{index}].prompt has no file prompts/{entry['prompt']}.md"
+        for index, entry in enumerate(data["specialists"])
+        if not (prompts_dir / f"{entry['prompt']}.md").is_file()
+    ]
+    return [f"{name}: {error}" for error in errors]
+
+
 def route_entry_errors(
     where: str, agent: str, entry: Any, known: dict[str, set[str]], retired_lower: dict[str, set[str]]
 ) -> list[str]:
@@ -1097,6 +1113,7 @@ def validate_policies(policies_dir: Path, prompts_dir: Path) -> int:
         errors.extend(f"{fname}: {err}" for err in found)
 
     errors.extend(validate_verdict_schemas(policies_dir))
+    errors.extend(validate_specialists(policies_dir, prompts_dir))
     errors.extend(validate_no_retired_codegraph(sorted(policies_dir.glob("*.json"))))
 
     if errors:
@@ -1104,7 +1121,7 @@ def validate_policies(policies_dir: Path, prompts_dir: Path) -> int:
             print(f"FAIL: {err}", file=sys.stderr)
         return 1
 
-    extras = ["model-routing.json", tool_compat.CONTRACTS_FILE, tool_compat.OWNERSHIP_FILE]
+    extras = ["model-routing.json", specialists.POLICY.name, tool_compat.CONTRACTS_FILE, tool_compat.OWNERSHIP_FILE]
     if mcp_file.is_file():
         extras.append("mcp-allowlist.json")
     if cb_file.is_file():
