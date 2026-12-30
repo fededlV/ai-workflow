@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/032-specialized-agents/spec.md`
 - **Tasks:** `specs/032-specialized-agents/tasks.md`
-- **Current Phase:** `Build`
+- **Current Phase:** `Verify`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-29`
 
