@@ -214,13 +214,25 @@ def strip_dot_slash(path_str: str) -> str:
     return rel
 
 
-def logical_lines(cmd: str) -> tuple[list[str], list[str], bool]:
-    """Read cmd as the shell does: return (lines, heredoc bodies, whether every quote is closed).
+def is_arithmetic(cmd: str, start: int) -> bool:
+    """Return whether the (( at start closes with )) on its line. Otherwise it opens two subshells."""
+    depth = 0
+    for i in range(start, len(cmd)):
+        if cmd[i] == "\n":
+            return False
+        depth += (cmd[i] == "(") - (cmd[i] == ")")
+        if depth == 1 and cmd[i] == ")":
+            return cmd.startswith("))", i)
+    return False
+
+
+def logical_lines(cmd: str) -> tuple[list[tuple[str, list[str]]], bool]:
+    """Read cmd as the shell does: return ([(line, bodies of its heredocs)], whether every quote is closed).
 
     A line ends at an unquoted line break. Joined lines are one line, and comments are left out.
     """
-    lines: list[str] = []
-    bodies: list[str] = []
+    lines: list[tuple[str, list[str]]] = []
+    arithmetic = 0  # open parentheses since the (( of an arithmetic expression, where << is a shift
     pending: list[tuple[str, str]] = []  # heredocs whose body starts at the next line: (dash, delimiter)
     cur: list[str] = []
     quote = ""
@@ -246,8 +258,13 @@ def logical_lines(cmd: str) -> tuple[list[str], list[str], bool]:
         elif ch == "#" and (not cur or cur[-1] in " \t\r;|&()<>"):
             while i < n and cmd[i] != "\n":
                 i += 1
+        elif ch in "()" and (arithmetic or (cmd.startswith("((", i) and is_arithmetic(cmd, i))):
+            arithmetic += 1 if ch == "(" else -1
+            cur.append(ch)
+            i += 1
         elif ch == "\n":
-            lines.append("".join(cur))
+            bodies: list[str] = []
+            lines.append(("".join(cur), bodies))
             cur = []
             i += 1
             for dash, delimiter in pending:
@@ -265,15 +282,15 @@ def logical_lines(cmd: str) -> tuple[list[str], list[str], bool]:
         elif cmd.startswith("<<<", i):
             cur.append("<<<")
             i += 3
-        elif cmd.startswith("<<", i) and (m := HEREDOC_RE.match(cmd, i)):
+        elif not arithmetic and cmd.startswith("<<", i) and (m := HEREDOC_RE.match(cmd, i)):
             pending.append((m[1], re.sub(r"""\\(.)|['"]""", lambda k: k[1] or "", m[2])))
             cur.append(m[0])
             i = m.end()
         else:
             cur.append(ch)
             i += 1
-    lines.append("".join(cur))
-    return lines, bodies, not quote
+    lines.append(("".join(cur), []))
+    return lines, not quote
 
 
 def group_segments(tokens: list[str]) -> list[list[str]]:
@@ -299,43 +316,56 @@ def group_segments(tokens: list[str]) -> list[list[str]]:
     return segments
 
 
+def loose_segments(text: str) -> list[list[str]]:
+    """Split text at every operator and line break, for text whose quotes cannot be trusted."""
+    pieces = ([raw.strip("'\"") for raw in piece.split()] for piece in re.split(r"[;|&()\n]", text))
+    return [words for words in ([word for word in piece if word] for piece in pieces) if words]
+
+
 def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[str]], bool]:
-    """Split a shell command into token lists and report whether all of it could be read."""
+    """Split a shell command into token lists, in order, and report whether all of it could be read."""
+    expanded: list[list[str]] = []
+
+    def expand(segments: list[list[str]]) -> bool:
+        clean = True
+        for seg in segments:
+            unwrapped, ok = unwrap_segment_checked(seg, _depth)
+            expanded.extend(unwrapped)
+            clean = clean and ok
+        return clean
+
+    def nest(inner: str) -> bool:
+        sub_segs, ok = split_shell_segments_checked(inner, _depth + 1)
+        expanded.extend(sub_segs)
+        return ok
+
     if _depth > 6:
-        return [], False
-    lines, bodies, parse_ok = logical_lines(cmd)
-    unreadable = [] if parse_ok else [lines.pop()]
-    segments: list[list[str]] = []
-    for line in lines:
+        expand(loose_segments(cmd))
+        return expanded, False
+    lines, parse_ok = logical_lines(cmd)
+    last = len(lines) - 1
+    for number, (line, bodies) in enumerate(lines):
         try:
+            if number == last and not parse_ok:
+                raise ValueError("No closing quotation")
             lex = shlex.shlex(line, posix=True, punctuation_chars=";|&()")
             lex.whitespace = " \t\r"
             lex.whitespace_split = True
             lex.commenters = ""
-            segments.extend(group_segments(list(lex)))
+            segments = group_segments(list(lex))
         except ValueError:
+            # Check every piece, and the whole command as one
             parse_ok = False
-            unreadable.append(line)
-    if unreadable:
-        # Without quotes that can be trusted, check every piece, and the whole command as one
-        segments.extend(group_segments(re.split(r"[\s;]+", cmd)))
-        for piece in re.split(r"[;|&()\n]", "\n".join(unreadable)):
-            words = [word for word in (raw.strip("'\"") for raw in piece.split()) if word]
-            if words:
-                segments.append(words)
+            segments = [*group_segments(re.split(r"[\s;]+", cmd)), *loose_segments(line)]
+        parse_ok = expand(segments) and parse_ok
+        for body in bodies:  # here, because a later cd must not change the directory of the body
+            parse_ok = nest(body) and parse_ok
 
-    expanded: list[list[str]] = []
-    for seg in segments:
-        unwrapped, ok = unwrap_segment_checked(seg, _depth)
-        parse_ok = parse_ok and ok
-        expanded.extend(unwrapped)
-
-    # Heredoc bodies, and embedded $(...) and `...` subshells
-    for inner in [*bodies, *(m.group(1) or m.group(2) or "" for m in SUBSHELL_RE.finditer(cmd))]:
+    # Embedded $(...) and `...` subshells
+    for m in SUBSHELL_RE.finditer(cmd):
+        inner = m.group(1) or m.group(2) or ""
         if inner.strip():
-            sub_segs, ok = split_shell_segments_checked(inner, _depth + 1)
-            parse_ok = parse_ok and ok
-            expanded.extend(sub_segs)
+            parse_ok = nest(inner) and parse_ok
 
     return expanded, parse_ok
 
@@ -345,8 +375,10 @@ def split_shell_segments(cmd: str, _depth: int = 0) -> list[list[str]]:
     return segs
 
 
-def shell_command_string(core: list[str]) -> str:
-    """Return the text that a shell runs with -c, or an empty string."""
+def shell_command_strings(core: list[str]) -> list[str]:
+    """Return the texts that a shell may run with -c: the one its options name, and each text after a plain -c."""
+    # A -c after the script belongs to the script, which may pass it to a shell
+    found = [core[i + 1] for i in range(1, len(core) - 1) if core[i] in ("-c", "-lc", "-ec", "-xc")]
     idx, inline = 1, False
     while idx < len(core) and len(core[idx]) > 1 and core[idx][0] in "-+":
         tok = core[idx]
@@ -358,13 +390,9 @@ def shell_command_string(core: list[str]) -> str:
             continue
         inline = inline or "c" in tok[1:]
         idx += sum(letter in SHELL_OPTIONS[0] for letter in tok[1:])  # each of them takes the next token
-    if inline:
-        return core[idx] if idx < len(core) else ""
-    # A -c after the script belongs to the script, which may pass it to a shell
-    for idx in range(1, len(core) - 1):
-        if core[idx] in ("-c", "-lc", "-ec", "-xc"):
-            return core[idx + 1]
-    return ""
+    if inline and idx < len(core):
+        found.append(core[idx])
+    return list(dict.fromkeys(found))
 
 
 def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[list[str]], bool]:
@@ -438,9 +466,9 @@ def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[lis
     if not core:
         return ([["xargs"]], False) if saw_exec_wrapper else ([], True)
     # Unwrap sh -c "..." and the same for the other shells
-    if os.path.basename(core[0]) in SHELLS and (text := shell_command_string(core)):
-        sub, ok = split_shell_segments_checked(text, _depth + 1)
-        return ([core] + sub, ok)
+    if os.path.basename(core[0]) in SHELLS and (texts := shell_command_strings(core)):
+        read = [split_shell_segments_checked(text, _depth + 1) for text in texts]
+        return ([core] + [seg for sub, _ in read for seg in sub], all(ok for _, ok in read))
     prefix = [["xargs"]] if saw_exec_wrapper else []
     return (prefix + [core], True)
 
@@ -1151,17 +1179,18 @@ def decide_command(cmd: str) -> tuple[str, str]:
     signal.setitimer(signal.ITIMER_REAL, CHECK_SECONDS)
     try:
         try:
-            return evaluate_command(cmd)
+            result = evaluate_command(cmd)
         except Exception as exc:
+            result = ("ask", f"HUMAN_AUTH_REQUIRED: the guard could not read this command ({exc.__class__.__name__})")
             for rx, code in (*RAW_HARD_DENY_PATTERNS, *CLOUD_RAW_BACKSTOP_PATTERNS):
                 if rx.search(cmd):
-                    return ("deny", f"{code}: hard safety rule matched")
-            return ("ask", f"HUMAN_AUTH_REQUIRED: the guard could not read this command ({exc.__class__.__name__})")
+                    result = ("deny", f"{code}: hard safety rule matched")
+                    break
+        signal.setitimer(signal.ITIMER_REAL, 0)  # inside the try: the signal may still arrive here
     except CheckTimeout:
-        return ("ask", f"HUMAN_AUTH_REQUIRED: the guard reached its time limit of {CHECK_SECONDS:g} s on this command")
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous)
+        result = ("ask", f"HUMAN_AUTH_REQUIRED: the guard reached its time limit of {CHECK_SECONDS:g} s on this command")
+    signal.signal(signal.SIGALRM, previous)
+    return result
 
 
 def parse_high_risk_globs(agents_md: Path) -> list[str]:
