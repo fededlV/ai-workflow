@@ -543,17 +543,39 @@ if data["routes"] != expected_routes:
     raise AssertionError(f"routes mismatch:\ngot={json.dumps(data['routes'], sort_keys=True)}\nwant={json.dumps(expected_routes, sort_keys=True)}")
 
 challenge = {"gemini": {"model": "gemini-4-neon-high", "effort": None}, "claude": {"model": "sonnet", "effort": "high"}}
+medium = {"gemini": {"model": "gemini-4-carbon-medium", "effort": None}, "claude": {"model": "opus", "effort": "medium"}}
+specialists = ("cloud-iac-audit", "data-migration-review", "devops-container-review", "perf-sre-review", "security-audit")
 expected_prompt_routes = {"architect/spec-challenge": {"2": challenge, "3": challenge}}
+expected_prompt_routes |= {f"reviewer/{name}": {"3": medium} for name in specialists}  # Tier 2 is medium in routes.
 if data.get("prompt_routes") != expected_prompt_routes:
     raise AssertionError(f"prompt_routes mismatch: got={data.get('prompt_routes')!r} want={expected_prompt_routes!r}")
 PYEOF
 s29_pol_rc=$?
 set -e
 if [ "$s29_pol_rc" -eq 0 ]; then
-    pass "S29.1a/S31.1: policies/model-routing.json has exact catalog, all 18 routes and the challenge prompt_routes"
+    pass "S29.1a/S31.1: policies/model-routing.json has exact catalog, all 18 routes and the challenge and specialist prompt_routes"
 else
     fail "S29.1a: policy catalog/route mismatch (rc=$s29_pol_rc, err='$(cat "$s29_pol_err")')"
 fi
+
+# --- S32.6a: the specialists run at medium effort in both tiers; `--effort high` still selects high ---
+s32_bad=""
+s32_route() { # s32_route <expected flags> <agent> <args...>
+    local want="$1" out; shift
+    out="$(AI_WORKFLOW_ROOT="$REPO_ROOT" "$REPO_ROOT/bin/ai-delegate" "$@" --dry-run Probe 2>&1)" || s32_bad="$s32_bad [$* failed]"
+    [[ "$out" == *"$want "* ]] || s32_bad="$s32_bad [$*: $out]"
+}
+while read -r id; do
+    for tier in 2 3; do
+        s32_route "--model gemini-4-carbon-medium" gemini --prompt-id "$id" --tier "$tier"
+        s32_route "--model opus --effort medium" claude --prompt-id "$id" --tier "$tier"
+    done
+done < <(jq -r '.specialists[].prompt' "$REPO_ROOT/policies/review-specialists.json")
+for id in reviewer/finding-adjudication reviewer/adversarial-diff-review; do
+    s32_route "--model gemini-4-carbon-high" gemini --prompt-id "$id" --tier 2 --effort high
+    s32_route "--model opus --effort high" claude --prompt-id "$id" --tier 2 --effort high
+done
+if [ -z "$s32_bad" ]; then pass "S32.6a: specialists use medium effort in Tier 2 and Tier 3"; else fail "S32.6a:$s32_bad"; fi
 
 # --- Section 5: S29.3a/S29.3b Prompt model_targets & Docs/Skill Sync ---
 
@@ -566,6 +588,7 @@ import yaml
 
 root = Path(sys.argv[1])
 verifier_targets = ["opus", "gemini-4-carbon-high"]
+specialist_targets = ["opus", "gemini-4-carbon-medium"]
 expected_prompts = {
     "architect/adr-draft.md": verifier_targets,
     "architect/reverse-spec.md": verifier_targets,
@@ -576,14 +599,15 @@ expected_prompts = {
     "product/brief.md": verifier_targets,
     "qa/browser-e2e.md": ["haiku", "sonnet", "gemini-helium-low", "gemini-4-neon-medium"],
     "reviewer/adversarial-diff-review.md": verifier_targets,
-    "reviewer/cloud-iac-audit.md": verifier_targets,
+    "reviewer/cloud-iac-audit.md": specialist_targets,
     "reviewer/compat-probe.md": verifier_targets,
-    "reviewer/data-migration-review.md": verifier_targets,
-    "reviewer/devops-container-review.md": verifier_targets,
+    "reviewer/data-migration-review.md": specialist_targets,
+    "reviewer/devops-container-review.md": specialist_targets,
     "reviewer/devsecops-audit.md": verifier_targets,
+    "reviewer/finding-adjudication.md": verifier_targets,
     "reviewer/health-audit.md": verifier_targets,
-    "reviewer/perf-sre-review.md": verifier_targets,
-    "reviewer/security-audit.md": verifier_targets,
+    "reviewer/perf-sre-review.md": specialist_targets,
+    "reviewer/security-audit.md": specialist_targets,
     "ux/a11y-audit.md": verifier_targets,
 }
 prompts_dir = root / "prompts"
@@ -615,7 +639,7 @@ PYEOF
 s29_sync_rc=$?
 set -e
 if [ "$s29_sync_rc" -eq 0 ]; then
-    pass "S29.3a/S29.3b: all 18 prompts, GLOBAL_RULES.md, GLOSSARY.md, and sdlc-model-router/SKILL.md match realigned ladder"
+    pass "S29.3a/S29.3b: all 19 prompts, GLOBAL_RULES.md, GLOSSARY.md, and sdlc-model-router/SKILL.md match realigned ladder"
 else
     fail "S29.3a/S29.3b: prompt/docs/skill sync mismatch (rc=$s29_sync_rc, err='$(cat "$s29_sync_err")')"
 fi

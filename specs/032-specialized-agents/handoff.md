@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`
-- **Pending Tasks:** `T2`–`T7`
+- **Completed Tasks:** `T1`, `T2`
+- **Pending Tasks:** `T3`–`T7`
 
 ---
 
@@ -83,3 +83,4 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | `2026-12-29` | `claude` | Specialists run before the general auditor | A failed specialist then wastes a small run, not the large one | `S32.2a` |
 | `2026-12-29` | `claude` | When auditors disagree, the more severe finding wins | They review different things, so a general `PASS` does not refute a specialist | `S32.2d` |
 | `2026-12-29` | `claude` | The general Tier 3 audit moves to `medium` only per vendor and after a replay | `medium` is a hypothesis; without proof the present route stays | `S32.6c` |
+| `2026-12-30` | `claude` | The adjudicator confirms a finding that the files neither prove nor refute | A rejected real defect would pass the audit, and a false one costs only a correction round (`R4`) | `S32.3b` |

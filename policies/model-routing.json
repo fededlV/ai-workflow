@@ -180,6 +180,66 @@
           "effort": "high"
         }
       }
+    },
+    "reviewer/cloud-iac-audit": {
+      "3": {
+        "gemini": {
+          "model": "gemini-4-carbon-medium",
+          "effort": null
+        },
+        "claude": {
+          "model": "opus",
+          "effort": "medium"
+        }
+      }
+    },
+    "reviewer/data-migration-review": {
+      "3": {
+        "gemini": {
+          "model": "gemini-4-carbon-medium",
+          "effort": null
+        },
+        "claude": {
+          "model": "opus",
+          "effort": "medium"
+        }
+      }
+    },
+    "reviewer/devops-container-review": {
+      "3": {
+        "gemini": {
+          "model": "gemini-4-carbon-medium",
+          "effort": null
+        },
+        "claude": {
+          "model": "opus",
+          "effort": "medium"
+        }
+      }
+    },
+    "reviewer/perf-sre-review": {
+      "3": {
+        "gemini": {
+          "model": "gemini-4-carbon-medium",
+          "effort": null
+        },
+        "claude": {
+          "model": "opus",
+          "effort": "medium"
+        }
+      }
+    },
+    "reviewer/security-audit": {
+      "3": {
+        "gemini": {
+          "model": "gemini-4-carbon-medium",
+          "effort": null
+        },
+        "claude": {
+          "model": "opus",
+          "effort": "medium"
+        }
+      }
     }
   }
 }

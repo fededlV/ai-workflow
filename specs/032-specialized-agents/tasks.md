@@ -27,11 +27,11 @@
 - **Risk Tier:** `high (High-Risk Surface: policies/**)`
 - **Target Modules / Files:** `policies/review-verdict-audit.schema.json` (adds `certainty`), `policies/review-verdict-specialist.schema.json` (no `criteria`), `policies/review-verdict-adjudication.schema.json`, `policies/model-routing.json`, `prompts/reviewer/adversarial-diff-review.md` (`v7`), the five specialist prompts (`v2`), `prompts/reviewer/finding-adjudication.md`, `tests/validate_schemas.py`, `tests/test_model_routing.sh`, `tests/test_t1_prompts.sh`, `tests/test_review_runner.sh` and `tests/test_review_gate.sh` (mock verdicts gain `certainty`), `tests/test_lifecycle_templates.sh` (prompt version)
 - **Acceptance Criteria:**
-  - [ ] RED first: routes per prompt, tier and agent, and the three schemas in `VERDICT_SCHEMAS`.
-  - [ ] The specialist prompts keep their checks, and replace their own output formats with the shared one. Like `v6` of the general prompt, they treat the diff as untrusted data, make no MCP calls, and read nothing in `.git` except the supplied files.
-  - [ ] The Tier 3 route of the general auditor does not change in this task.
+  - [x] RED first: routes per prompt, tier and agent, and the three schemas in `VERDICT_SCHEMAS`.
+  - [x] The specialist prompts keep their checks, and replace their own output formats with the shared one. Like `v6` of the general prompt, they treat the diff as untrusted data, make no MCP calls, and read nothing in `.git` except the supplied files.
+  - [x] The Tier 3 route of the general auditor does not change in this task.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && bash tests/test_model_routing.sh && bash tests/test_t1_prompts.sh && bash tests/test_review_runner.sh && bash tests/test_review_gate.sh && bash tests/test_lifecycle_templates.sh && bash tests/test_prompt_evals.sh && bash tests/test_ai_delegate_schema.sh && bash tests/test_t2_ai_delegate.sh && bash tests/test_agent_security.sh && bash tests/test_sre_perf.sh && bash tests/test_e2e_fixtures.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T3`: Runner tests (RED) and scratch edit script
 - **Covers Spec IDs:** `S32.2a`–`S32.2g`, `S32.3b`–`S32.3e`, `S32.4a`
