@@ -1,0 +1,67 @@
+# Implementation Tasks: `034-guard-multiline-commands`
+
+- **Spec Reference:** `specs/034-guard-multiline-commands/spec.md` (`Status` must be `Approved` before execution)
+- **Delivery Strategy:** Red-Green on branch `feat/034-guard-multiline-commands` in a sibling worktree (one commit per task, `<= 400` authored changed lines). The two protected files change only through the human-applied scratch script in `T3` (spec `A4`).
+- **Verify Phase Exit Criterion (outside `tasks.md`):** After `T1`–`T4` are `[x] done` and committed, run `ai-workflow spec phase 034-guard-multiline-commands Verify` and `ai-workflow review audit 034-guard-multiline-commands --reviewer claude --evidence <file>` until `REVIEW_VERDICT: PASS`. The file has the output of the `T4` verification command. The human then runs the confirmation of spec `A6` and, after the merge, `bash tests/run_all.sh` in the `main` checkout.
+
+---
+
+## Task Breakdown
+
+### `T1`: Tests (RED)
+- **Covers Spec IDs:** `S34.1a`–`S34.1c`, `S34.2a`–`S34.2d`, `S34.3a`–`S34.3c`, `S34.4a`–`S34.4e`, `S34.5a`
+- **Dependencies:** `None`
+- **Route:** `worker`
+- **Risk Tier:** `high (High-Risk Surface: hooks/**)`
+- **Skills:** `sdlc-testing-strategy`
+- **Target Modules / Files:** `tests/test_hooks.sh`, `tests/test_review_specialists.sh`
+- **Acceptance Criteria:**
+  - [ ] The cases come from a table of `G` commands and forms, so that every form of `S34.1`–`S34.3` runs with every `G` command, in both payloads. The reason code is checked too.
+  - [ ] The cases share one Python process that imports the guard and calls its `main` with each payload; at least one case per criterion runs the hook as a process, as the agents do.
+  - [ ] Each group of `S34.1`–`S34.3` and `S34.5a` fails on the baseline because of the wrong decision or report. `S34.4a` and `S34.4b` already pass, except the `if grep` case, which is denied today and is an exception of `S34.4d`. Some places of `S34.1a` also pass already, such as the last word of `G3`.
+  - [ ] The error of `S34.4c` is produced by replacing a function of the imported guard with one that raises. The test fails on the baseline, because no decision is printed.
+  - [ ] `G5` and `G6` are written out only in the test files and in `evidence/`, with the file tool, never in a shell command that the agent runs.
+- **Verification Command:** `bash tests/test_hooks.sh; bash tests/test_review_specialists.sh` (RED until `T3`)
+- **Status:** `[ ] pending`
+
+### `T2`: Scratch edit script
+- **Covers Spec IDs:** `S34.1a`–`S34.1c`, `S34.2a`–`S34.2d`, `S34.3a`–`S34.3c`, `S34.4a`–`S34.4e`, `S34.5a`
+- **Dependencies:** `T1`
+- **Route:** `worker` *(protected paths: a scratch script outside the repository; never edits the two files in a checkout)*
+- **Risk Tier:** `high (High-Risk Surface: hooks/**)`
+- **Skills:** `sdlc-software-design`
+- **Target Modules / Files:** scratch script; `specs/034-guard-multiline-commands/handoff.md`; `specs/034-guard-multiline-commands/evidence/` (list and comparison script)
+- **Acceptance Criteria:**
+  - [ ] The script takes the checkout root, checks that each text it replaces occurs exactly once, and changes nothing if any check fails. A second run refuses.
+  - [ ] The reading of lines, comments, heredocs and quotes is one function that `split_shell_segments_checked` calls. The rules that decide do not change.
+  - [ ] In a scratch `git clone` of the branch, the script applies, and the verification command of `T3` passes. The clone has a `.git`, which `S15.2` needs.
+  - [ ] `handoff.md` records the time of each kind of `S34.4e`. Without repeated tool names, each one ends before the time limit on the development machine.
+  - [ ] The comparison of `S34.4d` runs against `git show 26a2132:hooks/pre-tool-guard.py`, with the list and the script in `evidence/`. The script takes the cases of this spec from the table of `T1`. If the commit would pass 400 lines, the list gets its own commit. `handoff.md` records the number of commands and every weaker decision.
+  - [ ] `handoff.md` records the absolute path and the SHA-256 of the script, and the results.
+- **Verification Command:** the command of `T3`, in the scratch copy
+- **Status:** `[ ] pending`
+
+### `T3`: Apply the scratch script
+- **Covers Spec IDs:** `S34.1a`–`S34.1c`, `S34.2a`–`S34.2d`, `S34.3a`–`S34.3c`, `S34.4a`–`S34.4e`, `S34.5a`
+- **Dependencies:** `T2`
+- **Route:** `human-only` (`hooks/pre-tool-guard.py` self-protection)
+- **Risk Tier:** `high (High-Risk Surface: hooks/**, bin/lib/review_runner.py)`
+- **Target Modules / Files:** `hooks/pre-tool-guard.py`, `bin/lib/review_runner.py`
+- **Acceptance Criteria:**
+  - [ ] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): read multi-line commands as the shell does`.
+  - [ ] If the verification fails, the human runs `git restore hooks/pre-tool-guard.py bin/lib/review_runner.py`, and the work goes back to `T2`.
+- **Verification Command:** `(export HOME="$(mktemp -d)" AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off; ./bin/ai-workflow sync-links >/dev/null && for t in infra_pack smart_bootstrap e2e_fixtures review_runner review_specialists review_gate hooks devops_cloud_guardrails; do bash tests/test_$t.sh || exit 1; done)`
+- **Status:** `[ ] pending`
+
+### `T4`: Documentation and offline regression
+- **Covers Spec IDs:** `S34.4a`, `S34.4d`, `S34.6a`
+- **Dependencies:** `T3`
+- **Route:** `worker`
+- **Risk Tier:** `medium`
+- **Target Modules / Files:** `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `docs/enforcement-matrix.md`, `CHANGELOG.md`
+- **Acceptance Criteria:**
+  - [ ] The verification command exits `0`: every suite except `test_t0_rdd_env.sh`, each in its own throwaway `HOME`, four at a time. `test_hooks.sh` and `test_devops_cloud_guardrails.sh` measure latency, so they run last and alone. It runs after the commit, and the output is saved outside the repository for the audit.
+  - [ ] The comparison of `S34.4d` runs again on the committed guard, and its output is added to the audit evidence.
+  - [ ] No live `sync-links` or `install.sh` is run.
+- **Verification Command:** `python3 -B tests/validate_schemas.py && R='H=$(mktemp -d); L=$(mktemp); export HOME=$H AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off PYTHONDONTWRITEBYTECODE=1; r=0; ./bin/ai-workflow sync-links >/dev/null || r=1; case {} in *.py) python3 -B {} ;; *) bash {} ;; esac >$L 2>&1 || r=1; tail -n 2 $L; echo "{} rc=$r log=$L"; rm -rf "$H"; exit $r' && ls tests/test_*.sh tests/verify_budgets.py | grep -vE 'test_(t0_rdd_env|hooks|devops_cloud_guardrails)' | xargs -P 4 -I{} bash -c "$R" && printf '%s\n' tests/test_hooks.sh tests/test_devops_cloud_guardrails.sh | xargs -P 1 -I{} bash -c "$R"`
+- **Status:** `[ ] pending`

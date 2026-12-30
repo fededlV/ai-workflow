@@ -1,0 +1,151 @@
+# Handoff Log: `034-guard-multiline-commands`
+
+- **Spec:** `specs/034-guard-multiline-commands/spec.md`
+- **Tasks:** `specs/034-guard-multiline-commands/tasks.md`
+- **Current Phase:** `Build`
+- **Author Agent:** `claude`
+- **Created:** `2026-12-30`
+
+---
+
+## 1. Handoff Status
+
+- **Spec Status:** `Approved`
+- **Completed Tasks:** `None`
+- **Pending Tasks:** `T1`–`T4`
+
+---
+
+## 2. Spec-Challenge & Review Notes
+
+- **Number:** 034, because Spec 032 and the roadmap already use 033 for the incremental review rounds. This spec is built first.
+- **Reviewer:** `--reviewer claude` for the challenge and the audit, by decision of the human (`2026-12-30`).
+
+- **`challenge-r1` (`claude`, `2026-12-30`): `READY`** (0 Blocking, 4 Important, 4 Minor). All were accepted and checked against the code, so the spec changed and the challenge runs again:
+  1. Errors and slow input: `S34.4c`, `S34.4e`.
+  2. Weaker decisions after a keyword is skipped: `S34.4d`, `T2`.
+  3. Heredocs inside `"$(...)"`: `S34.2c`, section 6.
+  4. All suites that run the guard, before the human applies the script, in a clone with `.git`: `T2`, `T3`.
+  5. (Minor) Hash, diff review and failure path in `T3`.
+  6. (Minor) Wrappers: `/usr/bin/env`, `-c --` and `-eo pipefail -c` in `S34.3`; the others in section 6.
+  7. (Minor) Heredoc and quote boundaries: `S34.2b`–`S34.2d`, `S34.4b`.
+  8. (Minor) The case of `R2` in section 6.
+
+- **`challenge-r2` (`claude`, `2026-12-30`): `NOT_READY`** (1 Blocking, 3 Important, 4 Minor). The last Minor asks for no change; the others were accepted and measured:
+  1. (Blocking) `(` before a line break: `S34.1b`.
+  2. The `if grep` case is denied on the baseline: `T1`, `S34.4d`.
+  3. A fallback could hide a broken reader: `S34.4c`, `S34.4e`.
+  4. Multi-line forms inside a heredoc body: `S34.2c`.
+  5. (Minor) Wrappers with a path and `$'...'`: `S34.3b`, `S34.2b`.
+  6. (Minor) The comparison can be repeated: `S34.4d`, `T2`, `T4`.
+  7. (Minor) Input above the tested size: `S34.4e`, `R4`.
+
+- **`challenge-r3` (`claude`, `2026-12-30`): `READY`** (0 Blocking, 2 Important, 4 Minor). All were accepted and measured. The two Important ones change criteria, so the challenge runs once more:
+  1. Places of the backslash that fail today, and `true && \`: `S34.1a`.
+  2. Weaker decisions that match the one-line form, and the fallback: `S34.4d`, `R4`.
+  3. (Minor) `>|` and `>&`: section 6.
+  4. (Minor) Wording of the fallbacks: `S34.2d`, `S34.4c`.
+  5. (Minor) Quadratic patterns: a time limit inside the guard replaces the limit of 200,000 characters: `S34.4e`, `R4`, `R5`.
+  6. (Minor) Size of the evidence commit: `T2`.
+
+- **`challenge-r4` (`claude`, `2026-12-30`): `NOT_READY`** (1 Blocking, 2 Important, 3 Minor). All were accepted:
+  1. (Blocking) The text of `S34.1a` removed the space between two words. The measured commands keep it: `S34.1a`.
+  2. Escaped and quoted characters: `S34.1a`, `S34.2a`.
+  3. A test that depends on the speed of the machine, and the timer: `S34.4e`, `T2`.
+  4. (Minor) Reference commands for the exception: `S34.4d`.
+  5. (Minor) The time limit covers the fallback: `S34.4c`.
+  6. (Minor) `G5` and `G6` in `evidence/`: `T1`.
+
+- **`challenge-r5` (`claude`, `2026-12-30`): `READY`** (0 Blocking, 2 Important, 3 Minor). The spec and tasks stay unchanged so that the receipt stays current. Notes for the build:
+  1. `T1`: the cases of `S34.4e` run the hook as a child process with an external timeout of a little more than 5 s, and an expired timeout is a `FAIL`. On the baseline the check function that never returns and the repeated `docker` would otherwise hang the suite.
+  2. `T1`, `S34.2c`: quoted text inside a heredoc body stays quoted, as in the shell. With `don't` before the line and `won't` after it, `G3` is inside a quoted string and gives `allow`. The rule for a line "alone" is for lines outside such quotes. A test records this case.
+  3. `T2`, `S34.4d`: the reference command also leaves out the wrapper of `S34.3b`, such as `env -u FOO` before `grep -- --yolo f`. The list leaves out the injected errors of `S34.4c` and the inputs of `S34.4e`.
+  4. `T4`: the ADR amendment also lists `env -iS`, `env -iC` and `exec -ca` as open forms.
+
+### Parent Evidence (`2026-12-30`)
+
+Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
+
+- **Baseline Commit:** `main` was at `26a2132b887686624ec23a8ff5f6152c2ad5fc33` with a clean tree. Only the three files of this spec are new.
+- **`A1`, `A2`:** `evaluate_command` of the baseline, called on strings from Python. `G5` was not sampled, because the guard denies shell commands that contain it. "All" means `G1`, `G2`, `G3`, `G4`:
+
+  | Form | Baseline decision |
+  | :--- | :--- |
+  | Each `G` command alone on one line | as in the table of `spec.md` |
+  | Backslash + line break before the second word, next line indented | `allow` for all and for `G6`; `deny` for a `kubectl` deletion |
+  | `git pu\` + line break + `sh`, plain and in double quotes | `allow` |
+  | Redirection or `tee` with the protected path on the next line | `allow` |
+  | `&&`, `\|\|`, `\|`, `\|&`, `;`, `&`, `;;`, `)` or an empty line, then a line break | `allow` for all; `deny` for `G6` and `kubectl` |
+  | `true # note`, line break, `G3` or `G4` | `allow` |
+  | `# don't`, line break, `G1` or `G3` | `ask` |
+  | `echo a#b; ` + `G3` | `allow` |
+  | `cd hooks &&`, line break, `rm pre-tool-guard.py` | `allow` |
+  | Heredoc body with one apostrophe, then `G3` or `G4` | `allow` |
+  | `echo $((1<<2))`, line break, `G3` | `allow` |
+  | `echo don't; ` + `G3` | `allow` |
+  | `if`, `then`, `do`, `else`, `elif`, `while`, `until`, `!`, `coproc` before `G1`, `G3`, `G4` | `allow` |
+  | `env -u`, `env --unset`, `env -C`, `env -S`, `exec -a` with `G1` | `allow` |
+  | `bash -euc '<G1 or G3>'`, `dash -c '<G3>'`, `bash -c -e '<G3>'` | `allow` |
+  | `bash -m install.sh --with-hooks`, reported by the replay of Spec 032 | `ask`: this report does not reproduce |
+
+- **`A3`:** a scratch prototype changed 155 lines of the guard. In a comparison of 178 strings no decision was weaker than on the baseline. In a copy of the repository without `.git`, with the prototype: `test_hooks.sh` `11 passed, 0 failed`; `test_infra_pack.sh` `3 passed, 0 failed`; `test_smart_bootstrap.sh` `16 passed, 0 failed`; `test_e2e_fixtures.sh` `26 passed, 0 failed`; `test_review_runner.sh` `99 passed, 0 failed`. `test_devops_cloud_guardrails.sh` failed only `S15.2`, which runs `git diff`; it fails in the same way in an unchanged copy without `.git`.
+- **Known difference of the prototype:** it reads the command string of `sh -c` only among the options, so `bash script.sh -c '<G3>'` would change from `ask` to `allow`. `S34.4a` forbids that.
+- **Speed:** a command of 192,040 bytes with a heredoc took 0.51 s on the baseline and 0.75 s with the prototype.
+- **Checks after `challenge-r1`** (baseline -> prototype):
+  - `do echo <kubectl deletion>` and `if grep '<kubectl deletion>' f`: `deny` -> `allow`, the exception of `S34.4d`.
+  - `git commit -m "$(cat <<'EOF' ...)"` with a line `G3`: without parentheses `ask` -> `ask`, after an empty line `allow` -> `ask`; with `fix(hooks): x`, `allow` -> `allow`. A sentence that mentions `git push`: `allow` -> `allow`.
+  - `/usr/bin/env` and `/usr/bin/sudo` before `G3`: `allow` -> `allow`; the prototype does not cover them, `S34.3b` does.
+  - `bash -c -- '<G3>'`, heredoc without an end, `((x<<2))`, `<<\EOF`, `<< EOF`, `<<END-1`: `allow` -> `ask`. `bash -eo pipefail -c '<G3>'`: `ask` -> `ask`.
+  - `env -iu`, `env -C hooks rm pre-tool-guard.py`, `su -c`, `find -exec`, and the case of `R2`: `allow` -> `allow`.
+  - Truncated inputs and every prefix of six commands: no exception in either version.
+  - 200,000 characters of eleven kinds: at most 2.09 s on the baseline and 2.26 s with the prototype, both for repeated backticks.
+- **Checks after `challenge-r2`** (baseline -> prototype), each with `G1`, `G3` and `G4`:
+  - The four forms with parentheses and line breaks of `S34.1b`: `allow` -> decision of the table. `true && (G)`, `$(` + line break and `{` + line break: decision of the table in both.
+  - `bash` and `sh` heredoc bodies with `true &&` + line break, a comment line before, or `if true; then G; fi`: `allow` -> decision of the table. With a backslash: the same, except `G4`, which is denied in both.
+  - A body line that ends in a backslash before the delimiter, quoted or not: decision of the table in both.
+  - `echo $'don\'t'` before and `echo 'x'` after, on one line or three: `allow` -> decision of the table.
+  - `/usr/bin/timeout 5` and `/usr/bin/nohup`: `allow` in both; the prototype does not cover them, `S34.3b` does.
+  - `if grep -q -- --yolo f; then` + `echo y` + `fi`: `deny` -> `allow`. The other cases of `S34.4b`: `allow` in both.
+- **Checks after `challenge-r3`** (baseline -> prototype), with `G1`-`G4` and `G6`:
+  - A backslash before each word, indented or not: the prototype always gives the decision of the table. The baseline gives `allow`, except: `G2` before words 3 and 4 without indent, `G3` before words 3 and 4, and `G4` without indent.
+  - `true && \` + line break: `allow` -> decision of the table, except `G6`, which is denied in both.
+  - `kubectl apply -f k8s/ \` + line break + `--dry-run=client`: `deny` -> `allow`. `./install.sh --with-hooks \` + line break + `--dry-run`: `ask` -> `allow`.
+  - `echo x >| <protected path>` and `>&`: `allow` in both.
+  - `echo $(true)` + a tool name repeated on one line: 20,000 characters took 0.9 s to 3.0 s; 40,000 took 3.3 s to more than 8 s; 200,000 more than 8 s, in both versions. A `SIGALRM` handler that raises an exception did stop the pattern search.
+- **Checks after `challenge-r4`** (baseline -> prototype), with `G1`-`G4` and `G6`:
+  - The escaped and quoted forms of `S34.2a`, and `echo a\\` + line break: decision of the table in both.
+  - `git\` + line break + `push origin main`: `allow` in both.
+- **`S34.5a`:** found by `audit-r1` of Spec 032 and confirmed by reading `render_report` in `bin/lib/review_runner.py`: it calls `.replace("REVIEW_VERDICT:", "REVIEW_VERDICT")` once.
+
+---
+
+## 3. Delegation Sessions
+
+| Task | Agent | Model | Session ID | Worktree | Updated |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| challenge-r1 | claude | sonnet | 05694bc5-e9bb-45a5-912e-7dba0e469336 | - | 2026-12-30 |
+| challenge-r2 | claude | sonnet | 6b34f2de-1bdc-4899-9a3e-3f80d447f46a | - | 2026-12-30 |
+| challenge-r3 | claude | sonnet | 5833dd4b-aae0-4c56-a276-49505eb6fd0e | - | 2026-12-30 |
+| challenge-r4 | claude | sonnet | 40ca651e-ff5b-4acc-a48f-a7b4c5148dec | - | 2026-12-30 |
+| challenge-r5 | claude | sonnet | 1b7bb119-0f21-4855-a45f-c36597dbc6d4 | - | 2026-12-30 |
+
+---
+
+## 4. Prompt Versions
+
+| Task | Prompt ID@Version | Builder Model | Verifier Model | RDD Receipt | Findings |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| challenge-r1 | architect/spec-challenge@v4 | - | sonnet | - | READY |
+| challenge-r2 | architect/spec-challenge@v4 | - | sonnet | - | NOT_READY |
+| challenge-r3 | architect/spec-challenge@v4 | - | sonnet | - | READY |
+| challenge-r4 | architect/spec-challenge@v4 | - | sonnet | - | NOT_READY |
+| challenge-r5 | architect/spec-challenge@v4 | - | sonnet | - | READY |
+
+---
+
+## 5. Durable Decisions & Rationale
+
+| Date | Actor | Decision | Rationale / Tradeoff | Ref |
+| :--- | :--- | :--- | :--- | :--- |
+| `2026-12-30` | `fede` | A spec for multi-line commands in the guard, before Spec 033 | The guard is what makes the human gates mechanical | `spec.md` section 1 |
+| `2026-12-30` | `fede` | Claude runs the challenge and the audit | The Gemini quota is almost used up; the audit needs a human confirmation | `A6` |
