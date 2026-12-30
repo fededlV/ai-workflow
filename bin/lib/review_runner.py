@@ -678,7 +678,8 @@ def render_report(answers: dict[str, dict[str, Any]], findings: list[Finding], v
     lines = [data["summary"] if name == GENERAL else f"{name}: {data['summary']}" for name, data in answers.items()]
     lines += [finding.render() for finding in findings]
     lines += [f"- {item['id']}: {item['status']}" for item in answers[GENERAL].get("criteria", [])]
-    lines = [" ".join(line.split()).replace("REVIEW_VERDICT:", "REVIEW_VERDICT") for line in lines]
+    lines = [" ".join(line.split()) for line in lines]
+    lines = [re.sub(r"REVIEW_VERDICT:+", "REVIEW_VERDICT", line) for line in lines]
     return "\n".join([*lines, f"REVIEW_VERDICT: {verdict}"])
 
 

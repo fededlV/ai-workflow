@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dual-agent PreToolUse mechanical guard for Claude Code & Antigravity (Specs 003, 010 and 022)."""
+"""Dual-agent PreToolUse mechanical guard for Claude Code & Antigravity (Specs 003, 010, 022 and 034)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import sys
 import time
 from pathlib import Path
@@ -179,6 +180,14 @@ AZ_ALLOW_PREFIXES = (
 )
 
 SUBSHELL_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
+HEREDOC_RE = re.compile(r"""<<(-?)[ \t]*((?:\\.|'[^'\n]*'|"[^"\n]*"|[^\s;|&()<>'"\\])+)""")
+SHELL_KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "coproc"}
+SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish")
+CHECK_SECONDS = 3.0  # the hook timeout is 5 s, and a guard that is stopped from outside gives no decision
+
+
+class CheckTimeout(BaseException):
+    """The check needs too long. Not an Exception, so that no handler inside the check swallows it."""
 
 
 def emit(agent: str, decision: str, reason: str = "") -> int:
@@ -205,25 +214,74 @@ def strip_dot_slash(path_str: str) -> str:
     return rel
 
 
-def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[str]], bool]:
-    """Split a shell command into token lists and report whether shlex parsed cleanly."""
-    if _depth > 6:
-        return [], False
-    segments: list[list[str]] = []
-    parse_ok = True
-    # Treat newline as a command separator outside quotes by keeping it out of whitespace
-    try:
-        lex = shlex.shlex(cmd, posix=True, punctuation_chars=";|&()\n")
-        lex.whitespace = " \t\r"
-        lex.whitespace_split = True
-        tokens = list(lex)
-    except ValueError:
-        parse_ok = False
-        tokens = re.split(r"[\s;]+", cmd)
+def logical_lines(cmd: str) -> tuple[list[str], list[str], bool]:
+    """Read cmd as the shell does: return (lines, heredoc bodies, whether every quote is closed).
 
+    A line ends at an unquoted line break. Joined lines are one line, and comments are left out.
+    """
+    lines: list[str] = []
+    bodies: list[str] = []
+    pending: list[tuple[str, str]] = []  # heredocs whose body starts at the next line: (dash, delimiter)
+    cur: list[str] = []
+    quote = ""
+    i, n = 0, len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if quote == "'":
+            cur.append(ch)
+            quote = "" if ch == "'" else quote
+            i += 1
+        elif ch == "\\" and i + 1 < n:
+            if cmd[i + 1] != "\n" or quote == "$'":
+                cur.append(cmd[i : i + 2])
+            i += 2
+        elif quote:
+            cur.append(ch)
+            quote = "" if ch == quote[-1] else quote
+            i += 1
+        elif ch in "'\"":
+            quote = "$'" if ch == "'" and cur and cur[-1] == "$" else ch
+            cur.append(ch)
+            i += 1
+        elif ch == "#" and (not cur or cur[-1] in " \t\r;|&()<>"):
+            while i < n and cmd[i] != "\n":
+                i += 1
+        elif ch == "\n":
+            lines.append("".join(cur))
+            cur = []
+            i += 1
+            for dash, delimiter in pending:
+                body: list[str] = []
+                while i < n:
+                    end = cmd.find("\n", i)
+                    end = n if end < 0 else end
+                    line = cmd[i:end]
+                    i = min(end + 1, n)
+                    if (line.lstrip("\t") if dash else line) == delimiter:
+                        break
+                    body.append(line)
+                bodies.append("\n".join(body))
+            pending = []
+        elif cmd.startswith("<<<", i):
+            cur.append("<<<")
+            i += 3
+        elif cmd.startswith("<<", i) and (m := HEREDOC_RE.match(cmd, i)):
+            pending.append((m[1], re.sub(r"""\\(.)|['"]""", lambda k: k[1] or "", m[2])))
+            cur.append(m[0])
+            i = m.end()
+        else:
+            cur.append(ch)
+            i += 1
+    lines.append("".join(cur))
+    return lines, bodies, not quote
+
+
+def group_segments(tokens: list[str]) -> list[list[str]]:
+    """Group the tokens of one line into simple commands."""
+    segments: list[list[str]] = []
     cur: list[str] = []
     for tok in tokens:
-        if tok in (";", "&&", "||", "|", "|&", "&", "\n", "(", ")", "{", "}"):
+        if tok in ("{", "}") or (tok and not tok.strip(";|&()")):
             if cur:
                 segments.append(cur)
                 cur = []
@@ -238,6 +296,33 @@ def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[s
                 cur.append(cleaned)
     if cur:
         segments.append(cur)
+    return segments
+
+
+def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[str]], bool]:
+    """Split a shell command into token lists and report whether all of it could be read."""
+    if _depth > 6:
+        return [], False
+    lines, bodies, parse_ok = logical_lines(cmd)
+    unreadable = [] if parse_ok else [lines.pop()]
+    segments: list[list[str]] = []
+    for line in lines:
+        try:
+            lex = shlex.shlex(line, posix=True, punctuation_chars=";|&()")
+            lex.whitespace = " \t\r"
+            lex.whitespace_split = True
+            lex.commenters = ""
+            segments.extend(group_segments(list(lex)))
+        except ValueError:
+            parse_ok = False
+            unreadable.append(line)
+    if unreadable:
+        # Without quotes that can be trusted, check every piece, and the whole command as one
+        segments.extend(group_segments(re.split(r"[\s;]+", cmd)))
+        for piece in re.split(r"[;|&()\n]", "\n".join(unreadable)):
+            words = [word for word in (raw.strip("'\"") for raw in piece.split()) if word]
+            if words:
+                segments.append(words)
 
     expanded: list[list[str]] = []
     for seg in segments:
@@ -245,9 +330,8 @@ def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[s
         parse_ok = parse_ok and ok
         expanded.extend(unwrapped)
 
-    # Extract and parse embedded $(...) and `...` subshells
-    for m in SUBSHELL_RE.finditer(cmd):
-        inner = m.group(1) or m.group(2) or ""
+    # Heredoc bodies, and embedded $(...) and `...` subshells
+    for inner in [*bodies, *(m.group(1) or m.group(2) or "" for m in SUBSHELL_RE.finditer(cmd))]:
         if inner.strip():
             sub_segs, ok = split_shell_segments_checked(inner, _depth + 1)
             parse_ok = parse_ok and ok
@@ -261,8 +345,30 @@ def split_shell_segments(cmd: str, _depth: int = 0) -> list[list[str]]:
     return segs
 
 
+def shell_command_string(core: list[str]) -> str:
+    """Return the text that a shell runs with -c, or an empty string."""
+    idx, inline = 1, False
+    while idx < len(core) and len(core[idx]) > 1 and core[idx][0] in "-+":
+        tok = core[idx]
+        idx += 1
+        if tok == "--":
+            break
+        if tok.startswith("--"):
+            idx += tok in SHELL_OPTIONS[3]
+            continue
+        inline = inline or "c" in tok[1:]
+        idx += sum(letter in SHELL_OPTIONS[0] for letter in tok[1:])  # each of them takes the next token
+    if inline:
+        return core[idx] if idx < len(core) else ""
+    # A -c after the script belongs to the script, which may pass it to a shell
+    for idx in range(1, len(core) - 1):
+        if core[idx] in ("-c", "-lc", "-ec", "-xc"):
+            return core[idx + 1]
+    return ""
+
+
 def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[list[str]], bool]:
-    """Strip env/command/sudo/timeout/xargs/VAR=val prefixes and unwrap sh -c / eval."""
+    """Strip keywords and env/command/sudo/timeout/xargs/VAR=val prefixes, and unwrap sh -c / env -S / eval."""
     i = 0
     saw_exec_wrapper = False
     while i < len(tokens):
@@ -270,13 +376,21 @@ def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[lis
         if "=" in t and not t.startswith("-") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
             i += 1
             continue
+        if t in SHELL_KEYWORDS:
+            i += 1
+            continue
+        t = os.path.basename(t)
         if t in ("env", "command", "builtin", "nohup", "time", "exec"):
             i += 1
+            value_flags = {"env": ("-u", "--unset", "-C", "--chdir"), "exec": ("-a",)}.get(t, ())
             while i < len(tokens) and (
                 tokens[i].startswith("-")
                 or ("=" in tokens[i] and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[i]))
             ):
-                i += 1
+                split = re.match(r"(?:-S|--split-string)=?(.*)", tokens[i], re.DOTALL) if t == "env" else None
+                if split:
+                    return split_shell_segments_checked(" ".join([split[1], *tokens[i + 1 :]]), _depth + 1)
+                i += 2 if tokens[i] in value_flags else 1
             continue
         if t == "sudo":
             i += 1
@@ -323,12 +437,10 @@ def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[lis
     core = tokens[i:]
     if not core:
         return ([["xargs"]], False) if saw_exec_wrapper else ([], True)
-    # Unwrap sh -c "..." / bash -c "..."
-    if os.path.basename(core[0]) in ("sh", "bash", "zsh") and len(core) >= 3:
-        for idx in range(1, len(core) - 1):
-            if core[idx] in ("-c", "-lc", "-ec", "-xc"):
-                sub, ok = split_shell_segments_checked(core[idx + 1], _depth + 1)
-                return ([core] + sub, ok)
+    # Unwrap sh -c "..." and the same for the other shells
+    if os.path.basename(core[0]) in SHELLS and (text := shell_command_string(core)):
+        sub, ok = split_shell_segments_checked(text, _depth + 1)
+        return ([core] + sub, ok)
     prefix = [["xargs"]] if saw_exec_wrapper else []
     return (prefix + [core], True)
 
@@ -1029,6 +1141,29 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
     return ("allow", "")
 
 
+def stop_check(*_args: object) -> None:
+    raise CheckTimeout
+
+
+def decide_command(cmd: str) -> tuple[str, str]:
+    """Evaluate cmd. When that fails or needs too long, ask the human instead of ending without a decision."""
+    previous = signal.signal(signal.SIGALRM, stop_check)
+    signal.setitimer(signal.ITIMER_REAL, CHECK_SECONDS)
+    try:
+        try:
+            return evaluate_command(cmd)
+        except Exception as exc:
+            for rx, code in (*RAW_HARD_DENY_PATTERNS, *CLOUD_RAW_BACKSTOP_PATTERNS):
+                if rx.search(cmd):
+                    return ("deny", f"{code}: hard safety rule matched")
+            return ("ask", f"HUMAN_AUTH_REQUIRED: the guard could not read this command ({exc.__class__.__name__})")
+    except CheckTimeout:
+        return ("ask", f"HUMAN_AUTH_REQUIRED: the guard reached its time limit of {CHECK_SECONDS:g} s on this command")
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
 def parse_high_risk_globs(agents_md: Path) -> list[str]:
     if not agents_md.is_file():
         return []
@@ -1138,7 +1273,7 @@ def main(argv: list[str]) -> int:
         file_path = str(ti.get("file_path", "") or ti.get("path", ""))
 
     if cmd_str and tool_name in ("Bash", "run_command", ""):
-        decision, reason = evaluate_command(cmd_str)
+        decision, reason = decide_command(cmd_str)
         return emit(agent, decision, reason)
 
     if file_path and tool_name in FILE_EDIT_TOOLS:
