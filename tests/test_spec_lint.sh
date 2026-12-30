@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spec 026 S26.1: `ai-workflow spec lint` rules SL01-SL14, output contract, ranges, JSON and exit codes.
+# Spec 026 S26.1: `ai-workflow spec lint` rules SL01-SL15, output contract, ranges, JSON and exit codes.
 set -euo pipefail
 export AI_WORKFLOW_TELEMETRY=off AI_WORKFLOW_ENGRAM=off PYTHONDONTWRITEBYTECODE=1
 
@@ -187,6 +187,39 @@ bad "S26.1e: a missing phase is SL13 at line 1" handoff.md '3d' handoff.md:1:SL1
 bad "S26.1e: a placeholder author is SL14" handoff.md 's/`claude`/`<claude|antigravity>`/' handoff.md:4:SL14
 fixture; sed -i 's/`claude`/`<agent>`/;s/`Challenge`/`Align\/Specify`/' "$D/handoff.md"; lint demo
 check "S26.1e: Align/Specify allows a placeholder author" test "$RC" -eq 0
+
+# --- S32.4b optional header lines ---
+optional() { # optional <label> <header line> <expected findings...> : the line goes after Created, as line 12
+    bad "S32.4b: $1" spec.md "11a\\$2" "${@:3}"
+}
+fixture
+sed -i '11a- **Review Specialists:** `security`, `perf`\n- **Review Effort:** `high`' "$D/spec.md"; lint demo
+check "S32.4b: valid lines are clean" test "$RC:$OUT:$ERR" = "0:LINT_OK demo:"
+optional "an unknown specialist is SL15" '- **Review Specialists:** `nope`' spec.md:12:SL15
+optional "a repeated specialist is SL15" '- **Review Specialists:** `perf`, `perf`' spec.md:12:SL15
+optional "three specialists are SL15" '- **Review Specialists:** `perf`, `data`, `iac`' spec.md:12:SL15
+optional "an empty list is SL15" '- **Review Specialists:**' spec.md:12:SL15
+optional "a list with only a comment is SL15" '- **Review Specialists:** <!-- none -->' spec.md:12:SL15
+optional "an empty ID is SL15" '- **Review Specialists:** `perf`,' spec.md:12:SL15
+optional "another effort is SL15" '- **Review Effort:** `medium`' spec.md:12:SL15
+optional "a repeated effort is SL15" '- **Review Effort:** `high`, `high`' spec.md:12:SL15
+optional "an empty effort is SL15" '- **Review Effort:** ``' spec.md:12:SL15
+
+TOOL="$TMP/tool"
+mkdir "$TOOL"
+cp -R "$REPO_ROOT/bin" "$REPO_ROOT/policies" "$TOOL/"
+policy_error() { # the linter of a copy with a broken policy exits 2 with one ERROR line
+    AI_WF="$TOOL/bin/ai-workflow" lint demo
+    [ "$RC" -eq 2 ] && [ -z "$OUT" ] && [ "$(wc -l < "$TMP/err")" -eq 1 ] && [[ "$ERR" == "ERROR: "* ]]
+}
+for state in invalid missing; do
+    if [ "$state" = invalid ]; then echo '{}' > "$TOOL/policies/review-specialists.json"; else rm "$TOOL/policies/review-specialists.json"; fi
+    fixture
+    AI_WF="$TOOL/bin/ai-workflow" lint demo
+    check "S32.4b: the policy ($state) is not read without the line" test "$RC:$OUT:$ERR" = "0:LINT_OK demo:"
+    sed -i '11a- **Review Specialists:** `perf`' "$D/spec.md"
+    check "S32.4b: with the line, the policy ($state) exits 2" policy_error
+done
 
 # --- output contract and usage ---
 fixture

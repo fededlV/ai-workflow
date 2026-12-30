@@ -16,6 +16,7 @@ from typing import NoReturn
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import review_gate  # noqa: E402
 import review_runner as rr  # noqa: E402
+import specialists  # noqa: E402
 
 ID = r"S[0-9][0-9A-Za-z.]*"
 GROUP_RE = re.compile(rf"^### `({ID})`:")
@@ -97,20 +98,26 @@ class Linter:
 
     def run(self) -> list[Finding]:
         self.check_header()
+        self.check_review_choices()
         self.check_sections()
         self.check_tasks()
         self.check_handoff()
         return sorted(self.findings)
 
     @staticmethod
-    def field_line(text: str, name: str) -> int:
-        """Return the line of a header field, or 1 when it is absent."""
+    def find_field(text: str, name: str) -> int:
+        """Return the line of a header field, or 0 when it is absent."""
         for number, line in enumerate(text.split("\n"), 1):
             if line.startswith("## "):
                 break
             if line.startswith(f"- **{name}:**"):
                 return number
-        return 1
+        return 0
+
+    @classmethod
+    def field_line(cls, text: str, name: str) -> int:
+        """Return the line to report for a header field: its own, or 1 when it is absent."""
+        return cls.find_field(text, name) or 1
 
     def check_header(self) -> None:
         text = self.spec.spec_text
@@ -137,6 +144,22 @@ class Linter:
         if baseline and status in ("Draft", "Approved") and not self.resolves(baseline):
             if status == "Approved" or not re.fullmatch(r"<.*>", baseline):
                 report("Baseline Commit", "SL05", f"Baseline Commit {baseline!r} is not a commit")
+
+    def check_review_choices(self) -> None:
+        """Check the optional lines. A line without a value is present, so it is an error."""
+        text = self.spec.spec_text
+        if line := self.find_field(text, "Review Specialists"):
+            try:
+                known = specialists.load_policy()
+            except specialists.SpecialistsError as exc:
+                raise rr.ReviewError(str(exc)) from None
+            try:
+                specialists.parse_ids(rr.header_field(text, "Review Specialists"), known)
+            except specialists.SpecialistsError as exc:
+                self.add("spec.md", line, "SL15", f"Review Specialists: {exc}")
+        if line := self.find_field(text, "Review Effort"):
+            if (effort := rr.header_field(text, "Review Effort")) != "high":
+                self.add("spec.md", line, "SL15", f"Review Effort must be high, not {effort!r}")
 
     def resolves(self, ref: str) -> bool:
         try:

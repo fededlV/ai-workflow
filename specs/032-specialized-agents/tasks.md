@@ -15,10 +15,10 @@
 - **Risk Tier:** `high (High-Risk Surface: policies/**)`
 - **Target Modules / Files:** `policies/review-specialists.json`, `bin/lib/specialists.py`, `bin/lib/spec_tools.py`, `tests/validate_schemas.py`, `tests/test_specialists.sh`, `tests/run_all.sh`, `tests/test_spec_lint.sh`
 - **Acceptance Criteria:**
-  - [ ] RED first: a matching and a non-matching path per specialist, the limit of two, `--also` order, every file kind of `S32.1b`, and every condition of `S32.1c`, `S32.1d` and `S32.4b`.
-  - [ ] The diffs in the tests come from Git with the options of `build_diff`, not from text written by hand.
+  - [x] RED first: a matching and a non-matching path per specialist, the limit of two, `--also` order, every file kind of `S32.1b`, and every condition of `S32.1c`, `S32.1d` and `S32.4b`.
+  - [x] The diffs in the tests come from Git with the options of `build_diff`, not from text written by hand.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && bash tests/test_specialists.sh && bash tests/test_spec_lint.sh`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T2`: Verdict schemas, prompts and specialist routes
 - **Covers Spec IDs:** `S32.3a`, `S32.6a`
