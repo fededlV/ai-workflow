@@ -32,7 +32,7 @@ Touching **any** path or domain below automatically classifies the change as **T
 - `GLOBAL_RULES.md`: Universal engineering principles and Tier 1/2/3 governance (`<= 200` lines, `<= 24000` bytes)
 - `rules/`: Canonical workflow rule blocks (`rules/GEMINI.md`, `rules/claude-workflow-block.md`) synced via `ai-workflow sync-links`
 - `bin/`: Repo-tracked CLI scripts (`ai-workflow`, `ai-delegate`, `project-bootstrap`) symlinked into `~/.local/bin/`
-- `plugins/sdlc-studio/`: Repo-tracked plugin manifest, `adversarial-verifier` subagent, and 9 SDLC skills symlinked to Antigravity and Claude Code
+- `plugins/sdlc-studio/`: Repo-tracked plugin manifest, `adversarial-verifier` subagent, and 10 SDLC skills symlinked to Antigravity and Claude Code
 - `prompts/`: Self-optimizing versioned prompt library (`prompts/<role>/<task>.md`)
 - `templates/`: Project bootstrap templates (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `GLOSSARY.md`, `docs/adr/`, `specs/_template/`)
 - `specs/`: Change specifications (`specs/<change>/{spec.md,tasks.md,handoff.md}`)

@@ -401,6 +401,10 @@ prompt_says "S32.3b: the adjudicator decides every doubtful finding from evidenc
     "Do not read anything inside \`.git\` except the files that the parent supplies" "JSON schema" \
     "exactly one entry per finding ID" "\`confirmed\` or \`rejected\`"
 
+# --- S32.5a: a builder loads the skills of its task ---
+prompt_says "S32.5a: the builder loads the skills of its task and reports the ones it could not load" builder/tdd-slice v2 \
+    "\`Skills\` line" "before you write code" "could not load" "Write failing tests first (RED)"
+
 # --- S26.3a: verdict schemas stay inside the keyword subset both CLIs support ---
 schema_case() { # schema_case <label> <file> <jq edit> <expected JSON path>
     local dir="$TMP_BASE/schema-policies" rc=0 out

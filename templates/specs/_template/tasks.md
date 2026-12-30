@@ -12,6 +12,7 @@
 - **Dependencies:** `None`
 - **Route:** `worker | parallel-worktree | inline (Tier 1 only) | human-only`
 - **Risk Tier:** `medium | high (name High-Risk Surface)`
+- **Skills:** `<skill>` <!-- Optional: skills that the builder loads first, separated by commas. Delete the line if none. -->
 - **Target Modules / Files:**
   - `<path/to/file>`
 - **Acceptance Criteria:**

@@ -15,7 +15,7 @@ Use this skill to build a Tier 2 or Tier 3 spec that has `Status: Approved`. Tie
 
 ## 2. Dispatch Workers
 
-- Give each worker one task: its `T#`, the `S#` criteria it covers, its target files and its verification command.
+- Use one builder per task. Give it the `T#`, the `S#` criteria it covers, its target files, its verification command and its `Skills` line, if any.
 - Isolate it: use `ai-delegate <agent> --prompt-id builder/tdd-slice --spec <slug> --task <T#> --worktree <name>`, or a subagent.
 - Run tasks in parallel only when they share no files and no dependency.
 - Work on the task yourself when the `Route` says `inline`, or when the user or the host does not allow subagents.

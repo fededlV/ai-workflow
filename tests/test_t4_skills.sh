@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # T4 verification suite: S4.1–S4.3 (sdlc-studio plugin, adversarial-verifier,
-# 9 skills, cross-environment symlinks, legacy subagent exclusion, anti-duplication).
+# 10 skills, cross-environment symlinks, legacy subagent exclusion, anti-duplication).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,9 +29,10 @@ SKILLS=(
     "sdlc-testing-strategy"
     "sdlc-orchestrator"
     "sdlc-code-intelligence"
+    "sdlc-software-design"
 )
 
-# S4.1: Schema validation for plugin.json, adversarial-verifier.md, and all 9 SKILL.md
+# S4.1: Schema validation for plugin.json, adversarial-verifier.md, and all 10 SKILL.md
 if python3 "$REPO_ROOT/tests/validate_schemas.py" --skills >/dev/null 2>&1; then
     pass "S4.1: validate_schemas.py --skills passes"
 else
@@ -69,7 +70,7 @@ if [ ! -L "$VERIFIER_DST" ] || [ "$(readlink -f "$VERIFIER_DST")" != "$PLUGIN_SR
     all_claude_links=0
 fi
 if [ "$all_claude_links" -eq 1 ]; then
-    pass "S4.2.2: all 9 Claude skills and adversarial-verifier.md symlinks valid"
+    pass "S4.2.2: all 10 Claude skills and adversarial-verifier.md symlinks valid"
 fi
 
 # S4.2.3: Legacy agent-skills/agents does not exist
@@ -136,6 +137,25 @@ if [ -f "$CI_SKILL" ]; then
 else
     fail "S24.3a: missing $CI_SKILL"
 fi
+
+# S32.5a / S32.5b: the builder's skills and the software design skill
+says() { # says <label> <file> <text>... ; line breaks do not matter
+    local label="$1" file="$REPO_ROOT/$2" text want missing=""; shift 2
+    text="$(tr -s '\n ' ' ' < "$file" 2>/dev/null)" || text=""
+    for want in "$@"; do [[ "$text" == *"$want"* ]] || missing="$missing [$want]"; done
+    if [ -z "$missing" ]; then pass "$label"; else fail "$label:$missing"; fi
+}
+DESIGN="plugins/sdlc-studio/skills/sdlc-software-design/SKILL.md"
+says "S32.5b: the design skill decides about every topic" "$DESIGN" "same business rule" "SOLID" "real boundar" "problem that exists now" \
+    "Coupling" "small green steps" "existing architecture" "packs" "linters" "\`Blocking\` only when" "concrete harm"
+if [ "$(wc -l < "$REPO_ROOT/$DESIGN")" -le 60 ] && [ "$(wc -c < "$REPO_ROOT/$DESIGN")" -le 3000 ]; then
+    pass "S32.5c: the design skill leaves room in the budget"
+else
+    fail "S32.5c: the design skill is missing or too long"
+fi
+says "S32.5a: the task template has the optional line" "templates/specs/_template/tasks.md" "- **Skills:**"
+says "S32.5a: the orchestrator passes the skills and keeps its rules" "plugins/sdlc-studio/skills/sdlc-orchestrator/SKILL.md" \
+    "\`Skills\` line" "one builder per task" "Run tasks in parallel only when they share no files and no dependency"
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

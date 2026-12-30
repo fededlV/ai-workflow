@@ -85,7 +85,7 @@ assert hrs_match, "AGENTS.md missing ## High-Risk Surfaces section"
 hrs_body = hrs_match.group(1)
 assert "rules/codebase-memory-compact.md" in hrs_body, "AGENTS.md High-Risk Surfaces missing rules/codebase-memory-compact.md"
 assert "bin/lib/codebase_memory_migrate.py" in hrs_body, "AGENTS.md High-Risk Surfaces missing bin/lib/codebase_memory_migrate.py"
-assert "9 SDLC skills" in agents_txt and "8 SDLC skills" not in agents_txt, "AGENTS.md must reference '9 SDLC skills'"
+assert "10 SDLC skills" in agents_txt and "9 SDLC skills" not in agents_txt, "AGENTS.md must reference '10 SDLC skills'"
 never_match = re.search(r"- \*\*Never:\*\*\n(.*?)(?:\n## |\Z)", agents_txt, re.S)
 assert never_match, "AGENTS.md missing Boundaries -> Never section"
 never_body = never_match.group(1)
@@ -478,8 +478,8 @@ assert mod.SKILL_MAX_LINES.get("sdlc-code-intelligence") == 50, f"SKILL_MAX_LINE
 
 pjson = json.loads((plugin_dir / "plugin.json").read_text(encoding="utf-8"))
 assert "skills/sdlc-code-intelligence" in pjson.get("skills", []), "plugin.json missing skills/sdlc-code-intelligence"
-assert len(pjson.get("skills", [])) == 9, f"expected 9 skills in plugin.json, got {len(pjson.get('skills', []))}"
-assert pjson.get("description", "").startswith("Nine focused SDLC skills"), f"unexpected plugin.json description: {pjson.get('description')!r}"
+assert len(pjson.get("skills", [])) == 10, f"expected 10 skills in plugin.json, got {len(pjson.get('skills', []))}"
+assert pjson.get("description", "").startswith("Ten focused SDLC skills"), f"unexpected plugin.json description: {pjson.get('description')!r}"
 
 ci_skill = plugin_dir / "skills/sdlc-code-intelligence/SKILL.md"
 assert ci_skill.is_file(), f"missing {ci_skill}"

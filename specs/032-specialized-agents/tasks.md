@@ -64,10 +64,10 @@
 - **Risk Tier:** `high (High-Risk Surface: plugins/sdlc-studio/plugin.json)`
 - **Target Modules / Files:** `plugins/sdlc-studio/skills/sdlc-software-design/SKILL.md`, `plugins/sdlc-studio/plugin.json` (skill list, version and description), `plugins/sdlc-studio/skills/sdlc-orchestrator/SKILL.md`, `prompts/builder/tdd-slice.md` (`v2`), `templates/specs/_template/tasks.md`, `AGENTS.md` (skill count), `tests/validate_schemas.py`, `tests/test_t4_skills.sh`, `tests/test_codebase_memory.sh` (skill count in both files, and the description), `tests/test_spec_lint.sh`
 - **Acceptance Criteria:**
-  - [ ] RED first: the skill list with ten entries, and a task with a `Skills` line.
-  - [ ] The skill has at most 3,000 bytes, which leaves room for the edits of `T7`. `sdlc-orchestrator` stays within 55 lines.
+  - [x] RED first: the skill list with ten entries, and a task with a `Skills` line.
+  - [x] The skill has at most 3,000 bytes, which leaves room for the edits of `T7`. `sdlc-orchestrator` stays within 55 lines.
 - **Verification Command:** `python3 -B tests/validate_schemas.py && bash tests/test_spec_lint.sh && bash tests/test_t1_prompts.sh && bash tests/test_t3_templates.sh && bash tests/test_codebase_memory.sh && (export HOME="$(mktemp -d)"; ./bin/ai-workflow sync-links >/dev/null && python3 -B tests/verify_budgets.py && bash tests/test_t4_skills.sh)`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T6`: Replay of past audits and the Tier 3 route
 - **Covers Spec IDs:** `S32.6b`, `S32.6c`

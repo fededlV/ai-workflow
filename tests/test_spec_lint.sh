@@ -181,6 +181,9 @@ range "a range without letters" '`S1.1`–`S1.2`'
 fixture; sed -i 's/`S1.1a`–`S1.1b`/`S1.1a`-`S1.1b`/' "$D/tasks.md"; lint demo
 check "S26.1d: a hyphen range is valid" test "$RC" -eq 0
 
+fixture; sed -i '3a- **Skills:** `sdlc-software-design`, `sdlc-testing-strategy`' "$D/tasks.md"; lint demo
+check "S32.5a: a task may name skills" test "$RC:$OUT:$ERR" = "0:LINT_OK demo:"
+
 # --- S26.1e handoff ---
 bad "S26.1e: an unknown phase is SL13" handoff.md 's/`Challenge`/`Building`/' handoff.md:3:SL13
 bad "S26.1e: a missing phase is SL13 at line 1" handoff.md '3d' handoff.md:1:SL13

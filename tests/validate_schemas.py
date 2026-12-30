@@ -56,6 +56,7 @@ REQUIRED_SKILLS = [
     "sdlc-testing-strategy",
     "sdlc-orchestrator",
     "sdlc-code-intelligence",
+    "sdlc-software-design",
 ]
 
 SKILL_MAX_LINES = {
