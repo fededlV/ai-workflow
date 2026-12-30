@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Review runner with content-bound receipts, structured verdicts and reviewer failover (Specs 021, 022, 026 and 031)."""
+"""Review runner with content-bound receipts, structured verdicts and reviewer failover (Specs 021, 022, 026, 031 and 032)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import engram_sync  # noqa: E402
@@ -30,6 +30,10 @@ from secret_scan import scan_text  # noqa: E402
 
 BIN = Path(__file__).resolve().parent.parent
 PROMPTS = {"challenge": "architect/spec-challenge", "audit": "reviewer/adversarial-diff-review"}
+ADJUDICATION_PROMPT = "reviewer/finding-adjudication"
+GENERAL, ADJUDICATION = "general", "adjudication"  # the names of the parts that are not specialists
+MAX_SPECIALISTS = 2
+PART_NAME_RE = re.compile(r"[a-z][a-z0-9-]*")  # also the ID of a specialist
 KINDS = ("challenge", "audit")
 PASSING = {"challenge": "READY", "audit": "PASS"}
 VERDICTS = {"challenge": ("READY", "NOT_READY"), "audit": ("PASS", "FAIL")}
@@ -149,7 +153,7 @@ class Spec:
         return tiers.pop() if tiers in ({"2"}, {"3"}) else ""
 
     def table_rows(self, kind: str) -> list[tuple[int, list[str]]]:
-        """Return (attempt number, cells) for `<kind>-r<N>` rows of the handoff tables."""
+        """Return (attempt number, cells) for `<kind>-r<N>` rows of the handoff tables, without those of single parts."""
         rows = []
         for line in self.handoff_text.splitlines():
             if line.startswith("|"):
@@ -158,6 +162,11 @@ class Spec:
                 if match:
                     rows.append((int(match.group(1)), cells))
         return rows
+
+    def attempts(self, kind: str) -> list[int]:
+        """Return the attempt number of every row, including the parts of an audit such as `audit-r2-security`."""
+        row = rf"^\|\s*`?{kind}-r([0-9]+)(?:-{PART_NAME_RE.pattern})?`?\s*\|"
+        return [int(number) for number in re.findall(row, self.handoff_text, re.MULTILINE)]
 
 
 def first_value(*sources: tuple[str, str, dict[str, str]]) -> str:
@@ -239,6 +248,18 @@ class Receipt:
     reviewer: str = "gemini"
     evidence: str = ""  # who captured the audit evidence; empty for challenges and receipts older than Spec 026
     same_vendor_confirmed: str = ""  # when a human accepted an audit by the author's own vendor
+    parts: tuple[tuple[str, str], ...] = ()  # (name, reviewer) of each part of an audit; empty before Spec 032
+
+
+def valid_parts(value: Any) -> bool:
+    """Names are not compared with the policy, so that receipts survive the removal of a specialist."""
+    return isinstance(value, list) and bool(value) and all(
+        isinstance(part, dict)
+        and isinstance(part.get("name"), str)
+        and PART_NAME_RE.fullmatch(part["name"]) is not None
+        and part.get("reviewer") in ("gemini", "claude")
+        for part in value
+    )
 
 
 def read_receipt(spec: Spec, kind: str) -> tuple[Receipt | None, bool]:
@@ -260,6 +281,7 @@ def read_receipt(spec: Spec, kind: str) -> tuple[Receipt | None, bool]:
         or ("evidence" in data and data["evidence"] not in EVIDENCE_SOURCES)
         or not isinstance(data.get("same_vendor_confirmed", "-"), str)
         or not data.get("same_vendor_confirmed", "-").strip()
+        or ("parts" in data and not valid_parts(data["parts"]))
         or not isinstance(data.get("content_sha256"), str)
         or any(type(data.get(key)) is not int or data[key] < 0 for key in ("round", "failed_rounds"))
     ):
@@ -267,6 +289,7 @@ def read_receipt(spec: Spec, kind: str) -> tuple[Receipt | None, bool]:
     receipt = Receipt(
         data["verdict"], data["content_sha256"], data["round"], data["failed_rounds"], data.get("reviewer", "gemini"),
         data.get("evidence", ""), data.get("same_vendor_confirmed", ""),
+        tuple((part["name"], part["reviewer"]) for part in data.get("parts", [])),
     )
     return receipt, False
 
@@ -281,6 +304,13 @@ def vendor_status(spec: Spec, kind: str, receipt: Receipt) -> str:
     if kind == "audit" and spec.tier == "3" and not receipt.same_vendor_confirmed:
         return UNCONFIRMED
     return OWN_VENDOR
+
+
+def responsible_reviewer(spec: Spec, parts: list[tuple[str, str]]) -> str:
+    """Return the author's own vendor when it ran any part, so that its audit needs the human's confirmation."""
+    other = OPPOSITE.get(spec.author_agent)
+    own = [reviewer for _, reviewer in parts if other and reviewer != other]
+    return own[0] if own else dict(parts)[GENERAL]
 
 
 def confirm_command(spec: Spec) -> str:
@@ -320,6 +350,8 @@ def write_receipt(spec: Spec, kind: str, receipt: Receipt, prompt: str) -> None:
     }
     if receipt.evidence:
         data["evidence"] = receipt.evidence
+    if receipt.parts:
+        data["parts"] = [{"name": name, "reviewer": reviewer} for name, reviewer in receipt.parts]
     atomic_write(spec.state / f"{kind}.json", (json.dumps(data, indent=2) + "\n").encode())
 
 
@@ -579,8 +611,30 @@ def check_criteria(entries: list[dict[str, str]], human_only: dict[str, bool]) -
     return f"criteria do not assess {', '.join(missing)}" if missing else ""
 
 
-def parse_structured(kind: str, text: str, human_only: dict[str, bool]) -> dict[str, Any]:
-    """Return the verdict object, or raise when its shape is wrong or it contradicts itself."""
+def check_verdict(kind: str, data: dict[str, Any], human_only: dict[str, bool]) -> str:
+    """Return why a verdict contradicts its own findings and criteria, or ""."""
+    verdict, passing = data["verdict"], PASSING.get(kind, "PASS")
+    if kind == "audit" and (error := check_criteria(data["criteria"], human_only)):
+        return error
+    blocking = any(item["severity"] == "Blocking" for item in data["findings"])
+    unmet = [item["id"] for item in data.get("criteria", []) if item["status"] == "unmet"]
+    if verdict == passing and blocking:
+        return f"{verdict} with a Blocking finding"
+    if verdict == passing and unmet:
+        return f"{verdict} with unmet criteria: {', '.join(unmet)}"
+    if verdict != passing and not blocking and not unmet:
+        return f"{verdict} without a Blocking finding" + (" or an unmet criterion" if kind == "audit" else "")
+    return ""
+
+
+def check_decisions(data: dict[str, Any], ids: list[str]) -> str:
+    """Return why the adjudicator did not decide every finding exactly once, or ""."""
+    decided = [entry["id"] for entry in data["decisions"]]
+    return "" if sorted(decided) == sorted(ids) else f"decisions for {decided}, expected one for each of {ids}"
+
+
+def parse_structured(schema_name: str, text: str, check: Callable[[dict[str, Any]], str]) -> dict[str, Any]:
+    """Return the answer of a reviewer, or raise when its shape is wrong or it contradicts itself."""
 
     def invalid(reason: str) -> ReviewError:
         return ReviewError("REVIEW_VERDICT_INVALID: " + " ".join(reason.split())[:300], 7)
@@ -589,29 +643,43 @@ def parse_structured(kind: str, text: str, human_only: dict[str, bool]) -> dict[
         data = json.loads(text)
     except (ValueError, RecursionError):
         raise invalid("the output is not JSON") from None
-    schema = json.loads(schema_path(kind).read_text(encoding="utf-8"))
-    if error := check_shape(data, schema):
+    schema = json.loads(schema_path(schema_name).read_text(encoding="utf-8"))
+    if error := check_shape(data, schema) or check(data):
         raise invalid(error)
-    verdict = data["verdict"]
-    if kind == "audit" and (error := check_criteria(data["criteria"], human_only)):
-        raise invalid(error)
-    blocking = any(item["severity"] == "Blocking" for item in data["findings"])
-    unmet = [item["id"] for item in data.get("criteria", []) if item["status"] == "unmet"]
-    if verdict == PASSING[kind] and blocking:
-        raise invalid(f"{verdict} with a Blocking finding")
-    if verdict == PASSING[kind] and unmet:
-        raise invalid(f"{verdict} with unmet criteria: {', '.join(unmet)}")
-    if verdict != PASSING[kind] and not blocking and not unmet:
-        raise invalid(f"{verdict} without a Blocking finding" + (" or an unmet criterion" if kind == "audit" else ""))
     return data
 
 
-def render_verdict(data: dict[str, Any]) -> str:
-    lines = [data["summary"].strip()]
-    for item in data["findings"]:
-        lines.append(" ".join(f"- [{item['severity']}] {item['title']}: {item['detail']}".split()))
-    lines += [f"- {item['id']}: {item['status']}" for item in data.get("criteria", [])]
-    return "\n".join([*lines, f"REVIEW_VERDICT: {data['verdict']}"])
+@dataclass
+class Finding:
+    """A finding of one part. The adjudicator may decide a doubtful one."""
+
+    part: str
+    item: dict[str, Any]
+    decision: str = ""
+    evidence: str = ""
+
+    @property
+    def blocks(self) -> bool:
+        return self.item["severity"] == "Blocking" and self.decision != "rejected"
+
+    @property
+    def doubtful(self) -> bool:
+        return self.item.get("certainty") == "unsure"
+
+    def render(self) -> str:
+        source = "" if self.part == GENERAL else f"{self.part}: "
+        label = self.item["severity"] + (f", {self.decision or 'unsure'}" if self.doubtful else "")
+        reason = f" Adjudication: {self.evidence}" if self.decision else ""
+        return f"- {source}[{label}] {self.item['title']}: {self.item['detail']}{reason}"
+
+
+def render_report(answers: dict[str, dict[str, Any]], findings: list[Finding], verdict: str) -> str:
+    """Join the answers of all parts. Nothing that a model wrote can look like a verdict line."""
+    lines = [data["summary"] if name == GENERAL else f"{name}: {data['summary']}" for name, data in answers.items()]
+    lines += [finding.render() for finding in findings]
+    lines += [f"- {item['id']}: {item['status']}" for item in answers[GENERAL].get("criteria", [])]
+    lines = [" ".join(line.split()).replace("REVIEW_VERDICT:", "REVIEW_VERDICT") for line in lines]
+    return "\n".join([*lines, f"REVIEW_VERDICT: {verdict}"])
 
 
 def record_verdict(spec: Spec, task: str, verdict: str) -> None:
@@ -636,19 +704,34 @@ def record_verdict(spec: Spec, task: str, verdict: str) -> None:
     atomic_write(path, "\n".join(lines).encode(), path.stat().st_mode & 0o777)
 
 
-def delegate(
-    spec: Spec, kind: str, task: str, prompt: str, allow_read: list[Path], deny_read: list[Path], reviewer: str
-) -> str:
-    cmd = [str(BIN / "ai-delegate"), reviewer, "--prompt-id", PROMPTS[kind], "--spec", spec.slug]
-    cmd += ["--task", task, "--tier", spec.tier, "--json-schema", str(schema_path(kind))]
+@dataclass(frozen=True)
+class Part:
+    """One model call of a review. Only an audit can have more than one."""
+
+    name: str
+    task: str  # its row in handoff.md
+    prompt_id: str
+    schema: str
+    prompt: str
+    check: Callable[[dict[str, Any]], str]
+    allow_read: tuple[Path, ...] = ()
+    deny_read: tuple[Path, ...] = ()  # agy cancels the run if the reviewer guesses a path that no rule covers
+    effort: str = ""
+
+
+def delegate(spec: Spec, part: Part, reviewer: str) -> str:
+    cmd = [str(BIN / "ai-delegate"), reviewer, "--prompt-id", part.prompt_id, "--spec", spec.slug]
+    cmd += ["--task", part.task, "--tier", spec.tier, "--json-schema", str(schema_path(part.schema))]
+    if part.effort:
+        cmd += ["--effort", part.effort]
     if reviewer == "gemini":  # claude needs no grants, and a missing file does not end its run
-        for flag, paths in (("--allow-read", allow_read), ("--deny-read", deny_read)):
+        for flag, paths in (("--allow-read", part.allow_read), ("--deny-read", part.deny_read)):
             for path in paths:
                 cmd += [flag, str(path)]
     env = {k: v for k, v in os.environ.items() if k != "AI_WORKFLOW_SPECS_DIR"}
     reported = "its quota is used up"
     with tempfile.TemporaryFile() as out:
-        proc = subprocess.Popen([*cmd, "--", prompt], cwd=spec.repo.top, env=env, stdout=out, stderr=subprocess.PIPE)
+        proc = subprocess.Popen([*cmd, "--", part.prompt], cwd=spec.repo.top, env=env, stdout=out, stderr=subprocess.PIPE)
         with proc:
             for raw in proc.stderr or ():  # still shown as it arrives; the quota line also has the reset time
                 line = raw.decode("utf-8", "replace")
@@ -680,24 +763,50 @@ def quota_problem(reviewer: str) -> str:
         return ""
 
 
-def call_reviewers(
-    spec: Spec, kind: str, task: str, prompt: str, allow_read: list[Path], deny_read: list[Path], reviewers: list[str]
-) -> tuple[str, str]:
-    """Return (output, reviewer) of the first reviewer that has quota. Any other failure ends the review."""
-    exhausted: list[tuple[str, str]] = []
-    for reviewer in reviewers:
-        if len(reviewers) > 1 and reviewer == "gemini" and (problem := quota_problem(reviewer)):
-            exhausted.append((reviewer, problem))
-            continue
-        if exhausted:
-            name, problem = exhausted[-1]
-            print(f"REVIEW_REVIEWER_SWITCHED: {name} -> {reviewer}: {problem}", file=sys.stderr, flush=True)
-        try:
-            return delegate(spec, kind, task, prompt, allow_read, deny_read, reviewer), reviewer
-        except QuotaExhausted as exc:
-            exhausted.append((reviewer, str(exc)))
-    names = "; ".join(f"{name}: {problem}" for name, problem in exhausted)
-    raise ReviewError(f"REVIEW_QUOTA_EXHAUSTED: {names}", 7)
+class Reviewers:
+    """The reviewers of one command, in order. One without quota is not called again by a later part."""
+
+    def __init__(self, names: list[str]) -> None:
+        self.names = list(names)
+        self.check_quota = len(names) > 1  # at most once per command, and never for a reviewer the user chose
+        self.exhausted: list[tuple[str, str]] = []
+        self.switched = False  # a reviewer was exhausted since the last call
+
+    def drop(self, problem: str) -> None:
+        self.exhausted.append((self.names.pop(0), problem))
+        self.switched = True
+
+    def call(self, spec: Spec, part: Part) -> tuple[str, str]:
+        """Return (output, reviewer) of the first reviewer that has quota. Any other failure ends the call."""
+        while self.names:
+            reviewer = self.names[0]
+            if reviewer == "gemini" and self.check_quota:
+                self.check_quota = False
+                if problem := quota_problem(reviewer):
+                    self.drop(problem)
+                    continue
+            if self.switched:
+                self.switched = False
+                name, problem = self.exhausted[-1]
+                print(f"REVIEW_REVIEWER_SWITCHED: {name} -> {reviewer}: {problem}", file=sys.stderr, flush=True)
+            try:
+                return delegate(spec, part, reviewer), reviewer
+            except QuotaExhausted as exc:
+                self.drop(str(exc))
+        names = "; ".join(f"{name}: {problem}" for name, problem in self.exhausted)
+        raise ReviewError(f"REVIEW_QUOTA_EXHAUSTED: {names}", 7)
+
+
+def run_part(spec: Spec, part: Part, reviewers: Reviewers) -> tuple[dict[str, Any], str]:
+    """Return (answer, reviewer), and keep the raw answer in the state directory."""
+    text, reviewer = reviewers.call(spec, part)
+    try:
+        data = parse_structured(part.schema, text, part.check)
+    except ReviewError:
+        atomic_write(spec.state / f"{part.task}.invalid.json", text.encode())
+        raise
+    atomic_write(spec.state / f"{part.task}.json", text.encode())
+    return data, reviewer
 
 
 def prompt_version(kind: str) -> str:
@@ -732,6 +841,112 @@ def prepare_challenge(spec: Spec, number: int) -> tuple[str, list[Path], str]:
     )
     return prompt, [], challenge_hash(spec)
 
+
+
+def run_specialists(*args: str, stdin: bytes = b"") -> bytes:
+    """Run specialists.py as a subprocess, so that it stays out of the import graph of the protected Stop gate."""
+    cmd = [sys.executable, "-I", "-B", str(BIN / "lib" / "specialists.py"), *args]
+    try:
+        res = subprocess.run(cmd, input=stdin, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ReviewError(f"REVIEW_SPECIALISTS_FAILED: {exc.__class__.__name__}") from None
+    if res.returncode != 0 or not res.stdout:
+        reason = " ".join(res.stderr.decode("utf-8", "replace").split())[:300]
+        raise ReviewError(f"REVIEW_SPECIALISTS_FAILED: exit {res.returncode}: {reason or 'no output'}")
+    return res.stdout
+
+
+def valid_selection(data: Any) -> bool:
+    """Check the output of `specialists.py select` (Spec 032 S32.1a)."""
+
+    def is_id(value: Any) -> bool:
+        return isinstance(value, str) and bool(PART_NAME_RE.fullmatch(value)) and value not in (GENERAL, ADJUDICATION)
+
+    def is_entry(entry: Any) -> bool:
+        if not isinstance(entry, dict) or set(entry) != {"id", "prompt", "paths"} or not is_id(entry["id"]):
+            return False
+        prompt, paths = entry["prompt"], entry["paths"]
+        return isinstance(prompt, str) and bool(re.fullmatch(r"reviewer/[a-z0-9-]+", prompt)) and (
+            paths is None or isinstance(paths, list) and bool(paths) and all(isinstance(path, str) for path in paths)
+        )
+
+    if not isinstance(data, dict) or set(data) != {"selected", "skipped"}:
+        return False
+    selected, skipped = data["selected"], data["skipped"]
+    if not isinstance(selected, list) or not isinstance(skipped, list) or len(selected) > MAX_SPECIALISTS:
+        return False
+    if not all(map(is_entry, selected)) or not all(map(is_id, skipped)):
+        return False
+    ids = [entry["id"] for entry in selected] + skipped
+    return len(set(ids)) == len(ids)
+
+
+def prepare_specialists(spec: Spec, number: int, diff: bytes) -> list[Part]:
+    """Choose the specialists of an audit, and write the part of the scanned diff that each one reviews."""
+    files = {suffix: audit_file(spec, number, suffix) for suffix in ("patch", "evidence", "impact")}
+    named = header_field(spec.spec_text, "Review Specialists")
+    raw = run_specialists("select", "--patch", str(files["patch"]), *(("--also", named) if named else ()))
+    try:
+        selection = json.loads(raw)
+    except (ValueError, RecursionError):
+        selection = None
+    if not valid_selection(selection):
+        raise ReviewError("REVIEW_SPECIALISTS_FAILED: specialists.py printed something else than a selection")
+    parts = []
+    for entry in selection["selected"]:
+        name, paths = entry["id"], entry["paths"]
+        content, scope = diff, "the complete diff from the baseline commit"
+        if paths is not None:
+            content = run_specialists("extract", "--patch", str(files["patch"]), stdin=json.dumps(paths).encode())
+            scope = "the diff of the files in your area; other auditors review the rest of the change"
+        patch = audit_file(spec, number, f"{name}.patch")
+        atomic_write(patch, content)
+        prompt = (
+            f"Specialist review ({name}) in audit attempt {number} of the change specified in {spec.directory}/spec.md. "
+            f"Project rules: {spec.repo.top}/AGENTS.md. Read in full {patch}: {scope}. "
+            f"Inspect the surrounding code in {spec.repo.top} as needed."
+        )
+        parts.append(Part(
+            name, f"audit-r{number}-{name}", entry["prompt"], "specialist", prompt,
+            lambda data: check_verdict("specialist", data, {}), (patch,), tuple(files.values()),
+        ))
+    if selection["skipped"]:
+        print(
+            f"REVIEW_SPECIALISTS_SKIPPED: {', '.join(selection['skipped'])} also match; "
+            "set Review Specialists in spec.md to choose others",
+            file=sys.stderr, flush=True,
+        )
+    return parts
+
+
+def adjudicate(spec: Spec, number: int, doubtful: list[Finding], reviewers: Reviewers) -> str:
+    """Let a high-effort reviewer decide the doubtful findings. Return who did it, or "" when all of them stand."""
+    by_id = {f"F{index}": finding for index, finding in enumerate(doubtful, 1)}
+    patch, proof, impact, claims = (
+        audit_file(spec, number, suffix) for suffix in ("patch", "evidence", "impact", "findings")
+    )
+    prompt = (
+        f"Adjudication for audit attempt {number} of the change specified in {spec.directory}/spec.md. "
+        f"Read in full: the {len(by_id)} doubtful findings, {claims}; the complete diff from the baseline commit, {patch}; "
+        f"and the output of the verification commands, {proof}. Inspect the code in {spec.repo.top} as needed."
+    )
+    part = Part(
+        ADJUDICATION, f"audit-r{number}-{ADJUDICATION}", ADJUDICATION_PROMPT, ADJUDICATION, prompt,
+        lambda data: check_decisions(data, list(by_id)), (patch, proof, claims), (impact,), "high",
+    )
+    try:
+        fields = ("title", "detail", "refs")
+        entries = [{"id": key, **{field: item.item[field] for field in fields}} for key, item in by_id.items()]
+        atomic_write(claims, (json.dumps(entries, indent=2) + "\n").encode())
+        data, reviewer = run_part(spec, part, reviewers)
+    except (ReviewError, OSError) as exc:
+        reason = " ".join(str(exc).split())
+        print(f"REVIEW_ADJUDICATION_FAILED: every doubtful finding stands ({reason})", file=sys.stderr, flush=True)
+        return ""
+    for entry in data["decisions"]:
+        by_id[entry["id"]].decision, by_id[entry["id"]].evidence = entry["decision"], entry["evidence"]
+    record_verdict(spec, part.task, "CONFIRMED" if any(finding.blocks for finding in doubtful) else "REJECTED")
+    return reviewer
 
 
 def _cbm_env(home_dir: Path, disposable: bool) -> dict[str, str]:
@@ -870,6 +1085,10 @@ def collect_blast_radius(spec: Spec, baseline_ref: str, diff: bytes) -> str | No
         return warn(str(exc) or exc.__class__.__name__)
 
 
+def audit_file(spec: Spec, number: int, suffix: str) -> Path:
+    return spec.state / f"audit-r{number}.{suffix}"
+
+
 def prepare_audit(
     spec: Spec, number: int, evidence: str, source: str, diff: bytes
 ) -> tuple[str, list[Path], list[Path], str]:
@@ -878,7 +1097,7 @@ def prepare_audit(
     if impact_text is not None:
         findings += scan_text(impact_text, "impact")
     refuse_secrets(findings)
-    patch, proof, impact = (spec.state / f"audit-r{number}.{suffix}" for suffix in ("patch", "evidence", "impact"))
+    patch, proof, impact = (audit_file(spec, number, suffix) for suffix in ("patch", "evidence", "impact"))
     atomic_write(patch, diff)
     atomic_write(proof, evidence.encode())
     allow_read, deny_read = [patch, proof], []
@@ -919,7 +1138,7 @@ def cmd_review(
             raise ReviewError("the Tier line must name exactly one of Tier 2 or Tier 3")
         if spec.status != required_status:
             raise ReviewError(f"{kind} requires Status: {required_status} (found {spec.status or 'none'})")
-        reviewers = resolve_reviewers(spec, reviewer_flag)
+        reviewers = Reviewers(resolve_reviewers(spec, reviewer_flag))
         previous, _ = read_receipt(spec, kind)
         failed = previous.failed_rounds if previous else 0
         if failed >= MAX_FAILED_ROUNDS and not force:
@@ -928,8 +1147,7 @@ def cmd_review(
                 "Ask the human how to proceed; --force-round allows one more round.",
                 9,
             )
-        attempts = [number for number, _ in spec.table_rows(kind)]
-        number = max([0, previous.round if previous else 0, *attempts]) + 1
+        number = max([0, previous.round if previous else 0, *spec.attempts(kind)]) + 1
         task = f"{kind}-r{number}"
         evidence = read_evidence(repo, evidence_path) if evidence_path else ""
         diff = build_diff(spec) if kind == "audit" else b""
@@ -940,23 +1158,43 @@ def cmd_review(
             evidence = run_verification(spec, audit_hash(spec, diff), timeout) + parent
         if kind == "audit":
             prompt, allow_read, deny_read, digest = prepare_audit(spec, number, evidence, source, diff)
+            parts = prepare_specialists(spec, number, diff)
         else:
             prompt, allow_read, digest = prepare_challenge(spec, number)
-            deny_read = []
+            deny_read, parts = [], []
+        effort = header_field(spec.spec_text, "Review Effort") if kind == "audit" else ""
+        parts.append(Part(
+            GENERAL, task, PROMPTS[kind], kind, prompt, lambda data: check_verdict(kind, data, human_only),
+            tuple(allow_read), tuple(deny_read), effort,
+        ))
         version = prompt_version(kind)
         failure_marker(spec, kind).touch(mode=0o600)  # removed below, once there is a verdict
-        text, reviewer = call_reviewers(spec, kind, task, prompt, allow_read, deny_read, reviewers)
-        try:
-            data = parse_structured(kind, text, human_only)
-        except ReviewError:
-            atomic_write(spec.state / f"{task}.invalid.json", text.encode())
-            raise
-        atomic_write(spec.state / f"{task}.json", text.encode())
-        print(render_verdict(data))
-        verdict = data["verdict"]
+        answers: dict[str, dict[str, Any]] = {}
+        ran: list[tuple[str, str]] = []
+        for part in parts:
+            try:
+                answers[part.name], reviewer = run_part(spec, part, reviewers)
+            except ReviewError as exc:
+                if part.name == GENERAL:
+                    raise
+                raise ReviewError(f"{exc} (specialist {part.name})", exc.code) from None
+            ran.append((part.name, reviewer))
+            if part.name != GENERAL:
+                record_verdict(spec, part.task, answers[part.name]["verdict"])
+        findings = [Finding(name, item) for name, data in answers.items() for item in data["findings"]]
+        unmet = any(item["status"] == "unmet" for item in answers[GENERAL].get("criteria", []))
+        blocking = [finding for finding in findings if finding.blocks]
+        if blocking and not unmet and all(finding.doubtful for finding in blocking):
+            if reviewer := adjudicate(spec, number, blocking, reviewers):
+                ran.append((ADJUDICATION, reviewer))
+        passed = not unmet and not any(finding.blocks for finding in findings)
+        verdict = VERDICTS[kind][0 if passed else 1]
+        print(render_report(answers, findings, verdict))
         failure_marker(spec, kind).unlink(missing_ok=True)
-        passed = verdict == PASSING[kind]
-        receipt = Receipt(verdict, digest, number, 0 if passed else failed + 1, reviewer, source)
+        receipt = Receipt(
+            verdict, digest, number, 0 if passed else failed + 1, responsible_reviewer(spec, ran), source,
+            parts=tuple(ran) if kind == "audit" else (),
+        )
         write_receipt(spec, kind, receipt, version)
         record_verdict(spec, task, verdict)
         sync_review(spec, kind, receipt, version)
