@@ -182,6 +182,10 @@ set_field specs/demo/handoff.md "Current Phase" Complete
 gate; check "S21.7: Complete after FAIL blocks" blocks "Verify"
 mv .git/ai-workflow "$TMP/state"
 gate; check "S21.7: a clone with a committed FAIL still blocks Complete" blocks "Verify"
+cp specs/demo/handoff.md "$TMP/handoff-parts"
+printf '| audit-r9-security | reviewer/security-audit@v2 | - | m | - | PASS |\n' >> specs/demo/handoff.md
+gate; check "S32.2f: the PASS of a specialist does not make a clone accept a FAIL" blocks "Verify"
+cp "$TMP/handoff-parts" specs/demo/handoff.md
 mv "$TMP/state" .git/ai-workflow
 MOCK_VERDICT="" review audit demo --evidence "$TMP/ev"
 rm .git/ai-workflow/reviews/demo/audit.json

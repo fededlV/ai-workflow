@@ -38,13 +38,13 @@
 - **Dependencies:** `T1`, `T2`
 - **Route:** `worker` *(protected path: tests plus a scratch script; never edits `review_runner.py`)*
 - **Risk Tier:** `high (High-Risk Surface: bin/lib/review_runner.py)`
-- **Target Modules / Files:** `tests/test_review_runner.sh`, `tests/test_review_gate.sh` (committed RED); scratch script `apply_specialists.py` in the session scratchpad (path and SHA-256 recorded in `handoff.md`)
+- **Target Modules / Files:** `tests/test_review_specialists.sh` (new suite, in `tests/run_all.sh`), `tests/test_review_gate.sh` (committed RED), `bin/lib/specialists.py` and `tests/test_specialists.sh` (`extract`); scratch script `apply_specialists.py` in the session scratchpad (path and SHA-256 recorded in `handoff.md`)
 - **Acceptance Criteria:**
-  - [ ] RED cases for each criterion, with mock agents that answer by prompt. They cover a quota that runs out in each part, and a specialist `PASS` beside a general `FAIL` in a clone without receipts.
-  - [ ] The script refuses to run unless each of its edits matches exactly once.
-  - [ ] In a disposable copy of the repository without `.git`, the script applies, `py_compile` passes, and both suites are GREEN.
-- **Verification Command:** `bash tests/test_review_runner.sh; bash tests/test_review_gate.sh` (RED until `T4`)
-- **Status:** `[ ] pending`
+  - [x] RED cases for each criterion, with mock agents that answer by prompt. They cover a quota that runs out in each part, and a specialist `PASS` beside a general `FAIL` in a clone without receipts.
+  - [x] The script refuses to run unless each of its edits matches exactly once.
+  - [x] In a disposable copy of the repository without `.git`, the script applies, `py_compile` passes, and the review suites are GREEN.
+- **Verification Command:** `bash tests/test_review_runner.sh; bash tests/test_review_specialists.sh; bash tests/test_review_gate.sh` (RED until `T4`)
+- **Status:** `[x] done`
 
 ### `T4`: Apply the scratch script
 - **Covers Spec IDs:** `S32.2a`–`S32.2g`, `S32.3b`–`S32.3e`, `S32.4a`
@@ -54,7 +54,7 @@
 - **Target Modules / Files:** `bin/lib/review_runner.py`
 - **Acceptance Criteria:**
   - [ ] Human runs the script, then the verification command, and commits `feat(review): add specialist auditors and adjudication`.
-- **Verification Command:** `python3 -B -m py_compile bin/lib/review_runner.py && bash tests/test_review_runner.sh && bash tests/test_review_gate.sh`
+- **Verification Command:** `python3 -B -m py_compile bin/lib/review_runner.py && bash tests/test_review_runner.sh && bash tests/test_review_specialists.sh && bash tests/test_review_gate.sh`
 - **Status:** `[ ] pending`
 
 ### `T5`: Builder skills and `sdlc-software-design`

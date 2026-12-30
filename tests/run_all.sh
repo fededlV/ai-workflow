@@ -92,6 +92,7 @@ bash tests/test_memory_save.sh
 bash tests/test_spec_lint.sh
 bash tests/test_spec_phase.sh
 bash tests/test_review_runner.sh
+bash tests/test_review_specialists.sh
 bash tests/test_review_gate.sh
 bash tests/test_devsecops.sh
 bash tests/test_entry_modes.sh

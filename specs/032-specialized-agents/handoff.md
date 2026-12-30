@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`, `T2`
-- **Pending Tasks:** `T3`–`T7`
+- **Completed Tasks:** `T1`–`T3`
+- **Pending Tasks:** `T4` (human-only), `T5`–`T7`
 
 ---
 
@@ -40,6 +40,8 @@
   1. `T2`: `VERDICT_SCHEMAS` ends with four schemas; `challenge` stays in it.
   2. `T3`: `read_receipt` checks the `name` in `parts` only against `[a-z][a-z0-9-]*`, not against the policy, so that removing a specialist does not corrupt old receipts.
 - **Cost of the three rounds:** the weekly Gemini quota went from 34.6 % to 30.3 %.
+
+- **`T4` script (from `T3`):** `/tmp/claude-1000/s/179413413374/scratchpad/apply_specialists.py <checkout root>`, SHA-256 `90a48a374a4cb270439516feb900b154b12642b6835d47999e5703a269339deb`. In a copy of this branch without `.git` it applied 21 edits, a second run refused, and `py_compile` passed. In that copy: `test_review_runner.sh` `99 passed, 0 failed`, `test_review_specialists.sh` `43 passed, 0 failed`, `test_review_gate.sh` `140 passed, 0 failed`. Before `T4`, `test_review_specialists.sh` gives `2 passed, 41 failed`. `/tmp` is cleared on reboot.
 
 ### Parent Evidence (`2026-12-29`)
 
@@ -84,3 +86,5 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | `2026-12-29` | `claude` | When auditors disagree, the more severe finding wins | They review different things, so a general `PASS` does not refute a specialist | `S32.2d` |
 | `2026-12-29` | `claude` | The general Tier 3 audit moves to `medium` only per vendor and after a replay | `medium` is a hypothesis; without proof the present route stays | `S32.6c` |
 | `2026-12-30` | `claude` | The adjudicator confirms a finding that the files neither prove nor refute | A rejected real defect would pass the audit, and a false one costs only a correction round (`R4`) | `S32.3b` |
+| `2026-12-30` | `claude` | `specialists.py extract` cuts the diff for a specialist | The runner may not import that file (`A5`), and a second parser of Git headers in it could disagree with the first | `S32.2a` |
+| `2026-12-30` | `claude` | The runner tests of this spec are a separate suite with three parallel groups | Inside `test_review_runner.sh` they made it take more than four minutes | `T3` |
