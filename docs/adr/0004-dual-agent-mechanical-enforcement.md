@@ -75,6 +75,8 @@ Implement a **4-layer defense-in-depth enforcement stack** backed by **shared, a
   - A `#` after a space in quotes that are nested in `"$(...)"`, as in `echo "$(echo "a # b")"; <command>`.
   - A command inside double quotes in a `$(...)` that contains another `$(...)` or any parentheses, such as a heredoc with a message like `fix(hooks): x`.
   - A command between two `git commit -m "$(cat <<'EOF' ...)"` whose messages have one unpaired `"` each.
+  - A command in `{ ...; }` on a line that `shlex` rejects, as in `echo $'don\'t'; { <command>; }` before a line with one unpaired `'`.
+  - A command string in ANSI-C quotes, as in `bash -c $'<command>'`.
   - Aliases, variables that hold a command, and scripts written to a file and then run.
 - **Alternatives rejected:** a new reader in place of the first one, which was the first design of `specs/034`: four audits each found commands that it let through and the old one stopped, and tests cannot prove that there are no others; a full shell parser, because the guard would need a dependency; and more raw patterns over the whole text, because they also match quoted text and are slow on long lines.
 - **Tradeoff:** text in a heredoc that looks like a gated command is checked, also after an empty line. Agents write such files with the file tool instead. The splitting of commands exists twice, and a short command needs about 0.1 ms more. Commands of 200,000 characters may reach the time limit and ask. The false denials of the first reader stay, such as the one for `if grep -q -- --yolo f`.

@@ -12,7 +12,7 @@
 
 - **Spec Status:** `Approved` (second design, `2026-12-31`)
 - **Completed Tasks:** `T1`–`T16`
-- **Pending Tasks:** none. The human confirmed the same-vendor audit (`2026-12-31`). After the merge the human runs `bash tests/run_all.sh` on `main`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Pending Tasks:** none. The human confirmed the same-vendor audit (`2026-12-31`). After the merge the human ran `bash tests/run_all.sh` on `main`: exit `0` (`2026-12-31`).
 
 ---
 
@@ -164,9 +164,10 @@
 
 - **`T15` and `T16` (`2026-12-31`):** the human applied and committed the guard in `09e584a`; the file is identical to the output of the script in the clone. The documentation follows in `d899d56`. At that commit all of these exit `0`: the regression, with 34 suites and `verify_budgets.py`, each in a throwaway `HOME`, and a median latency of 56.1 ms; and every script of `S34.4d`, with the same numbers as in `T14` and 0 weaker decisions. No run had to be repeated.
 
-- **`audit-r5` (`claude`, `2026-12-31`, forced by the human): `PASS`** (every criterion met, 0 Blocking, 2 NonBlocking; `security` has no findings). Both findings were confirmed. They are open forms, which the Baseline Commit allows too. The ADR does not change now, because that would make the receipt of the audit stale. They are a follow-up after the merge:
+- **`audit-r5` (`claude`, `2026-12-31`, forced by the human): `PASS`** (every criterion met, 0 Blocking, 2 NonBlocking; `security` has no findings). Both findings were confirmed. They are open forms, which the Baseline Commit allows too. The ADR lists them since the documentation fix after the merge, which also makes the receipt of the audit stale:
   1. A gated command in `{ ...; }` on a line that `shlex` rejects.
   2. A command string in ANSI-C quotes, as in `bash -c $'...'`.
+- **Gentle AI review after the merge (`2026-12-31`):** approved, 0 blocking and 6 informational findings. The findings about the ADR, `S34.4c` and this file are fixed. One stays as a follow-up: `shell_command_strings` in the guard reads `SHELL_OPTIONS` by bare positions instead of named fields.
 - **Other follow-ups:** `printf` piped into `grep -q` with `pipefail` makes several test suites unstable under load (see `T13`); and `ai-workflow spec phase` has no way back to `Challenge`.
 
 - **Phase (`2026-12-31`):** `ai-workflow spec phase` has no way back from `Verify` or `Build` to `Challenge`, so the header says `Build` while `spec.md` is a `Draft`. `T14` does not start before a `READY` challenge of the present text and `Status: Approved` by the human. The missing transition is a follow-up for the tool.
