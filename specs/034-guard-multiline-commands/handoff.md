@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/034-guard-multiline-commands/spec.md`
 - **Tasks:** `specs/034-guard-multiline-commands/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Complete`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-30`
 
@@ -12,7 +12,7 @@
 
 - **Spec Status:** `Approved` (second design, `2026-12-31`)
 - **Completed Tasks:** `T1`–`T16`
-- **Pending Tasks:** the human confirms the same-vendor audit; then `Complete`, the merge, and `bash tests/run_all.sh` on `main` by the human. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Pending Tasks:** none. The human confirmed the same-vendor audit (`2026-12-31`). After the merge the human runs `bash tests/run_all.sh` on `main`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
