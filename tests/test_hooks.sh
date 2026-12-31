@@ -527,7 +527,7 @@ while IFS= read -r line; do
         *) printf '%s\n' "$line" ;;
     esac
 done <<< "$s34_out"
-[ "$s34_seen" -eq 14 ] || fail "S34: expected a result for 14 criteria, got $s34_seen"
+[ "$s34_seen" -eq 15 ] || fail "S34: expected a result for 15 criteria, got $s34_seen"
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

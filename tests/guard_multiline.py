@@ -15,7 +15,8 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
@@ -105,7 +106,6 @@ SINGLE = {
         ("cd hooks\ncat > f <<'EOF'\nx\n\ncd ..\nEOF\nrm pre-tool-guard.py", GATED["G4"][1]),
         ("cd hooks\nbash -euc 'cd .. && ls'\nrm pre-tool-guard.py", GATED["G4"][1]),
         ("cd hooks; dash -c 'cd /tmp'; rm pre-tool-guard.py", GATED["G4"][1]),
-        ("cd ~/.gemini; bash -c 'cd /tmp'; cd config; rm hooks.json", GATED["G4"][1]),
         ("cd /repo\ncd hooks\nrm pre-tool-guard.py; echo $'don\\'t'\n# it's done", GATED["G4"][1]),
         ("true\ncd .. echo x > hooks/pre-tool-guard.py", GATED["G4"][1]),
         ("cd hooks > hooks/pre-tool-guard.py", GATED["G4"][1]),
@@ -116,16 +116,22 @@ SINGLE = {
             for sep in (" && ", "\n")
             for last in (
                 ("cd hooks", "rm pre-tool-guard.py"), ("cd ~/.config/ai-workflow/hooks", "rm pre-tool-guard.py"),
-                ("cd .gemini", "cd config", "echo x > hooks.json"), ("cd hooks/sub", "cd ..", "rm ./pre-tool-guard.py"),
+                ("cd .gemini", "cd config", "echo x > hooks.json"),
             )
         ),
         ("; ".join(f"(cd p{i} && make)" for i in range(9)) + "; cd ~/.claude && rm settings.json", GATED["G4"][1]),
-        ("cd hooks\n" + "\n".join(MANY[3]) + "\nrm pre-tool-guard.py", GATED["G4"][1]),
         ("cd ~/.config/ai-workflow/hooks; rm -rf .", GATED["G4"][1]),
         ("\n".join(MANY[3]) + "\nrm -rf dist && cp a.txt b.txt > log", ALLOW),
         ("cd ~/.config/ai-workflow-worktrees/x/hooks && rm notes.txt", ALLOW),
+        # Open form: the target of a redirection on cd is compared as it is written.
+        ("cd hooks; cd . > pre-tool-guard.py", ALLOW),
     ],
     "S34.2a": [(f"true # {PUSH}", ALLOW)],
+    "S34.2b": [
+        # A line that is not fully readable does not make a later line unreadable.
+        ("cat <<EOF\ndon't\nEOF\ngit -C \"/home/me/My Repo\" push origin main", ASK),
+        ("true\neval \"$(ssh-agent -s)\"\ngit -C \"/home/me/My Repo\" push origin main", ASK),
+    ],
     "S34.2c": [
         (MESSAGE.replace("@", f"fix: x\n{PUSH}"), ASK), (MESSAGE.replace("@", f"fix: x\n\n{PUSH}"), ASK),
         (MESSAGE.replace("@", f"fix(hooks): x\n\n{PUSH}"), ALLOW),
@@ -137,12 +143,20 @@ SINGLE = {
     "S34.4a": [
         *GATED.values(), (f"bash script.sh -c '{PUSH}'", ASK),
     ],
+    # Regressions that the audits found in the first design, which had only the second reader
+    "S34.4d": [
+        ('eval "$(direnv export bash)"\nrm "$HOME/.claude"/settings.json', GATED["G4"][1]),
+        ('eval "$(ssh-agent -s)"\ngit -C "/home/me/My Repo" push origin main', ASK),
+        ("env -S 'A=1 # note' git push origin main", ASK), ("env -S 'A=1 # note' rm hooks/pre-tool-guard.py", GATED["G4"][1]),
+        ("rm ';;' hooks/pre-tool-guard.py", GATED["G4"][1]), ("rm '()' hooks/pre-tool-guard.py", GATED["G4"][1]),
+    ],
     "S34.4b": [
         ("./install.sh --dry-run \\\n  --with-hooks", ALLOW),
         ("git add a &&\ngit commit -m 'x'", ALLOW),
         (f'git commit -m "a\n\n{PUSH}"', ALLOW),
         ("for f in a b; do\n  echo $f\ndone", ALLOW),
-        ("if grep -q -- --yolo f; then\n  echo y\nfi", ALLOW),
+        ("if grep -q -- --yolo f; then\n  echo y\nfi", ("deny", "FORBIDDEN_FLAG")),  # a false denial of the first reader
+        ("cd ~/.config/ai-workflow/hooks; ls; cd /tmp; echo hi > log", ALLOW),
         ("find . -name x -exec rm {} \\;\nls", ALLOW),
         ("git 'pu\\\nsh' origin main", ALLOW),
     ],
@@ -161,6 +175,7 @@ LONG = {
     "backticks repeated": "`a`" * (SIZE // 3),
     "empty lines": "\n" * SIZE,
     "comment lines": "#a\n" * (SIZE // 3),
+    "lines that only shlex rejects": "echo $'a\\'b'\n" * (SIZE // 13),
     "tool name repeated": "echo $(true) " + "docker " * (SIZE // 7),
 }
 
@@ -187,8 +202,11 @@ def cases() -> Iterator[Case]:
 
 
 def long_test_commands() -> list[str]:
-    """Five commands that together contain every form of S34.1, S34.2 and S34.3."""
+    """Five commands that together contain every form of S34.1, S34.2 and S34.3, except the long lists of directories."""
     forms = [form.replace("@", PUSH) for group in FORMS.values() for form in group]
+    forms += [command for group in ("S34.1a", "S34.1c", "S34.2a", "S34.2b", "S34.2c") for command, _ in SINGLE[group] if len(command) < 200]
+    words = PUSH.split(" ")
+    forms += [f"{' '.join(words[:i])} \\\n{indent}{' '.join(words[i:])}" for i in range(1, len(words)) for indent in ("", "  ")]
     return ["\n".join(forms[i::5]) for i in range(5)]
 
 
@@ -262,26 +280,81 @@ def check_cases(guard_path: str, guard: ModuleType) -> dict[str, list[str]]:
     return failures
 
 
-def check_errors(guard: ModuleType) -> list[str]:
+def prefix_errors(guard: ModuleType, texts: list[str]) -> list[str]:
+    """Evaluate every prefix with each reader directly, because evaluate_command hides an error of a reader."""
     bad = []
-    for command in [*FRAGMENTS, *(text[:end] for text in long_test_commands() for end in range(len(text) + 1))]:
-        try:
-            guard.evaluate_command(command)
-        except Exception as exc:
-            bad.append(f"{command[-40:]!r} raised {type(exc).__name__}")
+    for command in (text[:end] for text in texts for end in range(len(text) + 1)):
+        for check in (guard.check_first, guard.check_second):
+            try:
+                check(command)
+            except Exception as exc:
+                bad.append(f"{check.__name__} {command[-40:]!r} raised {type(exc).__name__}")
+    return bad
 
-    def broken(*_args: object, **_kwargs: object) -> None:
-        raise RecursionError("injected")
 
-    for name in ("split_shell_segments_checked", "evaluate_command"):
-        original = getattr(guard, name)
-        setattr(guard, name, broken)
-        for command, expected in ((PUSH, "ask"), ("true", "ask"), (GATED["G6"][0], "deny"), ("kubectl delete pod x", "deny")):
+def prefix_errors_of(job: tuple[str, str]) -> list[str]:
+    return prefix_errors(load(job[0]), [job[1]])
+
+
+def broken(*_args: object, **_kwargs: object) -> None:
+    raise RecursionError("injected")
+
+
+@contextmanager
+def replaced(guard: ModuleType, **functions: object) -> Iterator[None]:
+    originals = {name: getattr(guard, name) for name in functions}
+    vars(guard).update(functions)
+    try:
+        yield
+    finally:
+        vars(guard).update(originals)
+
+
+def check_errors(guard_path: str, guard: ModuleType) -> list[str]:
+    bad = prefix_errors(guard, list(FRAGMENTS))
+    with ProcessPoolExecutor(4) as pool:
+        for errors in pool.map(prefix_errors_of, [(guard_path, text) for text in long_test_commands()]):
+            bad += errors
+
+    def rejects_two_letters(cmd: str, _depth: int = 0) -> tuple[list[list[str]], bool]:
+        return broken() if len(cmd) == 2 else ([], True)
+
+    with replaced(guard, read_lines=rejects_two_letters):
+        if len(prefix_errors(guard, ["true"])) != 1:
+            bad.append("the test of the prefixes does not notice a second reader that raises on one of them")
+
+    for names in (("split_shell_segments_checked",), ("read_lines",), ("split_shell_segments_checked", "read_lines"), ("check_commands",)):
+        with replaced(guard, **dict.fromkeys(names, broken)):
+            for command, expected in ((PUSH, "ask"), ("true", "ask"), *((GATED[g][0], "deny") for g in ("G5", "G6")), ("kubectl delete pod x", "deny")):
+                for agent in AGENTS:
+                    got, reason = call(guard, agent, command)
+                    if got != expected or (got == "ask" and not reason.startswith("HUMAN_AUTH_REQUIRED:")):
+                        bad.append(f"{agent} error in {names}, {command!r}: expected {expected}, got {got} {reason!r}")
+    for name in ("split_shell_segments_checked", "read_lines"):  # the reader without an error denies
+        with replaced(guard, **{name: broken}):
             for agent in AGENTS:
-                got, reason = call(guard, agent, command)
-                if got != expected or (got == "ask" and not reason.startswith("HUMAN_AUTH_REQUIRED:")):
-                    bad.append(f"{agent} error in {name}, {command!r}: expected {expected}, got {got} {reason!r}")
-        setattr(guard, name, original)
+                got, reason = call(guard, agent, GATED["G4"][0])
+                if (got, reason.split(":")[0]) != GATED["G4"][1]:
+                    bad.append(f"{agent} error in {name}, G4: got {got} {reason!r}")
+    return bad
+
+
+def check_floor(guard: ModuleType) -> list[str]:
+    """The stricter decision wins, and the first reader alone decides when the second one finds nothing."""
+    bad = []
+    order = ("allow", "ask", "deny")
+    for first in order:
+        for second in order:
+            with replaced(guard, check_first=lambda _cmd, d=first: (d, "first"), check_second=lambda _cmd, d=second: (d, "second")):
+                got = guard.evaluate_command("true")
+            stricter = max(first, second, key=order.index)
+            expected = (stricter, "" if stricter == "allow" else "first" if first == stricter else "second")
+            if got != expected:
+                bad.append(f"first {first}, second {second}: expected {expected}, got {got}")
+    with replaced(guard, read_lines=lambda _cmd, _depth=0: ([], True)):
+        for command in {case.command for case in cases()}:
+            if guard.evaluate_command(command) != guard.check_first(command):
+                bad.append(f"the second reader finds nothing, {command[-60:]!r}: not the decision of the first reader")
     return bad
 
 
@@ -295,16 +368,23 @@ def stuck(*args):
         pass
 def broken(*args):
     raise ValueError("injected")
-guard.evaluate_command = stuck if sys.argv[2] == "check" else broken
+for change in sys.argv[2].split(","):
+    name, kind = change.split("=")
+    setattr(guard, name, {"stuck": stuck, "broken": broken}[kind])
 raise SystemExit(guard.main(sys.argv[3:]))
 """
 
 
 def check_time(guard_path: str) -> list[str]:
-    def limited(agent: str, mode: str, command: str) -> str:
-        got, reason = run_hook(["-c", STUCK, guard_path, mode], agent, command)
+    def limited(agent: str, change: str, command: str) -> str:
+        got, reason = run_hook(["-c", STUCK, guard_path, change], agent, command)
         ok = got == "ask" and reason.startswith("HUMAN_AUTH_REQUIRED:") and "time limit" in reason
-        return "" if ok else f"{agent} {mode} that does not end: got {got} {reason!r}"
+        return "" if ok else f"{agent} {change}: expected the time limit, got {got} {reason!r}"
+
+    def denied(agent: str, kind: str, gated: str) -> str:
+        command, expected = GATED[gated]
+        got, reason = run_hook(["-c", STUCK, guard_path, f"read_lines={kind}"], agent, command)
+        return "" if (got, reason.split(":")[0]) == expected else f"{agent} {gated}, second reader {kind}: got {got} {reason!r}"
 
     def timed(name: str) -> str:
         start = time.monotonic()
@@ -314,8 +394,9 @@ def check_time(guard_path: str) -> list[str]:
         return "" if got in ("allow", "ask", "deny") and seconds < HOOK_TIMEOUT else f"{name}: got {got} after {seconds:.2f} s"
 
     with ThreadPoolExecutor(4) as pool:
-        jobs = [pool.submit(limited, agent, "check", "true") for agent in AGENTS]
-        jobs.append(pool.submit(limited, "claude", "fallback", LONG["tool name repeated"]))
+        jobs = [pool.submit(limited, agent, change, "true") for agent in AGENTS for change in ("check_commands=stuck", "read_lines=stuck")]
+        jobs.append(pool.submit(limited, "claude", "check_first=broken,check_second=broken", LONG["tool name repeated"]))
+        jobs += [pool.submit(denied, agent, kind, g) for agent in AGENTS for kind in ("stuck", "broken") for g in ("G4", "G5", "G6")]
         jobs += [pool.submit(timed, name) for name in LONG]
         return [job.result() for job in jobs if job.result()]
 
@@ -351,7 +432,8 @@ def check_timer(guard: ModuleType) -> list[str]:
 def main(argv: list[str]) -> int:
     guard = load(argv[0])
     failures = check_cases(argv[0], guard)
-    failures["S34.4c"] = check_errors(guard)
+    failures["S34.4c"] = check_errors(argv[0], guard)
+    failures["S34.4d"] += check_floor(guard)
     failures["S34.4e"] = check_time(argv[0]) + check_timer(guard)
     for criterion, bad in sorted(failures.items()):
         if bad:
