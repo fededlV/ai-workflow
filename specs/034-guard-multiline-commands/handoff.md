@@ -12,7 +12,7 @@
 
 - **Spec Status:** `Draft`
 - **Completed Tasks:** `T1`–`T13`
-- **Pending Tasks:** a new Spec-Challenge and the approval of the second design, then `T14`–`T16`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Pending Tasks:** the approval of the second design by the human, then `T14`–`T16`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -142,6 +142,15 @@
   7. (Minor) Each further audit needs `--force-round` from the human: exit criterion in `tasks.md`.
   8. (Minor) Review suites in the verification of `T14` and `T15`: they use the command of `T3`.
 
+- **`challenge-r7` (`claude`, `2026-12-31`): `READY`** (0 Blocking, 3 Important, 4 Minor). The spec and tasks stay unchanged so that the receipt stays current. These notes are part of the build and its acceptance:
+  1. `T14`: the check of redirections on `cd` compares the target as written, without a directory. A relative target after an earlier `cd` stays open: the table has a case that records it, and `T16` adds it to the ADR.
+  2. `T14`: the test of prefixes and fragments of `S34.4c` calls each reader with the shared checks directly, without the error handling. A second reader patched to raise on one prefix must make that test fail.
+  3. `T14`: `check_floor.py` and every script of `S34.4d` exit `0` on the guard in the clone before the human gets the script. This file records the output, the seeds and the numbers of commands.
+  4. `T14`: the second reader adds the whole-command piece once, and `S34.4e` gets the kind "many lines that only `shlex` rejects".
+  5. `T14`: `long_test_commands()` in `tests/guard_multiline.py` defines the five commands of `S34.4c`, and they also contain the single cases of `S34.1`–`S34.3`.
+  6. `T14`: each line of `evidence/audit-inputs.jsonl` names its audit round and finding, with at least one line per finding of this file.
+  7. `T14`: if the commit would pass 400 lines, the evidence scripts get their own commit.
+
 - **Phase (`2026-12-31`):** `ai-workflow spec phase` has no way back from `Verify` or `Build` to `Challenge`, so the header says `Build` while `spec.md` is a `Draft`. `T14` does not start before a `READY` challenge of the present text and `Status: Approved` by the human. The missing transition is a follow-up for the tool.
 
 ### Parent Evidence (`2026-12-30`)
@@ -219,6 +228,7 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | audit-r4-security | claude | opus | 2ee85325-30a0-42df-8db5-3fc9a4ce21b0 | - | 2026-12-31 |
 | audit-r4 | claude | opus | 9cf82d54-09d9-4433-9570-0b547b2464a9 | - | 2026-12-31 |
 | challenge-r6 | claude | sonnet | c4b7599f-6655-4e26-ab71-5f2ef069081e | - | 2026-12-31 |
+| challenge-r7 | claude | sonnet | 86bd05b7-4fa3-4e56-ad85-7a8858496fbf | - | 2026-12-31 |
 
 ---
 
@@ -240,6 +250,7 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | audit-r4-security | reviewer/security-audit@v2 | - | opus | - | FAIL |
 | audit-r4 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
 | challenge-r6 | architect/spec-challenge@v4 | - | sonnet | - | READY |
+| challenge-r7 | architect/spec-challenge@v4 | - | sonnet | - | READY |
 
 ---
 
