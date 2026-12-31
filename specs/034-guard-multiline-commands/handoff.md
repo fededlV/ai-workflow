@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/034-guard-multiline-commands/spec.md`
 - **Tasks:** `specs/034-guard-multiline-commands/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Build`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-30`
 
@@ -10,9 +10,9 @@
 
 ## 1. Handoff Status
 
-- **Spec Status:** `Approved`
+- **Spec Status:** `Draft`
 - **Completed Tasks:** `T1`–`T13`
-- **Pending Tasks:** the human decides on the design after `audit-r4` (`FAIL`). The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Pending Tasks:** a new Spec-Challenge and the approval of the second design, then `T14`–`T16`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -118,6 +118,21 @@
   3. A quoted `;;` as an argument splits the command: `deny` to `allow`. The baseline already allows a quoted `;`.
   4. After a `cd` into the installed `hooks/`, every later write is denied, also in another directory: `allow` to `deny`.
   No fix is written. As agreed before this round, the design and the scope are reviewed now. Proposal for the human: keep the reader of the baseline unchanged, add the new one next to it, and give the stricter decision of the two. Then no decision can be weaker than on the baseline. The six accepted weaker decisions of `S34.4d` would be given up, so `spec.md` changes and needs a new approval.
+
+- **Second design (`2026-12-31`):** the human accepted the proposal above. `spec.md` is a `Draft` again. A prototype in memory gave these results, without a change to the guard. It combined the guard of the Baseline Commit with the one of `d789770`, in which the state of the quotes has its own variable. Variant A keeps the directory counters of `T12`; variant B follows `cd` as the Baseline Commit does.
+
+  | Check | Variant A | Variant B |
+  | :--- | :--- | :--- |
+  | Table cases (944) that differ from the expected decision | 1 | 13 |
+  | Of these, weaker than the Baseline Commit | 0 | 0 |
+  | Blocking inputs of `audit-r4`, and the `#` and `;;` inputs | as the baseline | as the baseline |
+  | False denial after leaving `hooks/` | remains | gone |
+  | Short command, both readers | 0.11 ms | 0.12 ms |
+
+  The 12 further differences of variant B are combinations of several `cd` commands that the Baseline Commit allows too. Variant B was chosen: the counters caused or continued the findings of `audit-r2` to `audit-r4` about directories, and with the first reader as a floor they are not needed.
+  Times for 200,000 characters, first reader + second reader: backticks 1.73 s + 2.01 s; open quote with line breaks 0.81 s + 1.01 s; `$(` 0.88 s + 0.93 s; empty lines 0.73 s + 1.30 s.
+
+- **Phase (`2026-12-31`):** `ai-workflow spec phase` has no way back from `Verify` or `Build` to `Challenge`, so the header says `Build` while `spec.md` is a `Draft`. `T14` does not start before a `READY` challenge of the present text and `Status: Approved` by the human. The missing transition is a follow-up for the tool.
 
 ### Parent Evidence (`2026-12-30`)
 

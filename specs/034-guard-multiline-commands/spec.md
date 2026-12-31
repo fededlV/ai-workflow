@@ -2,11 +2,11 @@
 
 - **Change ID:** `034-guard-multiline-commands`
 - **Tier:** `Tier 3` (Touches High-Risk Surfaces: `hooks/**`, `bin/lib/review_runner.py`)
-- **Surfaces:** `hooks/pre-tool-guard.py`, `bin/lib/review_runner.py`, `tests/test_hooks.sh`, `tests/test_review_specialists.sh`, `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `docs/enforcement-matrix.md`, `CHANGELOG.md`
+- **Surfaces:** `hooks/pre-tool-guard.py`, `bin/lib/review_runner.py`, `tests/test_hooks.sh`, `tests/guard_multiline.py`, `tests/test_review_specialists.sh`, `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `docs/enforcement-matrix.md`, `CHANGELOG.md`
 - **Product Brief:** Commands written over several lines pass the guard without the question or the denial that the same command gets on one line
-- **Status:** `Approved`
-- **Approved By:** `fede`
-- **Approval Date:** `2026-12-30`
+- **Status:** `Draft`
+- **Approved By:** `<pending>`
+- **Approval Date:** `<pending>`
 - **Review Gate:** `auto`
 - **Baseline Commit:** `26a2132b887686624ec23a8ff5f6152c2ad5fc33`
 - **Created:** `2026-12-30`
@@ -20,16 +20,19 @@
 
 **Outcome:** a gated command gets the same decision on one line and over several lines. The guard also recognizes gated commands after shell keywords, after `env` and `exec` options that take a value, and inside every usual form of `sh -c`.
 
+**Design (second version, `2026-12-31`):** the first version replaced the way the guard reads a command. Four audits each found commands that the replacement let through and the Baseline Commit stops, and tests cannot prove that no other such command exists. Now the guard reads each command twice: with the reader of the Baseline Commit, which does not change, and with the new line reader. The result is the stricter of the two decisions (`deny` > `ask` > `allow`). So no decision can be weaker than on the Baseline Commit, whatever defect the new reader has.
+
 ---
 
 ## 2. Assumptions & Preconditions
 
 - `A1` **(Measured on the baseline, `2026-12-30`):** the function `evaluate_command` was called with sample strings, without running them. The results are in `handoff.md` (Parent Evidence).
 - `A2` **(Measured):** the deny rules have the same gap as the human gates. Self-protection fails in the same forms. The raw patterns still deny the sampled IaC and cloud commands, except an IaC command split with a backslash, which is allowed.
-- `A3` **(Measured):** with a prototype of `S34.1`–`S34.3`, `tests/test_hooks.sh` passed in a scratch copy of the repository. The weaker decisions in the samples are the exceptions of `S34.4d`, and `bash script.sh -c`, which `S34.4a` forbids.
+- `A3` **(Measured, `2026-12-31`):** a prototype in memory combined the guard of the Baseline Commit with the new reader of this branch, which used the directory tracking of the Baseline Commit. Of the 944 cases in `tests/guard_multiline.py`, 13 differ from the expected decision: 12 with several `cd` commands, which section 6 leaves open, and the `if grep` block of `S34.4b`, which stays denied as today. All inputs of `audit-r4` get the decision of the Baseline Commit. Checking a short command with both readers takes 0.12 ms, without the start of Python.
 - `A4` **(Self-protection):** the guard denies agent edits of `hooks/pre-tool-guard.py` and `bin/lib/review_runner.py`. The agent writes the tests and a scratch edit script; the human applies and commits it.
 - `A5` **(Purpose of the guard):** it stops an agent that makes a mistake or forgets a rule. It is not a sandbox against someone who hides a command on purpose. Section 6 lists known forms that stay open.
 - `A6` **(Decided by the human, `2026-12-30`):** the Spec-Challenge and the audit run with `--reviewer claude`, because the Gemini quota is almost used up. The author is also Claude, so completing this spec needs `ai-workflow review confirm 034-guard-multiline-commands --force-same-vendor` from the human.
+- `A7` **(Decided by the human, `2026-12-31`):** after `audit-r4` the first design is given up instead of patched again. The branch keeps its commits; `T14`–`T16` change it to the second design.
 
 ---
 
@@ -60,7 +63,7 @@ Every decision is checked with the payload of both agents. The gated commands (`
 - **`S34.1c`:**
   - **Given:** `cd hooks &&`, a line break, and `rm pre-tool-guard.py`.
   - **When:** the guard evaluates it.
-  - **Then:** it gives `deny` with `SELF_PROTECTION`.
+  - **Then:** it gives `deny` with `SELF_PROTECTION`. Both readers follow `cd` as the Baseline Commit does: only the last directory counts, and relative ones are added to it.
 
 ### `S34.2`: Comments, heredocs and unbalanced quotes
 - **`S34.2a`:**
@@ -100,21 +103,25 @@ Every decision is checked with the payload of both agents. The gated commands (`
   - **When:** the suites run after the change.
   - **Then:** they pass, and no expected decision in them was edited. `bash script.sh -c 'git push origin main'` still gives `ask`.
 - **`S34.4b`:**
-  - **Given:** `./install.sh --dry-run \` + line break + `--with-hooks`; `git add a &&` + line break + `git commit -m 'x'`; a `git commit -m` message that has an empty line and then `G3` inside the quotes; a `for` loop over three lines with the body `echo $f`; an `if grep -q -- --yolo f; then` block with the body `echo y`; `find . -name x -exec rm {} \;` + line break + `ls`; and `git 'pu\` + line break + `sh' origin main`, because the shell does not join lines inside single quotes.
+  - **Given:** `./install.sh --dry-run \` + line break + `--with-hooks`; `git add a &&` + line break + `git commit -m 'x'`; a `git commit -m` message that has an empty line and then `G3` inside the quotes; a `for` loop over three lines with the body `echo $f`; `cd ~/.config/ai-workflow/hooks; ls; cd /tmp; echo hi > log`; `find . -name x -exec rm {} \;` + line break + `ls`; and `git 'pu\` + line break + `sh' origin main`, because the shell does not join lines inside single quotes.
   - **When:** the guard evaluates them.
-  - **Then:** each one gives `allow`.
+  - **Then:** each one gives `allow`. An `if grep -q -- --yolo f; then` block with the body `echo y` gives `deny` with `FORBIDDEN_FLAG`, as today: this false denial stays, because no decision gets weaker.
 - **`S34.4c`:**
-  - **Given:** an error of any kind while the guard reads or checks a command.
+  - **Given:** an error of any kind while one reader, or both, read or check a command.
   - **When:** the hook runs, for each agent.
-  - **Then:** it exits `0` with a decision: `deny` when a pattern of `RAW_HARD_DENY_PATTERNS` or `CLOUD_RAW_BACKSTOP_PATTERNS` matches the text, and otherwise `ask` with a reason that starts with `HUMAN_AUTH_REQUIRED:`. The time limit of `S34.4e` also covers this fallback. Every prefix of five long test commands, and the inputs `\`, `cat <<`, `cat <<-`, a single `'`, `"`, `` ` `` or `#`, `$(`, `$((`, `env -S`, `env -u`, `exec -a`, `sh -c`, `bash -O`, `eval` and `xargs -I`, are evaluated without an error: the check function returns and does not use this fallback. `tests/test_hooks.sh` defines the five commands; together they contain every form of `S34.1`–`S34.3`.
+  - **Then:** it exits `0` with a decision: `deny` when a pattern of `RAW_HARD_DENY_PATTERNS` or `CLOUD_RAW_BACKSTOP_PATTERNS` matches the text or the reader without an error gives `deny`, and otherwise `ask` with a reason that starts with `HUMAN_AUTH_REQUIRED:`. The time limit of `S34.4e` also covers this fallback. Every prefix of five long test commands, and the inputs `\`, `cat <<`, `cat <<-`, a single `'`, `"`, `` ` `` or `#`, `$(`, `$((`, `env -S`, `env -u`, `exec -a`, `sh -c`, `bash -O`, `eval` and `xargs -I`, are evaluated without an error: the check function returns and does not use this fallback. `tests/test_hooks.sh` defines the five commands; together they contain every form of `S34.1`–`S34.3`.
 - **`S34.4d`:**
-  - **Given:** one list of commands with every command of the three suites of `S34.4a`, every case of this spec and the samples of `handoff.md`.
-  - **When:** the guard of the Baseline Commit and the new one evaluate the list.
-  - **Then:** no decision is weaker (`deny` > `ask` > `allow`), except when the baseline gives that same weaker decision to a reference command: the same simple command alone, on one line, without the keyword of `S34.3a` and without the comment or heredoc around it. Each entry that uses the exception names its reference command in the list. Two examples: `if grep -q -- --yolo f` is denied today and `grep -q -- --yolo f` is allowed; `./install.sh --with-hooks \` + line break + `--dry-run` asks today and gives `allow` on one line. The list and the script that compares are committed in `specs/034-guard-multiline-commands/evidence/`, and the output is part of the audit evidence.
+  - **Given:** the guard of the Baseline Commit and the new one.
+  - **When:** `evidence/check_floor.py` compares their source, and the scripts in `specs/034-guard-multiline-commands/evidence/` compare their decisions.
+  - **Then:** both of these hold, and the output is part of the audit evidence:
+    1. **By construction:** the new guard contains the reader of the Baseline Commit (`split_shell_segments_checked` and `unwrap_segment_checked`), its checks of the simple commands (the body of `evaluate_command` after the first statement) and every function and constant that they use, with the same syntax tree. Only names may differ, and the script lists each renamed function. `evaluate_command` returns the stricter decision of the two readers. When both are equally strict it returns the reason of the reader of the Baseline Commit.
+    2. **By example:** no decision is weaker, without any exception, for every command of the three suites of `S34.4a`, every case of this spec, the samples of `handoff.md`, the inputs of the four audits, the 480,810 combinations of `combine_guards.py`, and the random commands of `oracle_guards.py` with three seeds.
+
+    The only weaker result that remains possible is the time limit of `S34.4e`, which gives `ask`.
 - **`S34.4e`:**
   - **Given:** a command of 200,000 characters of each kind: a heredoc of short lines, `<<A` repeated, one heredoc inside another repeatedly, an open quote followed by `a;` repeated, the same with line breaks, `$(` repeated, a pair of backticks repeated, empty lines, comment lines, and `echo $(true)` followed by `docker` repeated on one line.
   - **When:** the hook runs.
-  - **Then:** it gives a decision in less than 5 s, the hook timeout. The guard stops its own check after 3 s and then gives `ask` with a reason that starts with `HUMAN_AUTH_REQUIRED:` and names the time limit. Any kind may end either way, so that the test does not depend on the speed of the machine; the time of each kind is recorded in `handoff.md`. With a check function that never returns, the hook gives that same `ask` in less than 5 s. The timer is cancelled before `main` returns.
+  - **Then:** it gives a decision in less than 5 s, the hook timeout. The reader of the Baseline Commit runs first. The guard stops its own check after 3 s for both readers together. If the first reader has already given `deny`, that decision stands; otherwise the guard gives `ask` with a reason that starts with `HUMAN_AUTH_REQUIRED:` and names the time limit. Any kind may end either way, so that the test does not depend on the speed of the machine; the time of each kind is recorded in `handoff.md`. With a check function that never returns, the hook gives that same `ask` in less than 5 s. The timer is cancelled before `main` returns.
 
 ### `S34.5`: One verdict line in review reports
 - **`S34.5a`:**
@@ -126,7 +133,7 @@ Every decision is checked with the payload of both agents. The gated commands (`
 - **`S34.6a`:**
   - **Given:** `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `docs/enforcement-matrix.md` and `CHANGELOG.md`.
   - **When:** they are read after the change.
-  - **Then:** an amendment of the ADR records how the guard reads commands, the purpose in `A5` and the open forms of section 6. The matrix links to that amendment. The changelog has an entry for `specs/034`.
+  - **Then:** an amendment of the ADR records the two readers and why the stricter decision wins, the purpose in `A5` and the open forms of section 6. It describes only the second design, and names the first one as a rejected alternative. The matrix links to that amendment. The changelog has an entry for `specs/034`.
 
 ---
 
@@ -134,8 +141,8 @@ Every decision is checked with the payload of both agents. The gated commands (`
 
 | Axis | Target / Justification |
 | :--- | :--- |
-| **Performance** | The latency check of `tests/test_hooks.sh` still passes, and `S34.4e` limits long commands. Without repeated tool names, the slowest sample of 200,000 characters took 2.3 s with the prototype and 2.1 s on the baseline. |
-| **Security** | For the list of `S34.4d`, decisions get stricter or stay the same, with its exception. The guard still runs nothing from the command it reads. |
+| **Performance** | The latency check of `tests/test_hooks.sh` still passes, and `S34.4e` limits long commands. The prototype of `A3` needs 0.12 ms for a short command. Of the samples of 200,000 characters that it measured, the slowest (backticks) needs 1.7 s with the first reader and 2.0 s with the second, so it reaches the time limit and asks. |
+| **Security** | Decisions get stricter or stay the same, by construction (`S34.4d`). The guard still runs nothing from the command it reads. |
 | **Accessibility** | N/A: no user interface. |
 | **Privacy/PII** | N/A: the guard stores and sends nothing new. |
 | **Availability** | An error in the guard asks the human instead of letting the command pass (`S34.4c`). The human applies the script only after the suites pass in a scratch copy. |
@@ -149,20 +156,25 @@ Every decision is checked with the payload of both agents. The gated commands (`
 - **R1 — More false questions:** text in a heredoc that looks like a gated command is checked after an empty line too. Today it is already checked when there is no empty line. Agents can write such files with the file tool instead.
 - **R2 — A heredoc inside double quotes:** in `git commit -m "$(cat <<'EOF' ... EOF)"` the body counts as quoted text. One unpaired `"` in the message leaves the whole command unbalanced, so `S34.2d` applies. Two such messages in one command could hide a command between them.
 - **R3 — The guard is live after the merge:** both agents run the file from the `main` checkout. A defect affects every session at once.
-- **R4 — A slow command asks:** when the time limit ends the check, a command that would be denied gets `ask`. Today the hook timeout ends the guard without any decision.
+- **R4 — A slow command asks:** when the time limit ends the check before the first reader gives `deny`, a command that would be denied gets `ask`. Two readers need about twice the time, so commands of about 150,000 characters may ask. Today the hook timeout ends the guard without any decision.
 - **R5 — Raw patterns are slow on one long line:** the present patterns need quadratic time when a tool name is repeated on one line. 40 KB of it already passes the hook timeout today. The time limit of `S34.4e` turns that into a question; the patterns do not change.
-- **Rollback:** the human runs `git revert` on the commit that changed `hooks/pre-tool-guard.py`. `AI_WORKFLOW_ENFORCE=off` in the environment of the agent process turns the guard off in the meantime.
+- **R6 — Two readers to maintain:** a later change to the first reader fails `evidence/check_floor.py`, which belongs to this spec and is not part of the test suites. The comments in the guard say which reader is which and why both stay.
+- **R7 — False denials of today stay:** the change cannot remove any of them. The six weaker decisions that the first design accepted, such as `if grep -q -- --yolo f`, are given up.
+- **Rollback:** the human runs `git revert` on the commits that changed `hooks/pre-tool-guard.py`. `AI_WORKFLOW_ENFORCE=off` in the environment of the agent process turns the guard off in the meantime.
 
 ---
 
 ## 6. Boundaries & Out of Scope
 
 - **In Scope:** `S34.1`–`S34.6`.
+- **What counts as a defect of this change:** a decision that is weaker than on the Baseline Commit, or a form of `S34.1`–`S34.5` that does not get its decision. Another form that gives `allow` both on the Baseline Commit and after the change is an open form: it is added to the ADR and does not stop this spec.
 - **Out of Scope:** these forms give `allow` today for some gated commands and stay open. The ADR amendment lists them:
+  - A `cd` into a protected directory that is not the last `cd` of the command, or that is reached with `cd ..`, as in `cd hooks/sub`, `cd ..`; and a `cd` in a heredoc body or a child shell, which counts for the commands after it.
   - `stdbuf` or `setsid` before `git push`; `sudo --user <name>`; `xargs --max-args <n>`; `env -iu <name>`; `env -a <name>`; `su -c`; `find -exec`.
   - `env -C <directory>` before a command that names a protected file relative to that directory.
   - A redirection with `>|` or `>&` to a protected path.
-  - A quoted operator as an argument, as in `rm ';' <protected path>`, and an option after `2>&1`.
+  - A quoted operator as an argument, as in `rm ';' <protected path>`, an option after `2>&1`, and a redirection before the command.
+  - An unquoted or quoted value with a space in a part of the command that cannot be read, as in a heredoc with an apostrophe before `git -C "/a b" push`.
   - A command inside double quotes in a `$(...)` that contains another `$(...)` or any parentheses, such as a heredoc with a message like `fix(hooks): x`.
   - A command between two `git commit -m "$(cat <<'EOF' ...)"` whose messages have one unpaired `"` each (`R2`).
   - Aliases, variables that hold a command, and scripts written to a file and then run.

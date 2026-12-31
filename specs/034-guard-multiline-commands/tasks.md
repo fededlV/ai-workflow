@@ -2,7 +2,7 @@
 
 - **Spec Reference:** `specs/034-guard-multiline-commands/spec.md` (`Status` must be `Approved` before execution)
 - **Delivery Strategy:** Red-Green on branch `feat/034-guard-multiline-commands` in a sibling worktree (one commit per task, `<= 400` authored changed lines). The two protected files change only through the human-applied scratch script in `T3` (spec `A4`).
-- **Verify Phase Exit Criterion (outside `tasks.md`):** After `T1`–`T4` are `[x] done` and committed, run `ai-workflow spec phase 034-guard-multiline-commands Verify` and `ai-workflow review audit 034-guard-multiline-commands --reviewer claude --evidence <file>` until `REVIEW_VERDICT: PASS`. The file has the output of the `T4` verification command. The human then runs the confirmation of spec `A6` and, after the merge, `bash tests/run_all.sh` in the `main` checkout.
+- **Verify Phase Exit Criterion (outside `tasks.md`):** After `T1`–`T16` are `[x] done` and committed, run `ai-workflow spec phase 034-guard-multiline-commands Verify` and `ai-workflow review audit 034-guard-multiline-commands --reviewer claude --evidence <file>` until `REVIEW_VERDICT: PASS`. The file has the output of the `T4` verification command. The human then runs the confirmation of spec `A6` and, after the merge, `bash tests/run_all.sh` in the `main` checkout.
 
 ---
 
@@ -170,3 +170,45 @@
   - [x] The verification command of `T4`, the comparison of `S34.4d` and `evidence/combine_guards.py` exit `0` on the committed guard, and the output is saved for `audit-r4`.
 - **Verification Command:** the command of `T4`
 - **Status:** `[x] done`
+
+> `T1`–`T13` built and patched the first design. `T14`–`T16` change the branch to the second design of `spec.md` section 1, after the new approval.
+
+### `T14`: Two readers (tests and script)
+- **Covers Spec IDs:** `S34.1c`, `S34.4b`–`S34.4e`
+- **Dependencies:** `T13`
+- **Route:** `worker` *(protected path: tests and a script outside the repository)*
+- **Risk Tier:** `high (High-Risk Surface: hooks/**)`
+- **Skills:** `sdlc-software-design`, `sdlc-testing-strategy`
+- **Target Modules / Files:** `tests/guard_multiline.py`, `specs/034-guard-multiline-commands/evidence/`, script
+- **Acceptance Criteria:**
+  - [ ] The table has the inputs of `audit-r4` and the new cases of `S34.4b`, and they fail on `d789770`. The cases with several `cd` commands that section 6 leaves open are removed from it. No other expected decision changes, except the `if grep` block.
+  - [ ] A test replaces the new reader with one that raises, one that never returns and one that finds nothing. The decisions of the Baseline Commit remain in the last case, and `S34.4c` and `S34.4e` hold in the others.
+  - [ ] `evidence/check_floor.py` implements part 1 of `S34.4d`. It exits `1` on `d789770` and also when one constant or one check of the first reader is changed in a scratch copy.
+  - [ ] The comparison scripts have no list of accepted weaker decisions.
+  - [ ] The script restores the reader of the Baseline Commit, adds the new one next to it, and removes the directory counters of `T12`. In the new reader, the state of the quotes has its own variable, separate from "an earlier part could not be read". In a clone it applies once, refuses the second time, and the verification command of `T15` passes. `handoff.md` records its path, its SHA-256 and the times of `S34.4e`.
+- **Verification Command:** the command of `T15`, in the clone
+- **Status:** `[ ] blocked` (waits for the approval)
+
+### `T15`: Apply the script of `T14`
+- **Covers Spec IDs:** `S34.1a`–`S34.1c`, `S34.2a`–`S34.2d`, `S34.3a`–`S34.3c`, `S34.4a`–`S34.4e`
+- **Dependencies:** `T14`
+- **Route:** `human-only` (`hooks/pre-tool-guard.py` self-protection)
+- **Risk Tier:** `high (High-Risk Surface: hooks/**)`
+- **Target Modules / Files:** `hooks/pre-tool-guard.py`
+- **Acceptance Criteria:**
+  - [ ] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): keep the first reader and take the stricter decision`.
+  - [ ] If the verification fails, the human runs `git restore hooks/pre-tool-guard.py`, and the work goes back to `T14`.
+- **Verification Command:** the command of `T9`
+- **Status:** `[ ] blocked` (waits for `T14`)
+
+### `T16`: Documentation and offline regression
+- **Covers Spec IDs:** `S34.4a`, `S34.4d`, `S34.6a`
+- **Dependencies:** `T15`
+- **Route:** `worker`
+- **Risk Tier:** `medium`
+- **Target Modules / Files:** `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `docs/enforcement-matrix.md`, `CHANGELOG.md`, `specs/034-guard-multiline-commands/handoff.md`
+- **Acceptance Criteria:**
+  - [ ] The ADR amendment, the matrix and the changelog describe the second design (`S34.6a`).
+  - [ ] The verification command of `T4` and every script of `S34.4d` exit `0` on the committed guard, and the output is saved for the next audit. A run that fails is recorded with its cause before it is repeated.
+- **Verification Command:** the command of `T4`
+- **Status:** `[ ] blocked` (waits for `T15`)
