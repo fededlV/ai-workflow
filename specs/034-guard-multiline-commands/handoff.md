@@ -12,7 +12,7 @@
 
 - **Spec Status:** `Approved`
 - **Completed Tasks:** `T1`–`T10`
-- **Pending Tasks:** `audit-r3`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Pending Tasks:** the human decides how to continue after `audit-r3`, the third `FAIL`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -94,6 +94,12 @@
 
 - **`T9` and `T10` (`2026-12-31`):** the human applied and committed the fix in `4927375`. In the first run of the verification command, the last suite failed its latency check (median 137.5 ms, limit 100 ms); the other four suites had passed. The same suite passed when it ran again (71.6 ms). In a direct comparison the guard of `main` takes 66 ms and this one 71 ms, so a busy machine is the likely cause. The regression at that commit exits `0`: 34 suites and `verify_budgets.py`, each in a throwaway `HOME`. The comparison of `S34.4d` exits `0`: 1,242 commands, 486 stricter, 6 weaker and accepted, 0 not accepted.
 
+- **`audit-r3` (`claude`, `2026-12-31`): `FAIL`** (every criterion is reported as met; 2 Blocking regressions). Each input was given to both guards:
+  1. (Blocking, and `security`) The list of directories grows as 2^n and drops new entries at 200. After eight relative `cd` commands, `cd` into `hooks` and the deletion of the guard go from `deny` to `allow`. Seven still give `deny`. The fix of `T9` added this.
+  2. (Blocking) `env -S` with separate arguments loses their quotes, so `env -S bash -c '<G>'` goes from `ask` or `deny` to `allow`. The code before `T9` already joined them without quotes.
+  3. (NonBlocking) An escaped quote in `$'...'` before `bash -c '<G>'` on one line gives `allow`, also on the baseline. It is not in the open forms of the ADR.
+  No fix is written. This was the third failed round, so another one needs `--force-round` from the human.
+
 ### Parent Evidence (`2026-12-30`)
 
 Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
@@ -164,6 +170,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | audit-r1 | claude | opus | c10c5a80-7d4a-4db5-89fe-7f5cd337bc0b | - | 2026-12-30 |
 | audit-r2-security | claude | opus | 318ccd81-3105-4533-a8ee-2fc614e7063c | - | 2026-12-30 |
 | audit-r2 | claude | opus | 0036696f-52f8-4118-a939-888aa15ec4f8 | - | 2026-12-30 |
+| audit-r3-security | claude | opus | 490f3915-11bf-4ce2-b1e9-3738f5cc6960 | - | 2026-12-31 |
+| audit-r3 | claude | opus | 07e4f7ab-6ba8-4282-b5b9-ad8a5c0cb73b | - | 2026-12-31 |
 
 ---
 
@@ -180,6 +188,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | audit-r1 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
 | audit-r2-security | reviewer/security-audit@v2 | - | opus | - | PASS |
 | audit-r2 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
+| audit-r3-security | reviewer/security-audit@v2 | - | opus | - | FAIL |
+| audit-r3 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
 
 ---
 
