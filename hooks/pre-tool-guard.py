@@ -7,7 +7,6 @@ import fnmatch
 import hashlib
 import json
 import os
-import posixpath
 import re
 import shlex
 import signal
@@ -181,9 +180,12 @@ AZ_ALLOW_PREFIXES = (
 )
 
 SUBSHELL_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
+
+# The second reader (Spec 034)
 HEREDOC_RE = re.compile(r"""<<(-?)[ \t]*((?:\\.|'[^'\n]*'|"[^"\n]*"|[^\s;|&()<>'"\\])+)""")
 SHELL_KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "coproc"}
 SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish")
+STRICTNESS = {"allow": 0, "ask": 1, "deny": 2}
 CHECK_SECONDS = 3.0  # the hook timeout is 5 s, and a guard that is stopped from outside gives no decision
 
 
@@ -213,6 +215,144 @@ def strip_dot_slash(path_str: str) -> str:
     while rel.startswith("./"):
         rel = rel[2:]
     return rel
+
+
+def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[str]], bool]:
+    """Split a shell command into token lists and report whether shlex parsed cleanly."""
+    if _depth > 6:
+        return [], False
+    segments: list[list[str]] = []
+    parse_ok = True
+    # Treat newline as a command separator outside quotes by keeping it out of whitespace
+    try:
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=";|&()\n")
+        lex.whitespace = " \t\r"
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        parse_ok = False
+        tokens = re.split(r"[\s;]+", cmd)
+
+    cur: list[str] = []
+    for tok in tokens:
+        if tok in (";", "&&", "||", "|", "|&", "&", "\n", "(", ")", "{", "}"):
+            if cur:
+                segments.append(cur)
+                cur = []
+        else:
+            # Strip stray grouping punctuation attached to tokens
+            cleaned = tok
+            if cleaned.startswith(("{", "(")) and len(cleaned) > 1 and not cleaned.startswith("$("):
+                cleaned = cleaned.lstrip("{(")
+            if cleaned.endswith(("}", ")")) and len(cleaned) > 1 and "$(" not in cleaned:
+                cleaned = cleaned.rstrip("})")
+            if cleaned:
+                cur.append(cleaned)
+    if cur:
+        segments.append(cur)
+
+    expanded: list[list[str]] = []
+    for seg in segments:
+        unwrapped, ok = unwrap_segment_checked(seg, _depth)
+        parse_ok = parse_ok and ok
+        expanded.extend(unwrapped)
+
+    # Extract and parse embedded $(...) and `...` subshells
+    for m in SUBSHELL_RE.finditer(cmd):
+        inner = m.group(1) or m.group(2) or ""
+        if inner.strip():
+            sub_segs, ok = split_shell_segments_checked(inner, _depth + 1)
+            parse_ok = parse_ok and ok
+            expanded.extend(sub_segs)
+
+    return expanded, parse_ok
+
+
+def split_shell_segments(cmd: str, _depth: int = 0) -> list[list[str]]:
+    segs, _ = split_shell_segments_checked(cmd, _depth)
+    return segs
+
+
+def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[list[str]], bool]:
+    """Strip env/command/sudo/timeout/xargs/VAR=val prefixes and unwrap sh -c / eval."""
+    i = 0
+    saw_exec_wrapper = False
+    while i < len(tokens):
+        t = tokens[i]
+        if "=" in t and not t.startswith("-") and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t):
+            i += 1
+            continue
+        if t in ("env", "command", "builtin", "nohup", "time", "exec"):
+            i += 1
+            while i < len(tokens) and (
+                tokens[i].startswith("-")
+                or ("=" in tokens[i] and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", tokens[i]))
+            ):
+                i += 1
+            continue
+        if t == "sudo":
+            i += 1
+            while i < len(tokens) and tokens[i].startswith("-"):
+                flag = tokens[i]
+                i += 1
+                if flag in ("-u", "-g", "-C", "-D", "-R", "-T", "-h", "-p", "-r", "-t") and i < len(tokens):
+                    i += 1
+            continue
+        if t == "nice":
+            i += 1
+            while i < len(tokens) and tokens[i].startswith("-"):
+                flag = tokens[i]
+                i += 1
+                if flag == "-n" and i < len(tokens):
+                    i += 1
+            continue
+        if t == "timeout":
+            i += 1
+            while i < len(tokens) and tokens[i].startswith("-"):
+                flag = tokens[i]
+                i += 1
+                if flag in ("-k", "-s", "--kill-after", "--signal") and i < len(tokens):
+                    i += 1
+            if i < len(tokens):
+                i += 1  # skip duration
+            continue
+        if t == "xargs":
+            saw_exec_wrapper = True
+            i += 1
+            while i < len(tokens) and tokens[i].startswith("-"):
+                flag = tokens[i]
+                i += 1
+                if flag in ("-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a") and i < len(tokens):
+                    i += 1
+            continue
+        if t == "eval":
+            rest = " ".join(tokens[i + 1 :]).strip()
+            if not rest:
+                return ([["eval"]], False)
+            sub, _ = split_shell_segments_checked(rest, _depth + 1)
+            return ([["eval"]] + sub, False)
+        break
+    core = tokens[i:]
+    if not core:
+        return ([["xargs"]], False) if saw_exec_wrapper else ([], True)
+    # Unwrap sh -c "..." / bash -c "..."
+    if os.path.basename(core[0]) in ("sh", "bash", "zsh") and len(core) >= 3:
+        for idx in range(1, len(core) - 1):
+            if core[idx] in ("-c", "-lc", "-ec", "-xc"):
+                sub, ok = split_shell_segments_checked(core[idx + 1], _depth + 1)
+                return ([core] + sub, ok)
+    prefix = [["xargs"]] if saw_exec_wrapper else []
+    return (prefix + [core], True)
+
+
+def unwrap_segment(tokens: list[str], _depth: int = 0) -> list[list[str]]:
+    segs, _ = unwrap_segment_checked(tokens, _depth)
+    return segs
+
+
+# The second reader (Spec 034). The first one, split_shell_segments_checked, takes line breaks, comments and heredocs for
+# something else than the shell does. It stays unchanged as the floor: evaluate_command gives the stricter decision of the
+# two, so a defect in the functions below can only add a question or a denial. Do not merge the two readers.
 
 
 def is_arithmetic(cmd: str, start: int) -> bool:
@@ -295,26 +435,20 @@ def logical_lines(cmd: str) -> tuple[list[tuple[str, list[str]]], bool]:
 
 
 def group_segments(tokens: list[str]) -> list[list[str]]:
-    """Group the tokens of one line into simple commands."""
-    segments: list[list[str]] = []
-    cur: list[str] = []
+    """Group the tokens of one line into simple commands. Any run of operators separates two commands."""
+    segments: list[list[str]] = [[]]
     for tok in tokens:
         if tok in ("{", "}") or (tok and not tok.strip(";|&()")):
-            if cur:
-                segments.append(cur)
-                cur = []
-        else:
-            # Strip stray grouping punctuation attached to tokens
-            cleaned = tok
-            if cleaned.startswith(("{", "(")) and len(cleaned) > 1 and not cleaned.startswith("$("):
-                cleaned = cleaned.lstrip("{(")
-            if cleaned.endswith(("}", ")")) and len(cleaned) > 1 and "$(" not in cleaned:
-                cleaned = cleaned.rstrip("})")
-            if cleaned:
-                cur.append(cleaned)
-    if cur:
-        segments.append(cur)
-    return segments
+            segments.append([])
+            continue
+        # Strip stray grouping punctuation attached to tokens
+        if tok.startswith(("{", "(")) and len(tok) > 1:
+            tok = tok.lstrip("{(")
+        if tok.endswith(("}", ")")) and len(tok) > 1 and "$(" not in tok:
+            tok = tok.rstrip("})")
+        if tok:
+            segments[-1].append(tok)
+    return [seg for seg in segments if seg]
 
 
 def loose_segments(text: str) -> list[list[str]]:
@@ -333,31 +467,31 @@ def loose_segments(text: str) -> list[list[str]]:
     return segments
 
 
-def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[str]], bool]:
+def read_lines(cmd: str, _depth: int = 0) -> tuple[list[list[str]], bool]:
     """Split a shell command into token lists, in order, and report whether all of it could be read."""
     expanded: list[list[str]] = []
 
     def expand(segments: list[list[str]]) -> bool:
         clean = True
         for seg in segments:
-            unwrapped, ok = unwrap_segment_checked(seg, _depth)
+            unwrapped, ok = unwrap_words(seg, _depth)
             expanded.extend(unwrapped)
             clean = clean and ok
         return clean
 
     def nest(inner: str) -> bool:
-        sub_segs, ok = split_shell_segments_checked(inner, _depth + 1)
+        sub_segs, ok = read_lines(inner, _depth + 1)
         expanded.extend(sub_segs)
         return ok
 
     if _depth > 6:
         expand(loose_segments(cmd))
         return expanded, False
-    lines, parse_ok = logical_lines(cmd)
-    last = len(lines) - 1
-    for number, (line, bodies) in enumerate(lines):
+    lines, closed = logical_lines(cmd)  # an open quote can only be in the last line
+    parse_ok = closed
+    for number, (line, bodies) in enumerate(lines, start=1):
         try:
-            if number == last and not parse_ok:
+            if number == len(lines) and not closed:
                 raise ValueError("No closing quotation")
             lex = shlex.shlex(line, posix=True, punctuation_chars=";|&()")
             lex.whitespace = " \t\r"
@@ -365,11 +499,10 @@ def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[s
             lex.commenters = ""
             segments = group_segments(list(lex))
         except ValueError:
-            # Check every piece, and the whole command as one
             parse_ok = False
-            segments = [*group_segments(re.split(r"[\s;]+", cmd)), *loose_segments(line)]
+            segments = loose_segments(line)
         parse_ok = expand(segments) and parse_ok
-        for body in bodies:  # here, because a later cd must not change the directory of the body
+        for body in bodies:
             parse_ok = nest(body) and parse_ok
 
     # Embedded $(...) and `...` subshells
@@ -379,11 +512,6 @@ def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[s
             parse_ok = nest(inner) and parse_ok
 
     return expanded, parse_ok
-
-
-def split_shell_segments(cmd: str, _depth: int = 0) -> list[list[str]]:
-    segs, _ = split_shell_segments_checked(cmd, _depth)
-    return segs
 
 
 def shell_command_strings(core: list[str]) -> list[str]:
@@ -406,7 +534,7 @@ def shell_command_strings(core: list[str]) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[list[str]], bool]:
+def unwrap_words(tokens: list[str], _depth: int = 0) -> tuple[list[list[str]], bool]:
     """Strip keywords and env/command/sudo/timeout/xargs/VAR=val prefixes, and unwrap sh -c / env -S / eval."""
     i = 0
     saw_exec_wrapper = False
@@ -431,50 +559,28 @@ def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[lis
                     # env splits only this value, which may start with options of env. The other arguments stay whole.
                     value, rest = (split[1], tokens[i + 1 :]) if split[1] else ("".join(tokens[i + 1 : i + 2]), tokens[i + 2 :])
                     text = " ".join(["env", value, *map(shlex.quote, rest)]) if value else ""
-                    sub, ok = split_shell_segments_checked(text, _depth + 1)
+                    sub, ok = read_lines(text, _depth + 1)
                     return ([["xargs"]] + sub, False) if saw_exec_wrapper else (sub, ok and bool(sub))
                 i += 2 if tokens[i] in value_flags else 1
             continue
-        if t == "sudo":
+        if t in ("sudo", "nice", "timeout", "xargs"):
+            saw_exec_wrapper = saw_exec_wrapper or t == "xargs"
+            value_flags = {
+                "sudo": ("-u", "-g", "-C", "-D", "-R", "-T", "-h", "-p", "-r", "-t"),
+                "nice": ("-n",),
+                "timeout": ("-k", "-s", "--kill-after", "--signal"),
+                "xargs": ("-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a"),
+            }[t]
             i += 1
             while i < len(tokens) and tokens[i].startswith("-"):
-                flag = tokens[i]
-                i += 1
-                if flag in ("-u", "-g", "-C", "-D", "-R", "-T", "-h", "-p", "-r", "-t") and i < len(tokens):
-                    i += 1
-            continue
-        if t == "nice":
-            i += 1
-            while i < len(tokens) and tokens[i].startswith("-"):
-                flag = tokens[i]
-                i += 1
-                if flag == "-n" and i < len(tokens):
-                    i += 1
-            continue
-        if t == "timeout":
-            i += 1
-            while i < len(tokens) and tokens[i].startswith("-"):
-                flag = tokens[i]
-                i += 1
-                if flag in ("-k", "-s", "--kill-after", "--signal") and i < len(tokens):
-                    i += 1
-            if i < len(tokens):
-                i += 1  # skip duration
-            continue
-        if t == "xargs":
-            saw_exec_wrapper = True
-            i += 1
-            while i < len(tokens) and tokens[i].startswith("-"):
-                flag = tokens[i]
-                i += 1
-                if flag in ("-I", "-n", "-P", "-L", "-d", "-E", "-s", "-a") and i < len(tokens):
-                    i += 1
+                i += 2 if tokens[i] in value_flags else 1
+            i += t == "timeout"  # its duration
             continue
         if t == "eval":
             rest = " ".join(tokens[i + 1 :]).strip()
             if not rest:
                 return ([["eval"]], False)
-            sub, _ = split_shell_segments_checked(rest, _depth + 1)
+            sub, _ = read_lines(rest, _depth + 1)
             return ([["eval"]] + sub, False)
         break
     core = tokens[i:]
@@ -482,15 +588,10 @@ def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[lis
         return ([["xargs"]], False) if saw_exec_wrapper else ([], True)
     # Unwrap sh -c "..." and the same for the other shells
     if os.path.basename(core[0]) in SHELLS and (texts := shell_command_strings(core)):
-        read = [split_shell_segments_checked(text, _depth + 1) for text in texts]
+        read = [read_lines(text, _depth + 1) for text in texts]
         return ([core] + [seg for sub, _ in read for seg in sub], all(ok for _, ok in read))
     prefix = [["xargs"]] if saw_exec_wrapper else []
     return (prefix + [core], True)
-
-
-def unwrap_segment(tokens: list[str], _depth: int = 0) -> list[list[str]]:
-    segs, _ = unwrap_segment_checked(tokens, _depth)
-    return segs
 
 
 def is_protected_path(path_str: str, base_dir: str = "") -> bool:
@@ -502,37 +603,6 @@ def is_protected_path(path_str: str, base_dir: str = "") -> bool:
         if any(p in joined for p in PROTECTED_PATHS):
             return True
     return False
-
-
-class VisitedDirectories:
-    """How much of each protected path the cd commands so far have named.
-
-    A cd in a subshell, a heredoc body or a 'sh -c' text does not move the commands after it, and the flat list of
-    segments does not show where such text ends. So any earlier cd may count or not. Whatever directory results, its
-    parts are parts of the cd arguments in the same order. One number per protected path is enough to know which of
-    its beginnings may be the current directory, so there is no list that could get too long.
-    """
-
-    def __init__(self) -> None:
-        self.named = [0] * len(PROTECTED_PATHS)
-
-    def add(self, dest: str) -> None:
-        for part in dest.replace("\\", "/").split("/"):
-            for i, path in enumerate(PROTECTED_PATHS):
-                wanted = path.split("/")
-                n = self.named[i]
-                if n < len(wanted) and (part.endswith(wanted[n]) if n == 0 else part == wanted[n]):
-                    self.named[i] += 1
-
-    def protects(self, path_str: str) -> bool:
-        """Return whether path_str may be protected, relative to one of the directories."""
-        norm = path_str.replace("\\", "/")
-        spellings = (norm, posixpath.normpath(norm))
-        for path, named in zip(PROTECTED_PATHS, self.named):
-            parts = path.split("/")
-            if any(s.startswith("/".join(parts[n:])) for n in range(1, named + 1) for s in spellings):
-                return True
-        return False
 
 
 def first_positional(seg: list[str], value_flags: set[str], start: int = 1) -> tuple[int, str]:
@@ -1097,9 +1167,8 @@ def claim_spec(file_path: str, cwd: str, session: str, agent: str) -> None:
         print(f"WARN: the spec owner was not recorded: {exc.__class__.__name__}", file=sys.stderr)
 
 
-def evaluate_command(cmd: str) -> tuple[str, str]:
-    """Return (decision, reason) for a shell command string."""
-    segments, parse_ok = split_shell_segments_checked(cmd)
+def check_commands(cmd: str, segments: list[list[str]], parse_ok: bool) -> tuple[str, str]:
+    """Return (decision, reason) for a shell command string that one of the two readers has split into segments."""
     has_interpreter = any(
         bool(s) and is_interpreter_prog(os.path.basename(s[0])) for s in segments
     )
@@ -1120,25 +1189,26 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
             if rx.search(cmd):
                 return ("deny", f"{code}: hard safety rule matched")
     ask_reason = ""
-    directories = VisitedDirectories()
-
-    def protected(path: str) -> bool:
-        return is_protected_path(path) or directories.protects(path)
+    current_dir = ""
 
     for seg in segments:
         if not seg:
             continue
         prog = os.path.basename(seg[0])
 
+        # Track working directory changes across segments (stacks relative cd)
+        if prog in ("cd", "pushd") and len(seg) >= 2:
+            dest = seg[1]
+            if dest.startswith(("/", "~")) or not current_dir:
+                current_dir = dest
+            else:
+                current_dir = f"{current_dir.rstrip('/')}/{dest}"
+            continue
+
         # Check shell output redirections targeting protected hook/settings files
         for target in extract_redirect_targets(seg):
-            if protected(target):
+            if is_protected_path(target, current_dir):
                 return ("deny", f"SELF_PROTECTION: redirecting output to protected path '{target}' is forbidden")
-
-        # Track working directory changes across segments
-        if prog in ("cd", "pushd") and len(seg) >= 2:
-            directories.add(first_positional(seg, set())[1] or seg[1])
-            continue
 
         # Ignore search/read tools inspecting flags in docs (e.g. grep -- --yolo)
         if prog in READ_ONLY_PROGS:
@@ -1146,12 +1216,12 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
 
         if prog == "sed":
             if any(a == "-i" or a.startswith("-i") or a == "--in-place" or a.startswith("--in-place=") for a in seg[1:]):
-                if any(protected(a) for a in seg[1:]):
+                if any(is_protected_path(a, current_dir) for a in seg[1:]):
                     return ("deny", "SELF_PROTECTION: mutating hook or settings file via sed -i/--in-place is forbidden")
             continue
 
         if prog in ("awk", "gawk", "mawk") and any(a == "-i" or a.startswith("-i") for a in seg[1:]):
-            if any(protected(a) for a in seg[1:]):
+            if any(is_protected_path(a, current_dir) for a in seg[1:]):
                 return ("deny", "SELF_PROTECTION: mutating hook or settings file via awk -i is forbidden")
 
         # 1. Forbidden agent flags
@@ -1178,14 +1248,14 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
 
         # 4. Self-protection against mutating hook or settings files via shell/interpreters
         if prog in ("rm", "mv", "cp", "tee", "chmod", "truncate", "dd") and any(
-            protected(a) for a in seg[1:]
+            is_protected_path(a, current_dir) for a in seg[1:]
         ):
             return ("deny", "SELF_PROTECTION: mutating hook or settings file is forbidden")
         if prog in ("perl", "ruby") and any(a.startswith("-i") or a.startswith("-pi") for a in seg[1:]):
-            if any(protected(a) for a in seg[1:]):
+            if any(is_protected_path(a, current_dir) for a in seg[1:]):
                 return ("deny", f"SELF_PROTECTION: mutating hook or settings file via {prog} -i is forbidden")
         if prog in ("python", "python3", "node") and any(a in ("-c", "-e") for a in seg[1:]):
-            if any(protected(a) for a in seg[1:]):
+            if any(is_protected_path(a, current_dir) for a in seg[1:]):
                 return ("deny", f"SELF_PROTECTION: mutating hook or settings file via {prog} inline code is forbidden")
 
         # 5. git push (handles git -c k=v -C repo push ...)
@@ -1214,23 +1284,55 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
     return ("allow", "")
 
 
+def check_first(cmd: str) -> tuple[str, str]:
+    """Decide with the first reader, the floor."""
+    segments, parse_ok = split_shell_segments_checked(cmd)
+    return check_commands(cmd, segments, parse_ok)
+
+
+def check_second(cmd: str) -> tuple[str, str]:
+    """Decide with the second reader. check_commands skips a cd before it looks at its redirections, so look here."""
+    segments, parse_ok = read_lines(cmd)
+    for seg in segments:
+        if os.path.basename(seg[0]) in ("cd", "pushd"):
+            for target in extract_redirect_targets(seg):
+                if is_protected_path(target):
+                    return ("deny", f"SELF_PROTECTION: redirecting output to protected path '{target}' is forbidden")
+    return check_commands(cmd, segments, parse_ok)
+
+
+def decide_after_error(cmd: str, exc: Exception) -> tuple[str, str]:
+    for rx, code in (*RAW_HARD_DENY_PATTERNS, *CLOUD_RAW_BACKSTOP_PATTERNS):
+        if rx.search(cmd):
+            return ("deny", f"{code}: hard safety rule matched")
+    return ("ask", f"HUMAN_AUTH_REQUIRED: the guard could not read this command ({exc.__class__.__name__})")
+
+
+def evaluate_command(cmd: str) -> tuple[str, str]:
+    """Return the stricter (decision, reason) of the two readers, and the one of the first reader when they are equal."""
+    result = ("allow", "")
+    for check in (check_first, check_second):
+        try:
+            found = check(cmd)
+        except Exception as exc:
+            found = decide_after_error(cmd, exc)
+        if STRICTNESS[found[0]] > STRICTNESS[result[0]]:
+            result = found
+        if result[0] == "deny":
+            break  # nothing is stricter, and an error or the time limit of the second reader must not change it
+    return result
+
+
 def stop_check(*_args: object) -> None:
     raise CheckTimeout
 
 
 def decide_command(cmd: str) -> tuple[str, str]:
-    """Evaluate cmd. When that fails or needs too long, ask the human instead of ending without a decision."""
+    """Evaluate cmd. When that needs too long, ask the human instead of ending without a decision."""
     previous = signal.signal(signal.SIGALRM, stop_check)
     signal.setitimer(signal.ITIMER_REAL, CHECK_SECONDS)
     try:
-        try:
-            result = evaluate_command(cmd)
-        except Exception as exc:
-            result = ("ask", f"HUMAN_AUTH_REQUIRED: the guard could not read this command ({exc.__class__.__name__})")
-            for rx, code in (*RAW_HARD_DENY_PATTERNS, *CLOUD_RAW_BACKSTOP_PATTERNS):
-                if rx.search(cmd):
-                    result = ("deny", f"{code}: hard safety rule matched")
-                    break
+        result = evaluate_command(cmd)
         signal.setitimer(signal.ITIMER_REAL, 0)  # inside the try: the signal may still arrive here
     except CheckTimeout:
         result = ("ask", f"HUMAN_AUTH_REQUIRED: the guard reached its time limit of {CHECK_SECONDS:g} s on this command")
