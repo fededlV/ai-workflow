@@ -63,6 +63,7 @@ FORMS = {
         "((echo a); cat <<EOF\ndon't\nEOF\n)\n@\necho 'x'",
         "".join(f"cat <<E{i}\n" for i in range(9)) + "@",
         "echo $'don\\'t'; @; echo 'x'", "echo $'don\\'t'\n@\necho 'x'",
+        *(f"echo $'don\\'t'; {shell} '@'" for shell in ("bash -c", "sh -euc", "/bin/bash -c -e")),
     ],
     "S34.2c": [
         "cat <<EOF\n@\nEOF", "cat > f <<'EOF'\nx\n\n@\nEOF", "bash <<EOF\nx\n\n@\nEOF", "cat <<EOF\nx\n\n@",
@@ -74,6 +75,9 @@ FORMS = {
     "S34.3b": [
         *(f"{prefix} @" for prefix in ("env -u FOO", "env --unset FOO", "env -C /tmp", "env --chdir /tmp", "exec -a name")),
         "env -S '@'", "env --split-string='@'",
+        # env splits only the value of -S, which may start with options of env. The arguments after it stay whole.
+        "env -S bash -c '@'", "env -S 'bash -c' '@'", "env -S 'A=1' bash -c '@'", "env --split-string='bash -euc' '@'",
+        "env -S '-u FOO' @", "env -S '-i' -S '@'", "echo a | xargs env -S bash -c '@'", "env -S " * 9 + "bash -c '@'",
         *(f"/usr/bin/{name} @" for name in ("env", "command", "nohup", "time", "sudo", "nice", "timeout 5", "xargs")),
     ],
     "S34.3c": [
@@ -85,6 +89,8 @@ FORMS = {
     ],
 }
 MESSAGE = "git commit -m \"$(cat <<'EOF'\n@\nEOF\n)\""
+# A guard that forgets directories after some number of them allows the last command.
+MANY = [[f"cd d{i}" for i in range(n)] for n in (7, 8, 9, 40, 2000)]
 SINGLE = {
     "S34.1a": [
         ("git pu\\\nsh origin main", ASK), ('git "pu\\\nsh" origin main', ASK), ("git\\\npush origin main", ALLOW),
@@ -104,6 +110,20 @@ SINGLE = {
         ("true\ncd .. echo x > hooks/pre-tool-guard.py", GATED["G4"][1]),
         ("cd hooks > hooks/pre-tool-guard.py", GATED["G4"][1]),
         ("cd /repo && rm pre-tool-guard.py", ALLOW),
+        *(
+            (sep.join([*many, *last]), GATED["G4"][1])
+            for many in MANY
+            for sep in (" && ", "\n")
+            for last in (
+                ("cd hooks", "rm pre-tool-guard.py"), ("cd ~/.config/ai-workflow/hooks", "rm pre-tool-guard.py"),
+                ("cd .gemini", "cd config", "echo x > hooks.json"), ("cd hooks/sub", "cd ..", "rm ./pre-tool-guard.py"),
+            )
+        ),
+        ("; ".join(f"(cd p{i} && make)" for i in range(9)) + "; cd ~/.claude && rm settings.json", GATED["G4"][1]),
+        ("cd hooks\n" + "\n".join(MANY[3]) + "\nrm pre-tool-guard.py", GATED["G4"][1]),
+        ("cd ~/.config/ai-workflow/hooks; rm -rf .", GATED["G4"][1]),
+        ("\n".join(MANY[3]) + "\nrm -rf dist && cp a.txt b.txt > log", ALLOW),
+        ("cd ~/.config/ai-workflow-worktrees/x/hooks && rm notes.txt", ALLOW),
     ],
     "S34.2a": [(f"true # {PUSH}", ALLOW)],
     "S34.2c": [

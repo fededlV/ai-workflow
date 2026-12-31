@@ -135,3 +135,38 @@
   - [x] The verification command of `T4` and the comparison of `S34.4d` exit `0` on the committed guard, and the output is saved for `audit-r3`.
 - **Verification Command:** the command of `T4`
 - **Status:** `[x] done`
+
+### `T11`: Fix the findings of `audit-r3` (tests and script)
+- **Covers Spec IDs:** `S34.1c`, `S34.2b`, `S34.3b`, `S34.4d`
+- **Dependencies:** `T10`
+- **Route:** `worker` *(protected path: tests and a script outside the repository)*
+- **Risk Tier:** `high (High-Risk Surface: hooks/**)`
+- **Target Modules / Files:** `tests/guard_multiline.py`, `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `specs/034-guard-multiline-commands/evidence/`, script
+- **Acceptance Criteria:**
+  - [x] Every finding of `audit-r3` has a case that fails on `4927375`.
+  - [x] In a clone, the script applies once, and the verification command of `T12` passes.
+  - [x] `evidence/combine_guards.py` finds no weaker decision in every combination of up to three wrappers and up to four `cd` commands, and it does find those of `4927375`.
+- **Verification Command:** the command of `T12`, in the clone
+- **Status:** `[x] done`
+
+### `T12`: Apply the script of `T11`
+- **Covers Spec IDs:** `S34.1c`, `S34.2b`, `S34.3b`, `S34.4d`
+- **Dependencies:** `T11`
+- **Route:** `human-only` (`hooks/pre-tool-guard.py` self-protection)
+- **Risk Tier:** `high (High-Risk Surface: hooks/**)`
+- **Target Modules / Files:** `hooks/pre-tool-guard.py`
+- **Acceptance Criteria:**
+  - [ ] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): track protected paths without a directory limit`.
+- **Verification Command:** the command of `T9`
+- **Status:** `[ ] pending`
+
+### `T13`: Repeat the offline regression
+- **Covers Spec IDs:** `S34.4a`, `S34.4d`
+- **Dependencies:** `T12`
+- **Route:** `worker`
+- **Risk Tier:** `medium`
+- **Target Modules / Files:** `specs/034-guard-multiline-commands/handoff.md`
+- **Acceptance Criteria:**
+  - [ ] The verification command of `T4`, the comparison of `S34.4d` and `evidence/combine_guards.py` exit `0` on the committed guard, and the output is saved for `audit-r4`.
+- **Verification Command:** the command of `T4`
+- **Status:** `[ ] blocked` (waits for `T12`)

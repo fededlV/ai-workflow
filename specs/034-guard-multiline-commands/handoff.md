@@ -2,7 +2,7 @@
 
 - **Spec:** `specs/034-guard-multiline-commands/spec.md`
 - **Tasks:** `specs/034-guard-multiline-commands/tasks.md`
-- **Current Phase:** `Verify`
+- **Current Phase:** `Build`
 - **Author Agent:** `claude`
 - **Created:** `2026-12-30`
 
@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T10`
-- **Pending Tasks:** the human decides how to continue after `audit-r3`, the third `FAIL`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Completed Tasks:** `T1`–`T11`
+- **Pending Tasks:** `T12` (human), then `T13` and `audit-r4`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -98,7 +98,16 @@
   1. (Blocking, and `security`) The list of directories grows as 2^n and drops new entries at 200. After eight relative `cd` commands, `cd` into `hooks` and the deletion of the guard go from `deny` to `allow`. Seven still give `deny`. The fix of `T9` added this.
   2. (Blocking) `env -S` with separate arguments loses their quotes, so `env -S bash -c '<G>'` goes from `ask` or `deny` to `allow`. The code before `T9` already joined them without quotes.
   3. (NonBlocking) An escaped quote in `$'...'` before `bash -c '<G>'` on one line gives `allow`, also on the baseline. It is not in the open forms of the ADR.
-  No fix is written. This was the third failed round, so another one needs `--force-round` from the human.
+
+- **Decision of the human (`2026-12-31`):** one more fix and a fourth audit with `--force-round`. If that audit fails too, the design and the scope of this spec are reviewed instead of patched again.
+- **`T12` script (from `T11`):** `/home/fede/.config/ai-workflow-worktrees/apply_guard_limits.py <checkout root>`, SHA-256 `7fb0be88f65f7308d0b65c3bcafac8a435e61a3e84754af9551067ffb8528ed2`. It covers all three findings of `audit-r3`:
+  1. The list of directories and its limit are gone. For each protected path the guard counts how many of its parts the `cd` commands have named in order. The parts of any directory that can result are among them, so nothing is forgotten.
+  2. `env -S` splits only its value and keeps the other arguments whole. The text is read as arguments of `env`, because `env -S '-u X' <G3>` had also gone from `ask` to `allow`; the audit did not report that form.
+  3. In text that cannot be read, and below six levels of nesting, the words after `sh -c` are also checked as a command.
+- **Checks of `T11` (`2026-12-31`), in a clone:** the script applied once and refused the second time. `test_hooks.sh` `25 passed`, `test_infra_pack.sh` `3 passed`, `test_smart_bootstrap.sh` `16 passed`, `test_e2e_fixtures.sh` `26 passed`, `test_devops_cloud_guardrails.sh` `6 passed` with a median latency of 73.5 ms. The comparison of `S34.4d`: 1,353 commands, 522 stricter, 6 weaker and accepted, 0 not accepted.
+  - `evidence/combine_guards.py`: 480,810 combinations of wrappers and `cd` commands, 0 weaker than the baseline. The guard of `4927375` has 18,538 weaker ones in the same list, so the script does find this kind of defect.
+  - `evidence/oracle_guards.py`, now with `env -S` and with many `cd` commands: seeds 11 and 12 against the baseline and seed 13 against `4927375`. Of 16,252 commands, 3,575 reached a gated command and none went from stopped to `allow`. The 34 that both guards allow use the two open forms already noted for `T8`.
+  - `evidence/fuzz_guards.py` against `4927375`, seed 21: 65,193 commands, 0 weaker.
 
 ### Parent Evidence (`2026-12-30`)
 

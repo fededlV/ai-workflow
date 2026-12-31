@@ -30,7 +30,9 @@ FRAGMENTS = [
     "((x<<2))", "(", ")", "{", "}", "if true", "then", "fi", "for i in 1", "do", "done", "echo $(true)", "echo `true`",
     "echo a\\'b", "echo $'a\\'b'", "x=1", "env A=1", "env -u B", "bash -c '", "bash -euc '", "sh -c \"", "'", "\"", "eval",
     "echo \"$(cat <<'EOF'", ")\"", "2>&1", "!", "echo ${a#b}", "echo a#b", "bash -c 'cd ..'", "exec -a n", "time",
+    "env -S", "env -S '-u B'", "env -S 'A=1'", "env -S bash -c '", "env -S 'bash -c' '",
 ]
+MOVES = ["cd sub", "cd ..", "cd hooks", "cd hooks/sub", "cd ../hooks", "(cd sub)", "cd ./hooks/..", "bash -c 'cd sub'"]
 SEPARATORS = [" ", " ", "\n", "\n", "\n", "\n", " && ", "; ", " | ", " &&\n", "\n\n", " \\\n", " || "]
 STUB = '#!/bin/sh\nprintf \'%s|%s|%s\\036\' "${0##*/}" "$PWD" "$*" >> "$ORACLE_LOG"\n'
 
@@ -85,6 +87,8 @@ def main():
             parts = [rng.choice(FRAGMENTS) for _ in range(rng.randint(1, 7))]
             parts.insert(rng.randint(0, len(parts)), rng.choice(GATED))
             command = parts[0] + "".join(rng.choice(SEPARATORS) + part for part in parts[1:])
+            if rng.random() < 0.3:  # many directories before the rest
+                command = "\n".join([*(rng.choice(MOVES) for _ in range(rng.randint(5, 30))), command])
             total += 1
             if reached(command, repo, stubs, log):
                 ran += 1
