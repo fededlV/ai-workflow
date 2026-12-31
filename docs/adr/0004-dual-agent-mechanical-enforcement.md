@@ -54,21 +54,27 @@ Implement a **4-layer defense-in-depth enforcement stack** backed by **shared, a
 
 - **Problem:** the guard read line breaks, comments and heredocs differently from the shell. Gated commands after `&&` and a line break, after a comment line or after a heredoc with an apostrophe got `allow`, also `git push` and the deletion of the guard.
 - **Purpose of the guard:** it stops an agent that makes a mistake or forgets a rule. It is not a sandbox against someone who hides a command on purpose.
-- **How the guard reads a command now** (`hooks/pre-tool-guard.py`):
+- **Decision:** the guard reads each command twice and gives the stricter decision (`deny` > `ask` > `allow`). Both readers live in `hooks/pre-tool-guard.py` and use the same checks (`check_commands`).
+  1. **The first reader** (`split_shell_segments_checked`) is the one from before this change, and so are the checks. Neither changed. It is the floor: a defect in the second reader can only add a question or a denial. The one weaker result that remains possible is the question after the time limit.
+  2. **The second reader** (`read_lines`) reads lines as the shell does. The two readers must not be merged.
+- **How the second reader works:**
   1. `logical_lines` reads the text once, character by character. It joins lines that end in a backslash, leaves out comments, and separates heredoc bodies. A quote in a body does not affect the text after it. A `<<` inside `((...))` starts no heredoc.
-  2. Each line is split into simple commands at every unquoted `;`, `|`, `&`, `(` and `)`. Heredoc bodies, `$(...)`, the text of `sh -c` and the text of `env -S` are read in the same way. A body is checked in the place of its line. A `cd` in a body or in a child shell does not move the commands after it, so any earlier `cd` may count or not. For each protected path the guard keeps how much of it the `cd` commands have named, in order, and a relative path that completes it is denied. This is one number per protected path, so no limit on the number of directories is needed. Only the value of `env -S` is split again; the arguments after it stay whole. Below six levels of nesting the text is only split into pieces, and none of it is left out.
-  3. Shell keywords and wrappers (`env`, `sudo`, `timeout` and similar, also with a path) are skipped to find the program.
-  4. When a quote is not closed, the guard checks each piece of the unreadable part, the words after `sh -c` in it, and also the whole command.
-  5. After an error, the guard denies if a raw pattern matches and asks the human otherwise. After 3 s it asks the human, because the hook timeout of 5 s would end it without a decision.
+  2. Each line is split into simple commands at every unquoted run of `;`, `|`, `&`, `(` and `)`. Heredoc bodies, `$(...)`, the text of `sh -c` and the value of `env -S` are read in the same way, and a body is checked in the place of its line. Below six levels of nesting the text is only split into pieces, and none of it is left out.
+  3. `unwrap_words` skips shell keywords and wrappers (`env`, `sudo`, `timeout` and similar, also with a path) to find the program.
+  4. When a quote is not closed, each piece of the unreadable part is checked, and the words after `sh -c` in it.
+  5. A redirection to a protected path on a `cd` command is denied, because the checks skip `cd`.
+- **Errors and time:** after an error in one reader, the guard denies if a raw pattern matches or the other reader denies, and asks the human otherwise. After 3 s it asks the human, because the hook timeout of 5 s would end it without a decision. A denial of the first reader ends the check, so the second one cannot change it.
 - **Forms that stay open** (`allow` for some gated commands):
   - `stdbuf` or `setsid` before `git push`; `sudo --user <name>`; `xargs --max-args <n>`; `su -c`; `find -exec`.
   - Grouped or rare options: `env -iu <name>`, `env -iS`, `env -iC`, `env -a <name>`, `exec -ca <name>`.
   - `env -C <directory>` before a command that names a protected file relative to that directory.
+  - A `cd` into a protected directory that is not the last `cd` of the command, or that is reached with `cd ..`; and a `cd` in a heredoc body or a child shell, which counts for the commands after it. A redirection on a `cd` command is compared as it is written, as in `cd hooks; cd . > pre-tool-guard.py`.
   - A redirection with `>|` or `>&` to a protected path, a quoted operator as an argument (`rm ';' <protected path>`), an option after `2>&1`, and a redirection before the command (`2>&1 git push`).
+  - A value with a space in a part of the command that cannot be read, as in `git -C "/a b" push` on the line of an open quote.
   - `bash` that finds a gated program by its name as a script, as in `bash <<EOF git push`.
   - A `#` after a space in quotes that are nested in `"$(...)"`, as in `echo "$(echo "a # b")"; <command>`.
   - A command inside double quotes in a `$(...)` that contains another `$(...)` or any parentheses, such as a heredoc with a message like `fix(hooks): x`.
   - A command between two `git commit -m "$(cat <<'EOF' ...)"` whose messages have one unpaired `"` each.
   - Aliases, variables that hold a command, and scripts written to a file and then run.
-- **Alternatives rejected:** a full shell parser, because the guard would need a dependency; and more raw patterns over the whole text, because they also match quoted text and are slow on long lines.
-- **Tradeoff:** text in a heredoc that looks like a gated command is checked, also after an empty line. Agents write such files with the file tool instead. A command that visits a protected directory and later changes a file with a protected name in another directory is denied too, also when its `cd` commands name the parts of the protected path with other directories between them.
+- **Alternatives rejected:** a new reader in place of the first one, which was the first design of `specs/034`: four audits each found commands that it let through and the old one stopped, and tests cannot prove that there are no others; a full shell parser, because the guard would need a dependency; and more raw patterns over the whole text, because they also match quoted text and are slow on long lines.
+- **Tradeoff:** text in a heredoc that looks like a gated command is checked, also after an empty line. Agents write such files with the file tool instead. The splitting of commands exists twice, and a short command needs about 0.1 ms more. Commands of 200,000 characters may reach the time limit and ask. The false denials of the first reader stay, such as the one for `if grep -q -- --yolo f`.

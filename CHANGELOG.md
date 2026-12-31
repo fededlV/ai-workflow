@@ -50,7 +50,7 @@ All notable changes to `ai-workflow` are documented in this file following [Keep
 
 ### Fixed
 - **Multi-line commands in the tool guard (`specs/034`):**
-  - `hooks/pre-tool-guard.py` reads joined lines, comments, heredocs and unclosed quotes as the shell does. Gated commands get the same decision on one line and over several lines, after shell keywords, and behind `env -u`, `env -S`, `exec -a`, `sh -euc` and wrappers with a path.
+  - `hooks/pre-tool-guard.py` has a second reader, which reads joined lines, comments, heredocs and unclosed quotes as the shell does. The first reader stays unchanged, and the stricter decision of the two wins, so no decision gets weaker. Gated commands get the same decision on one line and over several lines, after shell keywords, and behind `env -u`, `env -S`, `exec -a`, `sh -euc` and wrappers with a path.
   - The guard asks the human after an error, or after 3 s, instead of ending without a decision.
   - A review report has one `REVIEW_VERDICT:` line also when a reviewer writes the marker with more colons.
 - **Gemini reviews that ended without a verdict (`specs/030`):** `agy` cancels a headless run when the reviewer requests something that is neither allowed nor denied. `ai-delegate` now denies MCP calls and everything in `.git` except the granted files, so such a request returns an error and the review continues. `--deny-read <path>` withholds one more file, and the runner uses it when there is no blast-radius file. `reviewer/adversarial-diff-review` is now `v6`, and `compat --live` fails when `agy` stops returning these denials.
