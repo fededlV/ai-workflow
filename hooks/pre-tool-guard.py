@@ -7,6 +7,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shlex
 import signal
@@ -183,6 +184,7 @@ SUBSHELL_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
 HEREDOC_RE = re.compile(r"""<<(-?)[ \t]*((?:\\.|'[^'\n]*'|"[^"\n]*"|[^\s;|&()<>'"\\])+)""")
 SHELL_KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "coproc"}
 SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish")
+MAX_DIRECTORIES = 200
 CHECK_SECONDS = 3.0  # the hook timeout is 5 s, and a guard that is stopped from outside gives no decision
 
 
@@ -417,7 +419,8 @@ def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[lis
             ):
                 split = re.match(r"(?:-S|--split-string)=?(.*)", tokens[i], re.DOTALL) if t == "env" else None
                 if split:
-                    return split_shell_segments_checked(" ".join([split[1], *tokens[i + 1 :]]), _depth + 1)
+                    sub, ok = split_shell_segments_checked(" ".join([split[1], *tokens[i + 1 :]]), _depth + 1)
+                    return ([["xargs"]] + sub, False) if saw_exec_wrapper else (sub, ok and bool(sub))
                 i += 2 if tokens[i] in value_flags else 1
             continue
         if t == "sudo":
@@ -487,6 +490,19 @@ def is_protected_path(path_str: str, base_dir: str = "") -> bool:
         if any(p in joined for p in PROTECTED_PATHS):
             return True
     return False
+
+
+def add_directory(directories: list[str], dest: str) -> None:
+    """Record where 'cd dest' may lead from any directory of the command so far.
+
+    A cd in a subshell, a heredoc body or a 'sh -c' text does not move the commands after it, and the flat list of
+    segments does not show where such text ends. So no directory is forgotten, and paths are checked against all.
+    """
+    bases = [""] if dest.startswith(("/", "~")) else [*reversed(directories), ""]
+    for base in bases:
+        path = posixpath.normpath(posixpath.join(base, dest))
+        if path not in directories and len(directories) < MAX_DIRECTORIES:
+            directories.append(path)
 
 
 def first_positional(seg: list[str], value_flags: set[str], start: int = 1) -> tuple[int, str]:
@@ -1074,26 +1090,25 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
             if rx.search(cmd):
                 return ("deny", f"{code}: hard safety rule matched")
     ask_reason = ""
-    current_dir = ""
+    directories: list[str] = []
+
+    def protected(path: str) -> bool:
+        return is_protected_path(path) or any(is_protected_path(path, base) for base in directories)
 
     for seg in segments:
         if not seg:
             continue
         prog = os.path.basename(seg[0])
 
-        # Track working directory changes across segments (stacks relative cd)
-        if prog in ("cd", "pushd") and len(seg) >= 2:
-            dest = seg[1]
-            if dest.startswith(("/", "~")) or not current_dir:
-                current_dir = dest
-            else:
-                current_dir = f"{current_dir.rstrip('/')}/{dest}"
-            continue
-
         # Check shell output redirections targeting protected hook/settings files
         for target in extract_redirect_targets(seg):
-            if is_protected_path(target, current_dir):
+            if protected(target):
                 return ("deny", f"SELF_PROTECTION: redirecting output to protected path '{target}' is forbidden")
+
+        # Track working directory changes across segments
+        if prog in ("cd", "pushd") and len(seg) >= 2:
+            add_directory(directories, first_positional(seg, set())[1] or seg[1])
+            continue
 
         # Ignore search/read tools inspecting flags in docs (e.g. grep -- --yolo)
         if prog in READ_ONLY_PROGS:
@@ -1101,12 +1116,12 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
 
         if prog == "sed":
             if any(a == "-i" or a.startswith("-i") or a == "--in-place" or a.startswith("--in-place=") for a in seg[1:]):
-                if any(is_protected_path(a, current_dir) for a in seg[1:]):
+                if any(protected(a) for a in seg[1:]):
                     return ("deny", "SELF_PROTECTION: mutating hook or settings file via sed -i/--in-place is forbidden")
             continue
 
         if prog in ("awk", "gawk", "mawk") and any(a == "-i" or a.startswith("-i") for a in seg[1:]):
-            if any(is_protected_path(a, current_dir) for a in seg[1:]):
+            if any(protected(a) for a in seg[1:]):
                 return ("deny", "SELF_PROTECTION: mutating hook or settings file via awk -i is forbidden")
 
         # 1. Forbidden agent flags
@@ -1133,14 +1148,14 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
 
         # 4. Self-protection against mutating hook or settings files via shell/interpreters
         if prog in ("rm", "mv", "cp", "tee", "chmod", "truncate", "dd") and any(
-            is_protected_path(a, current_dir) for a in seg[1:]
+            protected(a) for a in seg[1:]
         ):
             return ("deny", "SELF_PROTECTION: mutating hook or settings file is forbidden")
         if prog in ("perl", "ruby") and any(a.startswith("-i") or a.startswith("-pi") for a in seg[1:]):
-            if any(is_protected_path(a, current_dir) for a in seg[1:]):
+            if any(protected(a) for a in seg[1:]):
                 return ("deny", f"SELF_PROTECTION: mutating hook or settings file via {prog} -i is forbidden")
         if prog in ("python", "python3", "node") and any(a in ("-c", "-e") for a in seg[1:]):
-            if any(is_protected_path(a, current_dir) for a in seg[1:]):
+            if any(protected(a) for a in seg[1:]):
                 return ("deny", f"SELF_PROTECTION: mutating hook or settings file via {prog} inline code is forbidden")
 
         # 5. git push (handles git -c k=v -C repo push ...)
