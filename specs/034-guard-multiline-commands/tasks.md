@@ -196,10 +196,10 @@
 - **Risk Tier:** `high (High-Risk Surface: hooks/**)`
 - **Target Modules / Files:** `hooks/pre-tool-guard.py`
 - **Acceptance Criteria:**
-  - [ ] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): keep the first reader and take the stricter decision`. The review suites are part of the verification, because the review runner calls the guard.
-  - [ ] If the verification fails, the human runs `git restore hooks/pre-tool-guard.py`, and the work goes back to `T14`.
+  - [x] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): keep the first reader and take the stricter decision`. The review suites are part of the verification, because the review runner calls the guard.
+  - [x] (Not needed) If the verification fails, the human runs `git restore hooks/pre-tool-guard.py`, and the work goes back to `T14`.
 - **Verification Command:** the command of `T3`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T16`: Documentation and offline regression
 - **Covers Spec IDs:** `S34.4a`, `S34.4d`, `S34.6a`
@@ -208,7 +208,7 @@
 - **Risk Tier:** `medium`
 - **Target Modules / Files:** `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `docs/enforcement-matrix.md`, `CHANGELOG.md`, `specs/034-guard-multiline-commands/handoff.md`
 - **Acceptance Criteria:**
-  - [ ] The ADR amendment, the matrix and the changelog describe the second design (`S34.6a`).
-  - [ ] The verification command of `T4` and every script of `S34.4d` exit `0` on the committed guard, and the output is saved for the next audit. A run that fails is recorded with its cause before it is repeated.
+  - [x] The ADR amendment, the matrix and the changelog describe the second design (`S34.6a`).
+  - [x] The verification command of `T4` and every script of `S34.4d` exit `0` on the committed guard, and the output is saved for the next audit. A run that fails is recorded with its cause before it is repeated.
 - **Verification Command:** the command of `T4`
-- **Status:** `[ ] blocked` (waits for `T15`)
+- **Status:** `[x] done`

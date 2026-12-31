@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved` (second design, `2026-12-31`)
-- **Completed Tasks:** `T1`–`T14`
-- **Pending Tasks:** `T15` (human), then `T16` and `audit-r5`, which needs `--force-round` from the human. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Completed Tasks:** `T1`–`T16`
+- **Pending Tasks:** `audit-r5`, which needs `--force-round` from the human. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -161,6 +161,8 @@
   - The suites of `T3`: `test_infra_pack.sh` `3 passed`, `test_smart_bootstrap.sh` `16 passed`, `test_e2e_fixtures.sh` `26 passed`, `test_review_runner.sh` `99 passed`, `test_review_specialists.sh` `45 passed`, `test_review_gate.sh` `140 passed`, `test_hooks.sh` `26 passed`, `test_devops_cloud_guardrails.sh` `6 passed`, with a median latency of 54.8 ms.
   - Eleven cases of the table fail on `d789770`. Besides those that `T14` names, two are a quoted path with a space after an unreadable line, and one records the open form of a relative target on `cd`.
 - **`S34.4e` with two readers (`2026-12-31`), in seconds, up to four at a time:** heredoc of short lines 2.26; `<<A` 0.83; heredoc inside heredoc 0.95; comment lines 1.19; lines that only `shlex` rejects 1.82. These reach the time limit and ask after 3.1: open quote with separators, open quote with line breaks, `$(`, backticks, empty lines, and the tool name repeated.
+
+- **`T15` and `T16` (`2026-12-31`):** the human applied and committed the guard in `09e584a`; the file is identical to the output of the script in the clone. The documentation follows in `d899d56`. At that commit all of these exit `0`: the regression, with 34 suites and `verify_budgets.py`, each in a throwaway `HOME`, and a median latency of 56.1 ms; and every script of `S34.4d`, with the same numbers as in `T14` and 0 weaker decisions. No run had to be repeated.
 
 - **Phase (`2026-12-31`):** `ai-workflow spec phase` has no way back from `Verify` or `Build` to `Challenge`, so the header says `Build` while `spec.md` is a `Draft`. `T14` does not start before a `READY` challenge of the present text and `Status: Approved` by the human. The missing transition is a follow-up for the tool.
 
