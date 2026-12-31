@@ -132,6 +132,16 @@
   The 12 further differences of variant B are combinations of several `cd` commands that the Baseline Commit allows too. Variant B was chosen: the counters caused or continued the findings of `audit-r2` to `audit-r4` about directories, and with the first reader as a floor they are not needed.
   Times for 200,000 characters, first reader + second reader: backticks 1.73 s + 2.01 s; open quote with line breaks 0.81 s + 1.01 s; `$(` 0.88 s + 0.93 s; empty lines 0.73 s + 1.30 s.
 
+- **`challenge-r6` (`claude`, `2026-12-31`): `READY`** (0 Blocking, 3 Important, 5 Minor and a list of unverified claims). All were accepted. The Important ones change criteria, so the challenge runs again:
+  1. The checks of the second reader were not defined: section 1, `S34.1c`, `R6`. A third prototype (variant C) sends the commands of the new reader through the checks of the Baseline Commit and adds one check of redirections on `cd`. It gives the same 13 differences as variant B, so the checks exist only once.
+  2. The scripts did not compare every random command, and the inputs of the audits were not in a file: `S34.4d` part 2, `T14`.
+  3. A comparison that ignores names could accept a first reader that calls the second one: `S34.4d` part 1, `T14`.
+  4. (Minor) A `deny` of the first reader when the second one fails: `S34.4e`, `T14`.
+  5. (Minor) Which new cases fail on `d789770`: `T14`.
+  6. (Minor) Rollback in one step: section 5.
+  7. (Minor) Each further audit needs `--force-round` from the human: exit criterion in `tasks.md`.
+  8. (Minor) Review suites in the verification of `T14` and `T15`: they use the command of `T3`.
+
 - **Phase (`2026-12-31`):** `ai-workflow spec phase` has no way back from `Verify` or `Build` to `Challenge`, so the header says `Build` while `spec.md` is a `Draft`. `T14` does not start before a `READY` challenge of the present text and `Status: Approved` by the human. The missing transition is a follow-up for the tool.
 
 ### Parent Evidence (`2026-12-30`)
@@ -208,6 +218,7 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | audit-r3 | claude | opus | 07e4f7ab-6ba8-4282-b5b9-ad8a5c0cb73b | - | 2026-12-31 |
 | audit-r4-security | claude | opus | 2ee85325-30a0-42df-8db5-3fc9a4ce21b0 | - | 2026-12-31 |
 | audit-r4 | claude | opus | 9cf82d54-09d9-4433-9570-0b547b2464a9 | - | 2026-12-31 |
+| challenge-r6 | claude | sonnet | c4b7599f-6655-4e26-ab71-5f2ef069081e | - | 2026-12-31 |
 
 ---
 
@@ -228,6 +239,7 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | audit-r3 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
 | audit-r4-security | reviewer/security-audit@v2 | - | opus | - | FAIL |
 | audit-r4 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
+| challenge-r6 | architect/spec-challenge@v4 | - | sonnet | - | READY |
 
 ---
 
