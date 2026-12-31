@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T11`
-- **Pending Tasks:** `T12` (human), then `T13` and `audit-r4`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Completed Tasks:** `T1`–`T13`
+- **Pending Tasks:** `audit-r4`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -108,6 +108,9 @@
   - `evidence/combine_guards.py`: 480,810 combinations of wrappers and `cd` commands, 0 weaker than the baseline. The guard of `4927375` has 18,538 weaker ones in the same list, so the script does find this kind of defect.
   - `evidence/oracle_guards.py`, now with `env -S` and with many `cd` commands: seeds 11 and 12 against the baseline and seed 13 against `4927375`. Of 16,252 commands, 3,575 reached a gated command and none went from stopped to `allow`. The 34 that both guards allow use the two open forms already noted for `T8`.
   - `evidence/fuzz_guards.py` against `4927375`, seed 21: 65,193 commands, 0 weaker.
+
+- **`T12` and `T13` (`2026-12-31`):** the human applied and committed the fix in `d789770`; the file is identical to the output of the script in the clone. The regression at that commit exits `0`: 34 suites and `verify_budgets.py`, each in a throwaway `HOME`; the median latency of the hook is 70.4 ms. The comparison of `S34.4d` exits `0`: 1,353 commands, 522 stricter, 6 weaker and accepted, 0 not accepted. `evidence/combine_guards.py` exits `0`: 480,810 commands, 0 weaker.
+  - The first run of the regression failed in `test_packs_upgrade.sh`, `S7.3(a)`, and stopped before the last two suites. The expected text was in the output. That test pipes `printf` into `grep -q` with `pipefail`, and `grep` may close the pipe first, which gives status 141. The same line failed 70 times in 30,000 runs under load. The test is older than this spec and does not use the guard. Fixing this pattern in the test suites is a separate change.
 
 ### Parent Evidence (`2026-12-30`)
 

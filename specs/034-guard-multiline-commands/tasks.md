@@ -156,9 +156,9 @@
 - **Risk Tier:** `high (High-Risk Surface: hooks/**)`
 - **Target Modules / Files:** `hooks/pre-tool-guard.py`
 - **Acceptance Criteria:**
-  - [ ] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): track protected paths without a directory limit`.
+  - [x] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): track protected paths without a directory limit`.
 - **Verification Command:** the command of `T9`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T13`: Repeat the offline regression
 - **Covers Spec IDs:** `S34.4a`, `S34.4d`
@@ -167,6 +167,6 @@
 - **Risk Tier:** `medium`
 - **Target Modules / Files:** `specs/034-guard-multiline-commands/handoff.md`
 - **Acceptance Criteria:**
-  - [ ] The verification command of `T4`, the comparison of `S34.4d` and `evidence/combine_guards.py` exit `0` on the committed guard, and the output is saved for `audit-r4`.
+  - [x] The verification command of `T4`, the comparison of `S34.4d` and `evidence/combine_guards.py` exit `0` on the committed guard, and the output is saved for `audit-r4`.
 - **Verification Command:** the command of `T4`
-- **Status:** `[ ] blocked` (waits for `T12`)
+- **Status:** `[x] done`
