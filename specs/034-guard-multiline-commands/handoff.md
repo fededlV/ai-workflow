@@ -12,7 +12,7 @@
 
 - **Spec Status:** `Approved` (second design, `2026-12-31`)
 - **Completed Tasks:** `T1`–`T16`
-- **Pending Tasks:** `audit-r5`, which needs `--force-round` from the human. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Pending Tasks:** the human confirms the same-vendor audit; then `Complete`, the merge, and `bash tests/run_all.sh` on `main` by the human. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -164,6 +164,11 @@
 
 - **`T15` and `T16` (`2026-12-31`):** the human applied and committed the guard in `09e584a`; the file is identical to the output of the script in the clone. The documentation follows in `d899d56`. At that commit all of these exit `0`: the regression, with 34 suites and `verify_budgets.py`, each in a throwaway `HOME`, and a median latency of 56.1 ms; and every script of `S34.4d`, with the same numbers as in `T14` and 0 weaker decisions. No run had to be repeated.
 
+- **`audit-r5` (`claude`, `2026-12-31`, forced by the human): `PASS`** (every criterion met, 0 Blocking, 2 NonBlocking; `security` has no findings). Both findings were confirmed. They are open forms, which the Baseline Commit allows too. The ADR does not change now, because that would make the receipt of the audit stale. They are a follow-up after the merge:
+  1. A gated command in `{ ...; }` on a line that `shlex` rejects.
+  2. A command string in ANSI-C quotes, as in `bash -c $'...'`.
+- **Other follow-ups:** `printf` piped into `grep -q` with `pipefail` makes several test suites unstable under load (see `T13`); and `ai-workflow spec phase` has no way back to `Challenge`.
+
 - **Phase (`2026-12-31`):** `ai-workflow spec phase` has no way back from `Verify` or `Build` to `Challenge`, so the header says `Build` while `spec.md` is a `Draft`. `T14` does not start before a `READY` challenge of the present text and `Status: Approved` by the human. The missing transition is a follow-up for the tool.
 
 ### Parent Evidence (`2026-12-30`)
@@ -242,6 +247,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | audit-r4 | claude | opus | 9cf82d54-09d9-4433-9570-0b547b2464a9 | - | 2026-12-31 |
 | challenge-r6 | claude | sonnet | c4b7599f-6655-4e26-ab71-5f2ef069081e | - | 2026-12-31 |
 | challenge-r7 | claude | sonnet | 86bd05b7-4fa3-4e56-ad85-7a8858496fbf | - | 2026-12-31 |
+| audit-r5-security | claude | opus | d2a3e114-e169-4c83-af25-18e983116dfa | - | 2026-12-31 |
+| audit-r5 | claude | opus | 5bfb7bcb-f4e6-495c-a91d-51b9d5748d8f | - | 2026-12-31 |
 
 ---
 
@@ -264,6 +271,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | audit-r4 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
 | challenge-r6 | architect/spec-challenge@v4 | - | sonnet | - | READY |
 | challenge-r7 | architect/spec-challenge@v4 | - | sonnet | - | READY |
+| audit-r5-security | reviewer/security-audit@v2 | - | opus | - | PASS |
+| audit-r5 | reviewer/adversarial-diff-review@v7 | - | opus | - | PASS |
 
 ---
 
