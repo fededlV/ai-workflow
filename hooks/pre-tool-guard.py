@@ -184,7 +184,6 @@ SUBSHELL_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
 HEREDOC_RE = re.compile(r"""<<(-?)[ \t]*((?:\\.|'[^'\n]*'|"[^"\n]*"|[^\s;|&()<>'"\\])+)""")
 SHELL_KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "coproc"}
 SHELLS = ("sh", "bash", "zsh", "dash", "ksh", "fish")
-MAX_DIRECTORIES = 200
 CHECK_SECONDS = 3.0  # the hook timeout is 5 s, and a guard that is stopped from outside gives no decision
 
 
@@ -320,8 +319,18 @@ def group_segments(tokens: list[str]) -> list[list[str]]:
 
 def loose_segments(text: str) -> list[list[str]]:
     """Split text at every operator and line break, for text whose quotes cannot be trusted."""
-    pieces = ([raw.strip("'\"") for raw in piece.split()] for piece in re.split(r"[;|&()\n]", text))
-    return [words for words in ([word for word in piece if word] for piece in pieces) if words]
+    segments: list[list[str]] = []
+    for piece in re.split(r"[;|&()\n]", text):
+        words = [word for word in (raw.strip("'\"") for raw in piece.split()) if word]
+        if words:
+            segments.append(words)
+        # The text of 'sh -c' is split here too, so check the words after -c as a command of their own
+        shell = next((i for i, word in enumerate(words) if os.path.basename(word) in SHELLS), len(words))
+        inline = next((i for i in range(shell + 1, len(words)) if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", words[i])), len(words))
+        start = next((i for i in range(inline + 1, len(words)) if words[i][0] not in "-+"), len(words))
+        if words[start:]:
+            segments.append(words[start:])
+    return segments
 
 
 def split_shell_segments_checked(cmd: str, _depth: int = 0) -> tuple[list[list[str]], bool]:
@@ -419,7 +428,10 @@ def unwrap_segment_checked(tokens: list[str], _depth: int = 0) -> tuple[list[lis
             ):
                 split = re.match(r"(?:-S|--split-string)=?(.*)", tokens[i], re.DOTALL) if t == "env" else None
                 if split:
-                    sub, ok = split_shell_segments_checked(" ".join([split[1], *tokens[i + 1 :]]), _depth + 1)
+                    # env splits only this value, which may start with options of env. The other arguments stay whole.
+                    value, rest = (split[1], tokens[i + 1 :]) if split[1] else ("".join(tokens[i + 1 : i + 2]), tokens[i + 2 :])
+                    text = " ".join(["env", value, *map(shlex.quote, rest)]) if value else ""
+                    sub, ok = split_shell_segments_checked(text, _depth + 1)
                     return ([["xargs"]] + sub, False) if saw_exec_wrapper else (sub, ok and bool(sub))
                 i += 2 if tokens[i] in value_flags else 1
             continue
@@ -492,17 +504,35 @@ def is_protected_path(path_str: str, base_dir: str = "") -> bool:
     return False
 
 
-def add_directory(directories: list[str], dest: str) -> None:
-    """Record where 'cd dest' may lead from any directory of the command so far.
+class VisitedDirectories:
+    """How much of each protected path the cd commands so far have named.
 
     A cd in a subshell, a heredoc body or a 'sh -c' text does not move the commands after it, and the flat list of
-    segments does not show where such text ends. So no directory is forgotten, and paths are checked against all.
+    segments does not show where such text ends. So any earlier cd may count or not. Whatever directory results, its
+    parts are parts of the cd arguments in the same order. One number per protected path is enough to know which of
+    its beginnings may be the current directory, so there is no list that could get too long.
     """
-    bases = [""] if dest.startswith(("/", "~")) else [*reversed(directories), ""]
-    for base in bases:
-        path = posixpath.normpath(posixpath.join(base, dest))
-        if path not in directories and len(directories) < MAX_DIRECTORIES:
-            directories.append(path)
+
+    def __init__(self) -> None:
+        self.named = [0] * len(PROTECTED_PATHS)
+
+    def add(self, dest: str) -> None:
+        for part in dest.replace("\\", "/").split("/"):
+            for i, path in enumerate(PROTECTED_PATHS):
+                wanted = path.split("/")
+                n = self.named[i]
+                if n < len(wanted) and (part.endswith(wanted[n]) if n == 0 else part == wanted[n]):
+                    self.named[i] += 1
+
+    def protects(self, path_str: str) -> bool:
+        """Return whether path_str may be protected, relative to one of the directories."""
+        norm = path_str.replace("\\", "/")
+        spellings = (norm, posixpath.normpath(norm))
+        for path, named in zip(PROTECTED_PATHS, self.named):
+            parts = path.split("/")
+            if any(s.startswith("/".join(parts[n:])) for n in range(1, named + 1) for s in spellings):
+                return True
+        return False
 
 
 def first_positional(seg: list[str], value_flags: set[str], start: int = 1) -> tuple[int, str]:
@@ -1090,10 +1120,10 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
             if rx.search(cmd):
                 return ("deny", f"{code}: hard safety rule matched")
     ask_reason = ""
-    directories: list[str] = []
+    directories = VisitedDirectories()
 
     def protected(path: str) -> bool:
-        return is_protected_path(path) or any(is_protected_path(path, base) for base in directories)
+        return is_protected_path(path) or directories.protects(path)
 
     for seg in segments:
         if not seg:
@@ -1107,7 +1137,7 @@ def evaluate_command(cmd: str) -> tuple[str, str]:
 
         # Track working directory changes across segments
         if prog in ("cd", "pushd") and len(seg) >= 2:
-            add_directory(directories, first_positional(seg, set())[1] or seg[1])
+            directories.add(first_positional(seg, set())[1] or seg[1])
             continue
 
         # Ignore search/read tools inspecting flags in docs (e.g. grep -- --yolo)
