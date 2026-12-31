@@ -11,8 +11,8 @@
 ## 1. Handoff Status
 
 - **Spec Status:** `Approved`
-- **Completed Tasks:** `T1`–`T8`
-- **Pending Tasks:** `T9` (human), then `T10` and `audit-r3`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Completed Tasks:** `T1`–`T10`
+- **Pending Tasks:** `audit-r3`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -91,6 +91,8 @@
 - **`T9` script (from `T8`):** `/home/fede/.config/ai-workflow-worktrees/apply_guard_dirs.py <checkout root>`, SHA-256 `fa47bdea5fc0a41cbc153613f809f8b2158a93556bd74e9f4d3462b5beeeb0c7`. In a clone it applied once and refused the second time. There, `test_hooks.sh` `25 passed`, `test_infra_pack.sh` `3 passed`, `test_smart_bootstrap.sh` `16 passed`, `test_e2e_fixtures.sh` `26 passed`, `test_devops_cloud_guardrails.sh` exit `0`. The comparison of `S34.4d`: 1,242 commands, 486 stricter, 6 weaker and accepted, 0 not accepted.
 - **Comparison with bash (`evidence/oracle_guards.py <baseline>.py <new>.py <seed>`, `2026-12-30`):** bash runs random commands in a temporary directory, where the gated programs are stubs. With seeds 1 to 3, 33,656 commands ran and 8,597 reached a gated command. None of these went from stopped to `allow`; 1,071 went from `allow` to stopped; 60 are allowed by both guards. The 36 that the script prints use two open forms of the ADR: a redirection before the command, and `bash` with the name of a gated program as its script. The programs of `G5` and `G6` are not in this comparison.
 - **Accepted:** `eval` with a redirection or with `bash -x` before a gated command, split by a joined line, goes from `ask` to `allow`. The same command on one line is `allow` on the baseline, which is the reference of `S34.4d`.
+
+- **`T9` and `T10` (`2026-12-31`):** the human applied and committed the fix in `4927375`. In the first run of the verification command, the last suite failed its latency check (median 137.5 ms, limit 100 ms); the other four suites had passed. The same suite passed when it ran again (71.6 ms). In a direct comparison the guard of `main` takes 66 ms and this one 71 ms, so a busy machine is the likely cause. The regression at that commit exits `0`: 34 suites and `verify_budgets.py`, each in a throwaway `HOME`. The comparison of `S34.4d` exits `0`: 1,242 commands, 486 stricter, 6 weaker and accepted, 0 not accepted.
 
 ### Parent Evidence (`2026-12-30`)
 

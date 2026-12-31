@@ -121,9 +121,9 @@
 - **Risk Tier:** `high (High-Risk Surface: hooks/**)`
 - **Target Modules / Files:** `hooks/pre-tool-guard.py`
 - **Acceptance Criteria:**
-  - [ ] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): check paths against every directory of a command`.
+  - [x] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): check paths against every directory of a command`.
 - **Verification Command:** `(export HOME="$(mktemp -d)" AI_WORKFLOW_ENGRAM=off AI_WORKFLOW_TELEMETRY=off; ./bin/ai-workflow sync-links >/dev/null && for t in infra_pack smart_bootstrap e2e_fixtures hooks devops_cloud_guardrails; do bash tests/test_$t.sh || exit 1; done)`
-- **Status:** `[ ] pending`
+- **Status:** `[x] done`
 
 ### `T10`: Repeat the offline regression
 - **Covers Spec IDs:** `S34.4a`, `S34.4d`
@@ -132,6 +132,6 @@
 - **Risk Tier:** `medium`
 - **Target Modules / Files:** `specs/034-guard-multiline-commands/handoff.md`
 - **Acceptance Criteria:**
-  - [ ] The verification command of `T4` and the comparison of `S34.4d` exit `0` on the committed guard, and the output is saved for `audit-r3`.
+  - [x] The verification command of `T4` and the comparison of `S34.4d` exit `0` on the committed guard, and the output is saved for `audit-r3`.
 - **Verification Command:** the command of `T4`
-- **Status:** `[ ] blocked` (waits for `T9`)
+- **Status:** `[x] done`
