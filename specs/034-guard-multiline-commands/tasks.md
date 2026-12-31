@@ -181,13 +181,13 @@
 - **Skills:** `sdlc-software-design`, `sdlc-testing-strategy`
 - **Target Modules / Files:** `tests/guard_multiline.py`, `specs/034-guard-multiline-commands/evidence/`, script
 - **Acceptance Criteria:**
-  - [ ] The table has the inputs of `audit-r4`, the command of `S34.4b` that leaves `hooks/`, and the `if grep` block with its present decision, and these fail on `d789770`. It also has the other new case of `S34.4b` (`find`), which already passes. The cases with several `cd` commands that section 6 leaves open are removed from it. No other expected decision changes, except the `if grep` block.
-  - [ ] A test replaces the new reader with one that raises, one that never returns and one that finds nothing. The decisions of the Baseline Commit remain in the last case. In the others `S34.4c` and `S34.4e` hold, and `G4`, `G5` and `G6` still give `deny` with their reason code for each agent.
-  - [ ] `evidence/check_floor.py` implements part 1 of `S34.4d`. It exits `1` on `d789770` and on scratch copies with one of these changes: a constant, a check, a call from the first reader to a function of the second one, and a second assignment to a compared name.
-  - [ ] The comparison scripts follow part 2 of `S34.4d` and have no list of accepted weaker decisions. `evidence/audit-inputs.jsonl` has the exact inputs of the four audits.
-  - [ ] The script restores the reader and the checks of the Baseline Commit, adds the new reader next to them with its one check of redirections on `cd`, and removes the directory counters of `T12`. No check exists twice. In the new reader, the state of the quotes has its own variable, separate from "an earlier part could not be read". In a clone it applies once, refuses the second time, and the verification command of `T15` passes. `handoff.md` records its path, its SHA-256 and the times of `S34.4e`.
+  - [x] The table has the inputs of `audit-r4`, the command of `S34.4b` that leaves `hooks/`, and the `if grep` block with its present decision, and these fail on `d789770`. It also has the other new case of `S34.4b` (`find`), which already passes. The cases with several `cd` commands that section 6 leaves open are removed from it. No other expected decision changes, except the `if grep` block.
+  - [x] A test replaces the new reader with one that raises, one that never returns and one that finds nothing. The decisions of the Baseline Commit remain in the last case. In the others `S34.4c` and `S34.4e` hold, and `G4`, `G5` and `G6` still give `deny` with their reason code for each agent.
+  - [x] `evidence/check_floor.py` implements part 1 of `S34.4d`. It exits `1` on `d789770` and on scratch copies with one of these changes: a constant, a check, a call from the first reader to a function of the second one, and a second assignment to a compared name.
+  - [x] The comparison scripts follow part 2 of `S34.4d` and have no list of accepted weaker decisions. `evidence/audit-inputs.jsonl` has the exact inputs of the four audits.
+  - [x] The script restores the reader and the checks of the Baseline Commit, adds the new reader next to them with its one check of redirections on `cd`, and removes the directory counters of `T12`. No check exists twice. In the new reader, the state of the quotes has its own variable, separate from "an earlier part could not be read". In a clone it applies once, refuses the second time, and the verification command of `T15` passes. `handoff.md` records its path, its SHA-256 and the times of `S34.4e`.
 - **Verification Command:** the command of `T15`, in the clone
-- **Status:** `[ ] blocked` (waits for the approval)
+- **Status:** `[x] done`
 
 ### `T15`: Apply the script of `T14`
 - **Covers Spec IDs:** `S34.1a`–`S34.1c`, `S34.2a`–`S34.2d`, `S34.3a`–`S34.3c`, `S34.4a`–`S34.4e`
@@ -199,7 +199,7 @@
   - [ ] The human checks the script with `sha256sum` against `handoff.md`, runs it in the worktree, reads `git diff`, runs the verification command, and commits `fix(hooks): keep the first reader and take the stricter decision`. The review suites are part of the verification, because the review runner calls the guard.
   - [ ] If the verification fails, the human runs `git restore hooks/pre-tool-guard.py`, and the work goes back to `T14`.
 - **Verification Command:** the command of `T3`
-- **Status:** `[ ] blocked` (waits for `T14`)
+- **Status:** `[ ] pending`
 
 ### `T16`: Documentation and offline regression
 - **Covers Spec IDs:** `S34.4a`, `S34.4d`, `S34.6a`

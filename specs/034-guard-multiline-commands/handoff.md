@@ -10,9 +10,9 @@
 
 ## 1. Handoff Status
 
-- **Spec Status:** `Draft`
-- **Completed Tasks:** `T1`–`T13`
-- **Pending Tasks:** the approval of the second design by the human, then `T14`–`T16`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Spec Status:** `Approved` (second design, `2026-12-31`)
+- **Completed Tasks:** `T1`–`T14`
+- **Pending Tasks:** `T15` (human), then `T16` and `audit-r5`, which needs `--force-round` from the human. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -150,6 +150,17 @@
   5. `T14`: `long_test_commands()` in `tests/guard_multiline.py` defines the five commands of `S34.4c`, and they also contain the single cases of `S34.1`–`S34.3`.
   6. `T14`: each line of `evidence/audit-inputs.jsonl` names its audit round and finding, with at least one line per finding of this file.
   7. `T14`: if the commit would pass 400 lines, the evidence scripts get their own commit.
+
+- **`T15` script (from `T14`):** `/home/fede/.config/ai-workflow-worktrees/apply_guard_floor.py <checkout root>`, SHA-256 `7ebfff34a6db3f791e81a6921513fa5696029d9426b485777fa40d51e7e390bc`. It takes the guard of the Baseline Commit with `git show` and adds the second reader, so `git diff 26a2132 -- hooks/pre-tool-guard.py` shows 316 added lines and 5 changed ones. It refuses when the present file is not the one of `d789770`.
+- **Checks of `T14` (`2026-12-31`), in a clone, against the guard of the Baseline Commit.** The script applied once and refused the second time. All of these exit `0`:
+  - `evidence/check_floor.py`: 51 names compared, all equal and bound once. It exits `1` on `d789770` and noticed 13 of 13 changed guards: a constant, a check, both calls from the first reader to the second one, a second assignment, a second function, an assignment inside `if`, a mutated constant, `global`, `globals()`, a patched module, a shadowed builtin and a changed signature.
+  - `evidence/compare_guards.py`: 1,362 commands, 512 stricter, 0 weaker. On `d789770` the same list has 13 weaker ones.
+  - `evidence/combine_guards.py`: 480,810 commands, 55,216 stricter, 0 weaker.
+  - `evidence/oracle_guards.py`, seeds 1, 2 and 3, 5,000 commands each: 0 weaker. bash reached a gated command in 1,165, 1,079 and 1,133 of them; both guards allow 25, 29 and 19 of these.
+  - `evidence/fuzz_guards.py`, seed 4, 20,000 commands: 0 weaker.
+  - The suites of `T3`: `test_infra_pack.sh` `3 passed`, `test_smart_bootstrap.sh` `16 passed`, `test_e2e_fixtures.sh` `26 passed`, `test_review_runner.sh` `99 passed`, `test_review_specialists.sh` `45 passed`, `test_review_gate.sh` `140 passed`, `test_hooks.sh` `26 passed`, `test_devops_cloud_guardrails.sh` `6 passed`, with a median latency of 54.8 ms.
+  - Eleven cases of the table fail on `d789770`. Besides those that `T14` names, two are a quoted path with a space after an unreadable line, and one records the open form of a relative target on `cd`.
+- **`S34.4e` with two readers (`2026-12-31`), in seconds, up to four at a time:** heredoc of short lines 2.26; `<<A` 0.83; heredoc inside heredoc 0.95; comment lines 1.19; lines that only `shlex` rejects 1.82. These reach the time limit and ask after 3.1: open quote with separators, open quote with line breaks, `$(`, backticks, empty lines, and the tool name repeated.
 
 - **Phase (`2026-12-31`):** `ai-workflow spec phase` has no way back from `Verify` or `Build` to `Challenge`, so the header says `Build` while `spec.md` is a `Draft`. `T14` does not start before a `READY` challenge of the present text and `Status: Approved` by the human. The missing transition is a follow-up for the tool.
 
