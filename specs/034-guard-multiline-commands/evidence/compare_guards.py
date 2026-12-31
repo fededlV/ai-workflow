@@ -3,7 +3,7 @@
 
 Usage: compare_guards.py <baseline guard> <new guard>. Get the baseline with
 git show 26a2132:hooks/pre-tool-guard.py > <file>.py (Python imports it, so it needs the suffix)
-Exits 1 if a decision is weaker and its reference command does not explain it.
+Exits 1 if a decision is weaker.
 """
 
 import json
@@ -18,16 +18,11 @@ import guard_multiline as table  # noqa: E402
 RANK = {"allow": 0, "ask": 1, "deny": 2}
 CLOUD = "kubectl delete pod x"
 
-# Weaker decisions that S34.4d accepts: command -> the same simple command alone on one line
-# (without keyword, wrapper of S34.3b, comment or heredoc). The baseline must give it the new decision.
-REFERENCES = {
-    "if grep -q -- --yolo f; then\n  echo y\nfi": "grep -q -- --yolo f",
-    f"for x in 1; do echo {CLOUD}; done": f"echo {CLOUD}",
-    f"if grep '{CLOUD}' f; then echo y; fi": f"grep '{CLOUD}' f",
-    "env -u FOO grep -- --yolo f": "grep -- --yolo f",
-    "./install.sh --with-hooks \\\n--dry-run": "./install.sh --with-hooks --dry-run",
-    "kubectl apply -f k8s/ \\\n--dry-run=client": "kubectl apply -f k8s/ --dry-run=client",
-}
+# Weaker decisions that the first design accepted. The baseline decision must stay.
+FALSE_DENIALS = [
+    "if grep -q -- --yolo f; then\n  echo y\nfi", f"for x in 1; do echo {CLOUD}; done", f"if grep '{CLOUD}' f; then echo y; fi",
+    "env -u FOO grep -- --yolo f", "./install.sh --with-hooks \\\n--dry-run", "kubectl apply -f k8s/ \\\n--dry-run=client",
+]
 # Samples of handoff.md that are not in the table of the tests. "@" stands for each gated command.
 SAMPLES = [
     "env -iu FOO @", "su -c '@'", "find . -maxdepth 0 -exec @ \\;", "stdbuf -oL @", "setsid @", "sudo --user bob @",
@@ -46,28 +41,24 @@ SINGLE = [
 
 def commands() -> list[str]:
     suites = [json.loads(line) for line in (HERE / "suite-commands.jsonl").read_text(encoding="utf-8").splitlines()]
+    audits = [json.loads(line) for line in (HERE / "audit-inputs.jsonl").read_text(encoding="utf-8").splitlines()]
+    inputs = [entry["command"] for entry in audits if "command" in entry]
     samples = [form.replace("@", gated) for form in SAMPLES for gated, _ in table.GATED.values()]
-    return list(dict.fromkeys([*suites, *(case.command for case in table.cases()), *samples, *SINGLE, *REFERENCES]))
+    return list(dict.fromkeys([*suites, *(case.command for case in table.cases()), *samples, *SINGLE, *FALSE_DENIALS, *inputs]))
 
 
 def main() -> int:
     old, new = (table.load(path) for path in sys.argv[1:3])
-    stricter = accepted = failed = 0
+    stricter = weaker = 0
     listed = commands()
     for command in listed:
         before, after = old.evaluate_command(command)[0], new.evaluate_command(command)[0]
         stricter += RANK[after] > RANK[before]
-        if RANK[after] >= RANK[before]:
-            continue
-        reference = REFERENCES.get(command)
-        if reference and old.evaluate_command(reference)[0] == after:
-            accepted += 1
-            print(f"accepted: {before} -> {after}: {command!r}; reference: {reference!r}")
-        else:
-            failed += 1
+        if RANK[after] < RANK[before]:
+            weaker += 1
             print(f"WEAKER: {before} -> {after}: {command!r}")
-    print(f"{len(listed)} commands: {stricter} stricter, {accepted} weaker and accepted, {failed} weaker and not accepted")
-    return 1 if failed else 0
+    print(f"{len(listed)} commands: {stricter} stricter, {weaker} weaker")
+    return 1 if weaker else 0
 
 
 if __name__ == "__main__":

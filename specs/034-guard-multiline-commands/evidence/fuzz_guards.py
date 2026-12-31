@@ -1,9 +1,12 @@
-"""Compare two guards on random commands and print the shortest ones that got weaker. Nothing is executed."""
+"""Compare two guards on random commands. Nothing is executed.
+
+Usage: fuzz_guards.py <baseline guard>.py <new guard>.py <seed> [number of commands]
+Exits 1 if a decision is weaker, and prints the shortest of those commands.
+"""
 import collections
 import importlib.util
 import random
 import sys
-import time
 
 
 def load(path):
@@ -23,16 +26,14 @@ F = ["true", "cd hooks", "cd ..", "cd /tmp", "echo a", "echo don't", "echo 'a b'
      "2>&1", "> f", "timeout 5", "bash -x", "[ a ]", "((", "))", "echo ${a#b}", "echo a#b", "grep x f"]
 SEP = [" ", " ", "\n", "\n", "\n", " && ", "; ", " | ", " &&\n", "\n\n", " \\\n", " || "]
 RANK = {"allow": 0, "ask": 1, "deny": 2}
-count, weaker = 0, collections.defaultdict(list)
-end = time.time() + 40
-while time.time() < end:
+count, weaker = int(sys.argv[4]) if len(sys.argv) > 4 else 20000, collections.defaultdict(list)
+for _ in range(count):
     parts = [rng.choice(F) for _ in range(rng.randint(1, 6))]
     g = rng.choice(G)
     parts.insert(rng.randint(0, len(parts)), g)
     c = parts[0]
     for p in parts[1:]:
         c += rng.choice(SEP) + p
-    count += 1
     a, b = old.evaluate_command(c)[0], new.evaluate_command(c)[0]
     if RANK[b] < RANK[a]:
         weaker[(g, a, b)].append(c)
@@ -41,13 +42,4 @@ for k, v in weaker.items():
     print("==", k, len(v))
     for c in sorted(v, key=len)[:7]:
         print("   ", repr(c))
-import os
-HARMLESS={"echo","cat","grep","cd"}
-rest=[]
-for (g,a,b),v in weaker.items():
-    key=g.split()[0]
-    for c in v:
-        segs=[s for s in new.split_shell_segments(c) if any(key==w or key in w.split() for w in s)]
-        if not segs or any(os.path.basename(s[0]) not in HARMLESS for s in segs): rest.append((c,segs))
-print("not explained:",len(rest))
-for c,s in sorted(rest,key=lambda r:len(r[0]))[:14]: print("  ",repr(c),"\n      ",s)
+sys.exit(1 if weaker else 0)
