@@ -4,9 +4,9 @@
 - **Tier:** `Tier 3` (Touches High-Risk Surfaces: `hooks/**`, `bin/lib/review_runner.py`)
 - **Surfaces:** `hooks/pre-tool-guard.py`, `bin/lib/review_runner.py`, `tests/test_hooks.sh`, `tests/guard_multiline.py`, `tests/test_review_specialists.sh`, `docs/adr/0004-dual-agent-mechanical-enforcement.md`, `docs/enforcement-matrix.md`, `CHANGELOG.md`
 - **Product Brief:** Commands written over several lines pass the guard without the question or the denial that the same command gets on one line
-- **Status:** `Draft`
-- **Approved By:** `<pending>`
-- **Approval Date:** `<pending>`
+- **Status:** `Approved`
+- **Approved By:** `fede`
+- **Approval Date:** `2026-12-31`
 - **Review Gate:** `auto`
 - **Baseline Commit:** `26a2132b887686624ec23a8ff5f6152c2ad5fc33`
 - **Created:** `2026-12-30`
