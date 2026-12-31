@@ -12,7 +12,7 @@
 
 - **Spec Status:** `Approved`
 - **Completed Tasks:** `T1`–`T13`
-- **Pending Tasks:** `audit-r4`. The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
+- **Pending Tasks:** the human decides on the design after `audit-r4` (`FAIL`). The human confirms the same-vendor audit and, after the merge, runs `bash tests/run_all.sh` on `main`.
 
 ---
 
@@ -112,6 +112,13 @@
 - **`T12` and `T13` (`2026-12-31`):** the human applied and committed the fix in `d789770`; the file is identical to the output of the script in the clone. The regression at that commit exits `0`: 34 suites and `verify_budgets.py`, each in a throwaway `HOME`; the median latency of the hook is 70.4 ms. The comparison of `S34.4d` exits `0`: 1,353 commands, 522 stricter, 6 weaker and accepted, 0 not accepted. `evidence/combine_guards.py` exits `0`: 480,810 commands, 0 weaker.
   - The first run of the regression failed in `test_packs_upgrade.sh`, `S7.3(a)`, and stopped before the last two suites. The expected text was in the output. That test pipes `printf` into `grep -q` with `pipefail`, and `grep` may close the pipe first, which gives status 141. The same line failed 70 times in 30,000 runs under load. The test is older than this spec and does not use the guard. Fixing this pattern in the test suites is a separate change.
 
+- **`audit-r4` (`claude`, `2026-12-31`, forced by the human): `FAIL`** (every criterion is reported as met; 1 Blocking from `security`, 3 NonBlocking). Each input was given to both guards, and all four are confirmed:
+  1. (Blocking) One flag means both "a quote is open" and "an earlier part could not be read". After a line with `eval`, a correctly quoted last line is split without its quotes. Two ordinary forms with a quoted path go from `deny` and `ask` to `allow`. The fix of `T6` added this.
+  2. A `#` in the value of `env -S` drops the arguments after it: `ask` or `deny` to `allow`.
+  3. A quoted `;;` as an argument splits the command: `deny` to `allow`. The baseline already allows a quoted `;`.
+  4. After a `cd` into the installed `hooks/`, every later write is denied, also in another directory: `allow` to `deny`.
+  No fix is written. As agreed before this round, the design and the scope are reviewed now. Proposal for the human: keep the reader of the baseline unchanged, add the new one next to it, and give the stricter decision of the two. Then no decision can be weaker than on the baseline. The six accepted weaker decisions of `S34.4d` would be given up, so `spec.md` changes and needs a new approval.
+
 ### Parent Evidence (`2026-12-30`)
 
 Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
@@ -184,6 +191,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | audit-r2 | claude | opus | 0036696f-52f8-4118-a939-888aa15ec4f8 | - | 2026-12-30 |
 | audit-r3-security | claude | opus | 490f3915-11bf-4ce2-b1e9-3738f5cc6960 | - | 2026-12-31 |
 | audit-r3 | claude | opus | 07e4f7ab-6ba8-4282-b5b9-ad8a5c0cb73b | - | 2026-12-31 |
+| audit-r4-security | claude | opus | 2ee85325-30a0-42df-8db5-3fc9a4ce21b0 | - | 2026-12-31 |
+| audit-r4 | claude | opus | 9cf82d54-09d9-4433-9570-0b547b2464a9 | - | 2026-12-31 |
 
 ---
 
@@ -202,6 +211,8 @@ Reviewers must not call MCP tools or read `.git/`; use this evidence instead.
 | audit-r2 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
 | audit-r3-security | reviewer/security-audit@v2 | - | opus | - | FAIL |
 | audit-r3 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
+| audit-r4-security | reviewer/security-audit@v2 | - | opus | - | FAIL |
+| audit-r4 | reviewer/adversarial-diff-review@v7 | - | opus | - | FAIL |
 
 ---
 
